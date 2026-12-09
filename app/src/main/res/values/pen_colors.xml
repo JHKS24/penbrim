@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="pen_colors_1">
+        <item>빨간색</item>
+        <item>오렌지에이드</item>
+        <item>노란색</item>
+        <item>녹색</item>
+        <item>노르웨이 블루</item>
+        <item>로얄 블루</item>
+        <item>울트라바이올렛</item>
+        <item>검은색</item>
+    </string-array>
+    <string-array name="pen_colors_2">
+        <item>버추어 핑크</item>
+        <item>바이브런트 오렌지</item>
+        <item>스펙트라 옐로우</item>
+        <item>라임에이드</item>
+        <item>블루 쿠라카오</item>
+        <item>스트롱 블루</item>
+        <item>프라이어 브라운</item>
+        <item>뉴트럴 그레이</item>
+    </string-array>
+    <string-array name="pen_colors_21">
+        <item>연한 노란색</item>
+        <item>진한 분홍색</item>
+        <item>밝은 녹색</item>
+        <item>따뜻한 파랑</item>
+        <item>연한 회색</item>
+        <item>진한 회색</item>
+        <item>따뜻한 노랑</item>
+        <item>그린 애플</item>
+    </string-array>
+    <string-array name="pen_colors_4">
+        <item>코랄</item>
+        <item>레드 클레이</item>
+        <item>옴버 블루</item>
+        <item>보틀 그린</item>
+        <item>캡틴스 블루</item>
+        <item>감색</item>
+        <item>레더 브라운</item>
+        <item>샤또 그레이</item>
+    </string-array>
+    <string-array name="pen_colors_3">
+        <item>주황색</item>
+        <item>플레임 오렌지</item>
+        <item>버프 오렌지</item>
+        <item>스피니시 그린</item>
+        <item>겐티안 바이올렛</item>
+        <item>짙은 올리브</item>
+        <item>애개트 그린</item>
+        <item>포레스트 그린</item>
+    </string-array>
+    <string-array name="pen_colors_5">
+        <item>리틀 보이 블루</item>
+        <item>발라드 블루</item>
+        <item>그린 릴리</item>
+        <item>옐로우 크림</item>
+        <item>오렌지 러스트</item>
+        <item>자주색</item>
+        <item>핑크 레이디</item>
+        <item>브라운 슈거</item>
+    </string-array>
+    <string-array name="pen_colors_6">
+        <item>브라이트 화이트</item>
+        <item>회색</item>
+        <item>도브 그레이</item>
+        <item>와일드 도브 그레이</item>
+        <item>스틸 그레이</item>
+        <item>챠콜 그레이</item>
+        <item>백 올리브</item>
+        <item>제트 블랙</item>
+    </string-array>
+    <string-array name="pen_colors_7">
+        <item>그레이 샌드</item>
+        <item>봉선화 핑크</item>
+        <item>셸 핑크</item>
+        <item>샤셋 핑크</item>
+        <item>블루 아이스</item>
+        <item>스위트 라벤더</item>
+        <item>라벤더 미스트</item>
+        <item>스프링 크로커스</item>
+    </string-array>
+    <string-array name="pen_colors_8">
+        <item>민트</item>
+        <item>카드뮴 그린</item>
+        <item>할로겐 블루</item>
+        <item>딥 라벤더</item>
+        <item>블루 래디언스</item>
+        <item>콘플라워 블루</item>
+        <item>블루 뎁스</item>
+        <item>블랙 아이리스</item>
+    </string-array>
+    <string-array name="pen_colors_9">
+        <item>옐로우 그린</item>
+        <item>에그쉘 블루</item>
+        <item>살몬 버프</item>
+        <item>더스티 오렌지</item>
+        <item>트루 네이비</item>
+        <item>애스터 퍼플</item>
+        <item>바이올렛</item>
+        <item>짙은 황갈색</item>
+    </string-array>
+    <string-array name="pen_colors_10">
+        <item>브릴리언트 블루</item>
+        <item>스프링 부케 그린</item>
+        <item>밝은 자주색</item>
+        <item>판당고 핑크</item>
+        <item>파란색</item>
+        <item>스프링 그린</item>
+        <item>라임색</item>
+        <item>레디시 오렌지</item>
+    </string-array>
+    <string-array name="pen_colors_11">
+        <item>핑크빛을 띤 빨간색</item>
+        <item>딥 사프란</item>
+        <item>카리브 블루</item>
+        <item>블루 바이올렛</item>
+        <item>골든로드</item>
+        <item>애시드 그린</item>
+        <item>시안 터크오이스</item>
+        <item>푸크시아</item>
+    </string-array>
+    <string-array name="pen_colors_12">
+        <item>핫 마젠타</item>
+        <item>페라리 레드</item>
+        <item>일렉트릭 그린</item>
+        <item>일렉트릭 울트라마린</item>
+        <item>패션 푸크시아</item>
+        <item>일렉트릭 옐로우</item>
+        <item>일렉트릭 시안</item>
+        <item>일렉트릭 퍼플</item>
+    </string-array>
+    <string-array name="pen_colors_13">
+        <item>클래식 로즈</item>
+        <item>바나나 마니아</item>
+        <item>베이비 블루</item>
+        <item>페일 라벤더</item>
+        <item>블론드</item>
+        <item>티 그린</item>
+        <item>아쿠아마린</item>
+        <item>핑크 레이스</item>
+    </string-array>
+    <string-array name="pen_colors_14">
+        <item>브링크 핑크</item>
+        <item>새먼 핑크</item>
+        <item>비터 레몬</item>
+        <item>셀라돈</item>
+        <item>코랄 핑크</item>
+        <item>사프란</item>
+        <item>크리스털</item>
+        <item>페일 콘플라워 블루</item>
+    </string-array>
+    <string-array name="pen_colors_15">
+        <item>코비</item>
+        <item>코튼 캔디</item>
+        <item>라벤더 블루</item>
+        <item>라일락</item>
+        <item>라이트 푸크시아 핑크</item>
+        <item>소프</item>
+        <item>파스텔 블루</item>
+        <item>라이트 카키</item>
+    </string-array>
+    <string-array name="pen_colors_100">
+        <item>잉크 검정</item>
+        <item>잉크 남색</item>
+        <item>잉크 빨강</item>
+        <item>잉크 녹색</item>
+        <item>잉크 황토</item>
+        <item>잉크 보라</item>
+        <item>잉크 청회색</item>
+        <item>잉크 갈색</item>
+    </string-array>
+</resources>

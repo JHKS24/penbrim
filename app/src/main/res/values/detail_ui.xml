@@ -1,0 +1,17 @@
+<resources>
+    <string name="audio_request_metadata">%1$s, %2$s바이트\n제공자: OpenAI API (%3$s)</string>
+    <string name="memo_enter_content">내용을 입력하세요.</string>
+    <string name="artifact_crop_description">아티팩트에서 질문할 범위를 끌어 선택</string>
+    <string name="drive_unused_period_description">%1$s 동안 안 쓴 노트</string>
+    <string name="page_body_description">쪽에 쓰는 글</string>
+    <string name="text_size_description">글자 크기, %1$s</string>
+    <string name="text_heading_1">제목 1</string>
+    <string name="text_heading_2">제목 2</string>
+    <string name="text_heading_3">제목 3</string>
+    <string name="text_body_1">본문 1</string>
+    <string name="text_body_2">본문 2</string>
+    <string-array name="text_background_names">
+        <item>투명</item><item>빨간색</item><item>오렌지에이드</item><item>노란색</item>
+        <item>녹색</item><item>로얄 블루</item><item>울트라바이올렛</item><item>검은색</item>
+    </string-array>
+</resources>

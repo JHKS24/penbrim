@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="note-attachments" path="documents/" />
+    <cache-path name="shared-exports" path="exports/" />
+    <cache-path name="clipboard-previews" path="clipboard-previews/" />
+</paths>

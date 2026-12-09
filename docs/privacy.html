@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>개인정보처리방침: Penbrim</title>
+<meta name="description" content="Penbrim이 Google Drive와 사용자가 연결한 AI 서비스에서 어떤 정보를 어떻게 다루는지 설명합니다.">
+<link rel="canonical" href="https://jhks24.github.io/penbrim/privacy.html">
+<link rel="alternate" hreflang="ko" href="https://jhks24.github.io/penbrim/privacy.html">
+<link rel="alternate" hreflang="en" href="https://jhks24.github.io/penbrim/en/privacy.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="개인정보처리방침: Penbrim">
+<meta property="og:description" content="Penbrim이 Google Drive와 사용자가 연결한 AI 서비스에서 어떤 정보를 어떻게 다루는지 설명합니다.">
+<meta property="og:url" content="https://jhks24.github.io/penbrim/privacy.html">
+<meta property="og:image" content="https://jhks24.github.io/penbrim/og-ko.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200;300&amp;family=Roboto:wght@400;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="wrap">
+<header class="top">
+<a class="brand" href="./"><img src="icon.svg" alt="" width="30" height="30">Penbrim</a>
+<nav class="nav" aria-label="사이트"><a href="./#write">기능</a><a href="./#mac">맥</a><a href="./#download">내려받기</a><a href="./#faq">자주 묻는 질문</a><a class="lang" href="en/privacy.html" hreflang="en" lang="en">English</a></nav>
+</header>
+</div>
+<main id="main">
+<div class="wrap doc">
+<h1>개인정보처리방침</h1>
+<p class="updated">Penbrim (Android, Mac), 시행일 2026년 12월 9일</p>
+<p>이 방침은 Penbrim이 Google 계정과 Google Drive에서 받는 정보, 그리고 사용자가 연결한 AI 서비스로 보내는 정보를 어떻게 다루는지 설명합니다. Penbrim은 개인이 만든 앱이며, 사용자 정보를 모으는 서버를 운영하지 않습니다.</p>
+
+<h2>요청하는 권한</h2>
+<ul>
+<li><code>https://www.googleapis.com/auth/drive.appdata</code>: 사용자의 Google Drive 안에 있는 Penbrim 전용 숨김 폴더(appDataFolder)만 보고, 만들고, 지울 수 있습니다. 사용자의 다른 Drive 파일에는 접근할 수 없습니다.</li>
+</ul>
+
+<h2>Google에서 받는 정보와 쓰는 곳</h2>
+<ul>
+<li>노트 백업: 사용자가 백업과 동기화를 켜면 태블릿 앱과 맥 앱이 노트(PDF, 필기, 글상자, 사진, 녹음, 첨부 파일, 그 노트에 연결한 AI 대화와 메모)를 묶음 파일로 만들어 위 숨김 폴더에 올리고, 같은 계정으로 연결한 다른 기기는 이 파일을 내려받아 노트를 보여 줍니다.</li>
+<li>AI 연결 공유: 같은 계정의 태블릿과 맥이 AI 연결(API 키, ChatGPT 로그인, 모델 설정)을 같이 쓰도록, 연결을 암호화한 파일과 그 암호화에 쓰는 비밀값을 위 숨김 폴더에 둡니다. AI 연결 파일에는 대화와 메모가 들어가지 않습니다.</li>
+<li>맥에서 전사: 태블릿에서 맥에서 전사를 고르면 그 요청과 맥이 만든 전사 글을 위 숨김 폴더로 주고받습니다.</li>
+<li>계정 이메일 주소: 어느 Google 계정에 연결됐는지 앱 화면에 보여 주려고 Drive가 알려 주는 계정 이메일 주소를 읽어 기기 안에만 저장합니다.</li>
+<li>로그인 정보: 다시 로그인하지 않도록 로그인 권한은 기기 안에만 둡니다. Android에서는 Google Play 서비스가 관리하고, 맥 앱은 그 맥의 보안 칩(Secure Enclave)으로 잠근 파일에 둡니다.</li>
+</ul>
+<p>이 정보는 위에 적은 백업, 동기화, 노트 보여 주기, 기기 사이 연결 공유에만 씁니다. 광고, 분석, 판매에 쓰지 않고, 다른 사람이나 회사에 넘기지 않습니다. Penbrim 개발자도 사용자의 백업을 볼 수 없습니다. 데이터는 사용자의 기기와 Google 사이에서만 오갑니다.</p>
+
+<h2>AI 도우미 (선택)</h2>
+<p>AI 도우미는 사용자가 설정의 AI 연결에서 직접 연결한 서비스로만 씁니다. ChatGPT 계정, OpenAI, Anthropic Claude, Google Gemini의 API 키, 사용자가 추가한 OpenAI 호환 서비스(예: DeepSeek, OpenRouter, Groq, Mistral, xAI), 사용자의 컴퓨터나 네트워크에 띄운 모델 서버가 여기에 해당합니다. 사용자가 질문을 보낼 때만, 그 서비스로 다음을 보냅니다.</p>
+<ul>
+<li>질문 글</li>
+<li>입력칸 위 칩으로 켠 것: 지금 보이는 화면이나 고른 범위의 이미지(필기 포함), 노트 정보(이름, 쪽 수, 보는 쪽, 글상자 글), 노트 전체 PDF(가져온 PDF에 필기를 덧그린 것)</li>
+<li>같은 대화의 앞 질문과 답, 체크한 메모(대화와 메모 창에서 끌 수 있습니다)</li>
+</ul>
+<p>번역해서 보기를 AI로 하도록 고르면 그 쪽의 글자를 고른 AI로 보냅니다. 기기 번역(Google ML Kit)을 고르면 기기 안에서 번역하고, 언어 모델만 처음 한 번 Google에서 받습니다. 글자 읽기에 내 컴퓨터의 OCR 모델을 고르면 고른 범위의 이미지를 사용자가 연결한 그 모델 서버로 보냅니다.</p>
+
+<h2>녹음 (선택)</h2>
+<ul>
+<li>API 전사를 켜면 녹음하는 동안 녹음을 30초씩 사용자의 OpenAI API 키로 OpenAI에 보내 글로 바꿉니다. API 전사를 끈 상태에서는 놓친 부분을 누를 때 필요한 부분(최대 15분)만 보냅니다.</li>
+<li>놓친 부분을 누르면 녹음에서 바꾼 글과 지금 보이는 화면을 AI 패널에서 고른 AI로 보냅니다.</li>
+<li>OpenAI 받아쓰기와 OpenAI로 전사도 사용자의 OpenAI API 키로 그 말소리나 녹음을 OpenAI에 보냅니다.</li>
+<li>기기 음성 인식과 이 기기에서 전사는 기기 안에서 처리합니다. 맥에서 전사를 고르면 연결한 맥이 음성을 처리하고, 요청과 결과는 Drive로 주고받습니다.</li>
+</ul>
+
+<h2>AI 연결 정보와 보내는 곳의 정책</h2>
+<p>API 키와 로그인 정보는 기기 안에 암호화해 저장하고, 기기 사이 공유를 위해 위에 적은 대로 사용자의 Drive 숨김 폴더에 암호화해 둡니다. 백업과 동기화를 켜면 노트에 연결한 AI 대화와 메모가 노트와 함께 Drive에 올라갑니다. 노트에 연결하지 않은 대화는 기기에 남습니다. Penbrim 개발자에게는 아무것도 가지 않습니다.</p>
+<p>보낸 내용은 그 서비스의 정책에 따라 처리됩니다. Gemini API를 무료 등급으로 쓰면 Google이 보낸 내용을 서비스 개선에 쓸 수 있으니, 약관을 확인해 주세요.</p>
+<p>설정의 대화를 OpenAI에 보관하고 이어 묻기를 켜면, OpenAI가 그 대화를 30일 동안 보관하고 다음 질문을 그 대화에 이어 붙입니다. 끈 상태(기본)에서는 OpenAI에 보관하지 않도록 요청합니다. 앱에서 대화를 지우면 OpenAI에 보관된 사본도 지우도록 요청합니다.</p>
+
+<h2>백업 암호화 (선택)</h2>
+<p>백업 암호화를 켜면 노트 파일과 이름이 암호 문구로 만든 키로 암호화된 뒤 올라갑니다. 암호 문구 자체는 Google로 보내지 않고 저장하지도 않습니다. Drive에는 그 문구 없이는 풀 수 없게 감싼 키만 저장됩니다.</p>
+
+<h2>업데이트 확인</h2>
+<p>앱은 새 버전을 알려 주려고 GitHub의 공개 릴리스에서 버전 정보와 설치 파일을 받습니다. 이때 노트나 계정 정보는 보내지 않습니다.</p>
+
+<h2>Google API 서비스 사용자 데이터 정책</h2>
+<p>Penbrim이 Google API로 받은 정보를 쓰고 다른 앱으로 옮기는 방식은 제한적 사용(Limited Use) 요구사항을 포함한 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 서비스 사용자 데이터 정책</a>을 따릅니다.</p>
+
+<h2>보관과 삭제</h2>
+<ul>
+<li>앱 설정의 연결 해제는 그 기기의 연결만 끊습니다. 기기에 받아 둔 노트는 남습니다.</li>
+<li>Google 계정 설정의 서드 파티 연결에서 Penbrim(이전 이름 PenLens)의 접근 권한을 지울 수 있습니다.</li>
+<li>Drive 웹의 설정, 앱 관리에서 Penbrim의 숨김 앱 데이터를 지울 수 있습니다.</li>
+</ul>
+
+<h2>문의</h2>
+<p>이 방침에 대한 문의는 <a href="https://github.com/JHKS24/penbrim/issues">GitHub 문의 게시판</a>에 남겨 주세요. 방침이 바뀌면 이 쪽의 시행일을 고칩니다.</p>
+</div>
+</main>
+<footer class="foot">
+<div class="wrap">
+<a class="brand" href="./"><img src="icon.svg" alt="" width="22" height="22">Penbrim</a>
+<nav aria-label="바닥글"><a href="privacy.html">개인정보처리방침</a><a href="https://github.com/JHKS24/penbrim">GitHub</a><a href="en/privacy.html" hreflang="en" lang="en">English</a></nav>
+</div>
+</footer>
+</body>
+</html>

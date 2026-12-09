@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spen_actions">Penbrim handwriting</string>
+    <string name="spen_pen_button">Pen button (switch pens)</string>
+    <string name="spen_eraser">Switch between pen and eraser</string>
+    <string name="spen_undo">Undo</string>
+    <string name="spen_redo">Redo</string>
+    <string name="sync_automatic">Automatic sync</string>
+    <string name="sync_automatic_d">Changes from your other devices arrive when you open the app and every 15 minutes. A note that is open now updates after you close it. Choose below when to upload.</string>
+    <string name="sync_when_idle">When I stop writing</string>
+    <string name="sync_idle_delay">Delay after I stop writing</string>
+    <string name="sync_seconds">%1$d seconds</string>
+    <string name="sync_on_leave">When I leave the app</string>
+    <string name="sync_on_exit">When I close the app</string>
+    <string name="sync_on_screen_off">When I turn off the screen</string>
+    <string name="sync_exit_note">If the app is force-stopped, edits saved on this device upload at the next sync.</string>
+    <string name="sync_metered_note">The mobile data setting also applies to metered Wi-Fi.</string>
+    <string name="sync_allow_mobile">Allow sync over mobile data</string>
+    <string name="sync_wait_wifi">Waiting for Wi-Fi</string>
+    <string name="sync_wait_wifi_hint">Waiting for Wi-Fi. To sync now, turn on “Allow sync over mobile data” in backup settings.</string>
+</resources>

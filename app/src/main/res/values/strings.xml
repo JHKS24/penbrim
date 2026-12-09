@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spen_actions">Penbrim 필기</string>
+    <string name="spen_pen_button">펜 버튼(펜 바꾸기)</string>
+    <string name="spen_eraser">펜과 지우개 바꾸기</string>
+    <string name="spen_undo">실행 취소</string>
+    <string name="spen_redo">다시 실행</string>
+    <string name="sync_automatic">자동 동기화</string>
+    <string name="sync_automatic_d">다른 기기에서 바뀐 노트는 앱을 열 때와 15분마다 받고, 지금 열어 둔 노트는 닫은 뒤에 바꿔요. 올리는 때는 아래에서 정해요.</string>
+    <string name="sync_when_idle">입력을 멈추면</string>
+    <string name="sync_idle_delay">입력을 멈춘 뒤 대기 시간</string>
+    <string name="sync_seconds">%1$d초</string>
+    <string name="sync_on_leave">앱을 나갈 때</string>
+    <string name="sync_on_exit">앱을 종료할 때</string>
+    <string name="sync_on_screen_off">화면을 끌 때</string>
+    <string name="sync_exit_note">앱을 강제로 종료하면 이 기기에 저장한 변경 사항은 다음 동기화 때 올려요.</string>
+    <string name="sync_metered_note">모바일 데이터 설정은 종량제 Wi-Fi에도 적용돼요.</string>
+    <string name="sync_allow_mobile">모바일 데이터로 동기화 허용</string>
+    <string name="sync_wait_wifi">Wi-Fi 대기 중</string>
+    <string name="sync_wait_wifi_hint">Wi-Fi 대기 중이에요. 지금 동기화하려면 백업 설정에서 ‘모바일 데이터로 동기화 허용’을 켜세요.</string>
+</resources>

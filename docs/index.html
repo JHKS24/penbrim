@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penbrim: 강의 PDF에 쓰고, 그 자리에서 묻는 노트</title>
+<meta name="description" content="갤럭시 탭에서 S Pen으로 강의 PDF에 필기하고, 보이는 부분을 내 AI 계정으로 물어보세요. 같은 노트를 맥에서도 이어 봅니다.">
+<link rel="canonical" href="https://jhks24.github.io/penbrim/">
+<link rel="alternate" hreflang="ko" href="https://jhks24.github.io/penbrim/">
+<link rel="alternate" hreflang="en" href="https://jhks24.github.io/penbrim/en/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Penbrim: 강의 PDF에 쓰고, 그 자리에서 묻는 노트">
+<meta property="og:description" content="갤럭시 탭에서 S Pen으로 강의 PDF에 필기하고, 보이는 부분을 내 AI 계정으로 물어보세요. 같은 노트를 맥에서도 이어 봅니다.">
+<meta property="og:url" content="https://jhks24.github.io/penbrim/">
+<meta property="og:image" content="https://jhks24.github.io/penbrim/og-ko.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200;300&amp;family=Roboto:wght@400;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">본문으로 건너뛰기</a>
+<div class="wrap">
+<header class="top">
+<a class="brand" href="./"><img src="icon.svg" alt="" width="30" height="30">Penbrim</a>
+<nav class="nav" aria-label="사이트"><a href="#write">기능</a><a href="#mac">맥</a><a href="#download">내려받기</a><a href="#faq">자주 묻는 질문</a><a class="lang" href="en/" hreflang="en" lang="en">English</a></nav>
+</header>
+</div>
+<main id="main">
+<section class="hero">
+<div class="wrap">
+<h1>강의는 PDF 위에서,<br>질문은 그 자리에서.</h1>
+<p class="lede">갤럭시 탭에서 S Pen으로 강의 자료에 쓰고, 막히는 부분은 보이는 그대로 AI에게 물어보세요. 같은 노트를 맥에서도 이어 봅니다.</p>
+<div class="get">
+<a class="btn" href="https://github.com/JHKS24/penbrim/releases/latest/download/Penbrim.apk"><img src="icon.svg" alt="" width="42" height="42"><span>Android APK 다운로드<small>갤럭시 탭, Android 13 이상</small></span></a>
+<a class="btn" href="https://github.com/JHKS24/penbrim/releases/latest/download/Penbrim-Mac.zip"><img src="icon.svg" alt="" width="42" height="42"><span>Mac용 다운로드 (.zip)<small>macOS 14 이상, Apple 실리콘</small></span></a>
+</div>
+<p class="fine">앱은 무료입니다. AI 기능은 내 ChatGPT 계정이나 OpenAI, Claude, Gemini 같은 서비스의 API 키로 씁니다.</p>
+<figure class="shot hero-shot"><img src="shots/ko/hero.webp" srcset="shots/ko/hero-1280.webp 1280w, shots/ko/hero.webp 2120w" sizes="(max-width: 1184px) calc(100vw - 40px), 1120px" width="2120" height="1325" alt="갤럭시 탭의 Penbrim. 냉동 사이클 강의 PDF에 펜으로 밑줄과 동그라미, 화살표를 긋고 h = const라고 쓴 화면" fetchpriority="high"></figure>
+</div>
+</section>
+
+<section class="part" id="write">
+<div class="wrap side">
+<header><h2>인쇄된 자료 위에<br>바로 씁니다</h2><p>펜, 형광펜, 도형, 지우개를 위쪽 도구 막대에서 바로 바꿉니다. 손으로 쓴 수식도 종이에 쓴 그대로 남아요.</p><p class="note">올가미로 고른 필기와 메모는 다른 쪽으로 옮길 수 있습니다.</p></header>
+<figure class="shot crop"><img src="shots/ko/write-zoom.webp" srcset="shots/ko/write-zoom.webp 1280w" sizes="(max-width: 960px) calc(100vw - 40px), 640px" width="1280" height="433" alt="성능계수 강의 쪽. 인쇄된 COP 식에 파란 밑줄과 빨간 상자, 별표가 있고, 오른쪽에 손으로 쓴 Q_H = Q_L + W_in과 COP_HP = COP_R + 1 풀이" loading="lazy" decoding="async"><figcaption>성능계수 쪽에 펜으로 그은 밑줄과 상자, 손으로 쓴 풀이</figcaption></figure>
+</div>
+</section>
+
+<section class="part" id="ask">
+<div class="wrap">
+<header><h2>모르는 부분을<br>보이는 그대로 묻습니다</h2><p>그래프든 식이든, 고른 부분을 보고 답합니다. 답은 노트 옆 창에 남아 다시 열어 볼 수 있어요.</p></header>
+<ol class="steps">
+<li><figure class="shot crop below"><img src="shots/ko/ask-1.webp" srcset="shots/ko/ask-1.webp 1440w" sizes="(max-width: 1184px) calc(100vw - 40px), 1120px" width="1440" height="681" alt="P-h 선도 그래프를 네모 틀로 고르고, 아래에 이 범위 설명, 직접 묻기, 글자 읽기, 필기를 텍스트로 단추가 뜬 화면" loading="lazy" decoding="async"><figcaption>AI 도구로 묻고 싶은 부분을 네모나게 고릅니다.</figcaption></figure></li>
+<li class="pair">
+<figure class="shot crop"><img src="shots/ko/ask-2.webp" srcset="shots/ko/ask-2.webp 800w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="800" height="1250" alt="질문 목록. 요약, 번역, 쉽게 설명, 핵심 정리, 문제 풀이, 교정, 퀴즈마다 옆에 연필이 있고, 아래에 꾹 누르면 보내는 문구를 고칠 수 있다는 안내" loading="lazy" decoding="async"><figcaption>질문 목록에서 고르면 바로 보냅니다. 연필을 누르면 문구가 입력칸에 들어가 고쳐서 보낼 수 있고, 길게 누르면 보내는 문구 자체를 바꿉니다.</figcaption></figure>
+<figure class="shot crop"><img src="shots/ko/ask-3.webp" srcset="shots/ko/ask-3.webp 800w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="800" height="1250" alt="팽창밸브가 왜 수직선인지 묻고 수식이 들어간 답을 받은 AI 창" loading="lazy" decoding="async"><figcaption>답은 수식까지 정리돼 옆 창에 남습니다.</figcaption></figure>
+</li>
+</ol>
+<div class="connect">
+<div><h3>내 AI를 연결합니다</h3><p>ChatGPT 계정으로 로그인하거나 OpenAI, Claude, Gemini, DeepSeek, OpenRouter 같은 서비스의 API 키를 넣습니다. 내 컴퓨터에 띄운 모델 서버도 붙일 수 있어요. 요금은 연결한 서비스에서 나가고, Penbrim이 따로 받는 돈은 없습니다.</p><p class="note">키와 로그인 정보는 기기 안에 암호화해 저장합니다. 질문할 때 고른 화면과 노트만 그 AI로 보냅니다.</p></div>
+<figure class="shot window"><img src="shots/ko/connect.webp" srcset="shots/ko/connect.webp 1040w" sizes="(max-width: 960px) calc(100vw - 40px), 460px" width="1040" height="1189" alt="AI 연결 추가 창. ChatGPT 계정, OpenAI API, Claude API, Gemini API, DeepSeek, OpenRouter" loading="lazy" decoding="async"></figure>
+</div>
+</div>
+</section>
+
+<section class="part" id="translate">
+<div class="wrap side flip">
+<header><h2>영어 자료를<br>한국어로 겹쳐 읽습니다</h2><p>번역을 켜면 쪽의 글이 제자리에서 한국어로 바뀝니다. 원래 글의 크기와 굵기, 색에 맞춰 다시 쓰고, 수식이나 숫자만 있는 줄과 목록 기호는 건드리지 않습니다.</p><p class="note">번역은 아직 베타입니다. 펜으로 쓴 필기는 번역 위에 그대로 보입니다.</p></header>
+<figure class="shot crop"><img src="shots/ko/translate-zoom.webp" srcset="shots/ko/translate-zoom.webp 1040w" sizes="(max-width: 960px) calc(100vw - 40px), 640px" width="1040" height="583" alt="영어 냉동 사이클 강의 쪽을 한국어로 번역해 겹친 화면. 1→2 같은 목록 기호와 손글씨 동그라미, 화살표는 그대로 남아 있다" loading="lazy" decoding="async"><figcaption>영어 강의 쪽을 번역한 모습</figcaption></figure>
+</div>
+</section>
+
+<section class="part" id="memo">
+<div class="wrap">
+<header><h2>다시 볼 곳은<br>표시해 둡니다</h2><p>쪽마다 메모를 붙이고, 북마크한 쪽은 목록에서 바로 엽니다.</p></header>
+<div class="pair">
+<figure class="shot crop"><img src="shots/ko/memo.webp" srcset="shots/ko/memo.webp 1040w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="1040" height="827" alt="시험 포인트라는 제목의 노란 메모가 성능계수 풀이 옆에 붙은 화면" loading="lazy" decoding="async"><figcaption>쪽에 붙인 메모. 색을 바꾸거나 접어 둘 수 있어요.</figcaption></figure>
+<figure class="shot crop"><img src="shots/ko/bookmarks.webp" srcset="shots/ko/bookmarks.webp 720w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="720" height="472" alt="3쪽, 4쪽 시험 포인트, 5쪽이 나열된 북마크 목록" loading="lazy" decoding="async"><figcaption>북마크와 메모가 있는 쪽 목록</figcaption></figure>
+</div>
+</div>
+</section>
+
+<section class="part" id="record">
+<div class="wrap">
+<header><h2>녹음하면서 필기합니다</h2><p>녹음은 끊기지 않고, 필기도 그대로 이어집니다. 잠깐 놓쳤다면 놓친 부분을 누르세요. 녹음을 글로 바꾼 내용과 보이는 화면을 AI에 보내, 지금 다루는 내용과 놓친 설명을 알려 줍니다.</p><p class="note">녹음을 글로 바꾸는 데에는 OpenAI API를 씁니다. 위치 보기를 누르면 지금 설명하는 쪽을 찾아 줍니다.</p></header>
+<figure class="shot crop below"><img src="shots/ko/recording-bar.webp" srcset="shots/ko/recording-bar.webp 1440w" sizes="(max-width: 1184px) calc(100vw - 40px), 1120px" width="1440" height="201" alt="녹음 중 도구 막대. 빨간 점과 00:21, 위치 보기, 메모, 받아쓰기, API 전사, 놓친 부분 단추" loading="lazy" decoding="async"><figcaption>녹음 중의 위쪽 막대. 녹음 시간, 위치 보기, 메모, 받아쓰기, API 전사, 놓친 부분</figcaption></figure>
+</div>
+</section>
+
+<section class="part band" id="mac">
+<div class="wrap">
+<header><h2>태블릿에서 쓴 노트를<br>맥에서 이어 봅니다</h2><p>Google Drive를 연결하면 같은 노트를 맥에서 열어 읽고, 쓰고, 묻습니다. 아래는 같은 쪽을 갤럭시 탭과 맥에서 연 모습입니다.</p><p class="note">원하면 기기에서 암호화한 파일만 Drive에 올립니다.</p></header>
+<div class="devices">
+<figure class="shot"><img src="shots/ko/tablet.webp" srcset="shots/ko/tablet.webp 1280w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="1280" height="800" alt="갤럭시 탭에서 연 냉동 사이클 강의 2쪽과 손글씨" loading="lazy" decoding="async"><figcaption><strong>갤럭시 탭</strong></figcaption></figure>
+<figure class="shot window"><img src="shots/ko/mac.webp" srcset="shots/ko/mac-1280.webp 1280w, shots/ko/mac.webp 2120w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="2120" height="1341" alt="맥의 Penbrim 창에서 연 같은 강의 2쪽. 태블릿에서 쓴 밑줄, 동그라미, h = const가 그대로 보인다" loading="lazy" decoding="async"><figcaption><strong>맥</strong></figcaption></figure>
+</div>
+</div>
+</section>
+
+<section class="part" id="download">
+<div class="wrap">
+<header><h2>내려받기</h2><p>두 앱 모두 무료입니다. 설치한 뒤에는 앱이 새 버전을 알려 주고 그대로 업데이트합니다.</p></header>
+<div class="downloads">
+<article class="dl">
+<h3>갤럭시 탭 (Android)</h3>
+<a class="btn" href="https://github.com/JHKS24/penbrim/releases/latest/download/Penbrim.apk"><img src="icon.svg" alt="" width="42" height="42"><span>Android APK 다운로드<small>Penbrim.apk</small></span></a>
+<dl class="facts"><dt>버전</dt><dd>1.0.1 (2026년 12월 9일)</dd><dt>크기</dt><dd>56.3 MB</dd><dt>필요</dt><dd>Android 13 이상, 64비트 ARM</dd></dl>
+<ol><li>태블릿의 브라우저에서 APK를 내려받습니다.</li><li>설치를 물으면 그 브라우저의 앱 설치를 허용합니다.</li><li>내려받은 파일을 다시 눌러 설치합니다.</li></ol>
+<details><summary>설치가 막히면</summary><p>갤럭시의 자동 차단(Auto Blocker)이 켜져 있으면 브라우저에서 받은 앱을 설치할 수 없습니다. 설정 &gt; 보안 및 개인정보 보호 &gt; 자동 차단에서 잠시 끄고 설치한 뒤 다시 켜세요.</p></details>
+</article>
+<article class="dl">
+<h3>Mac</h3>
+<a class="btn" href="https://github.com/JHKS24/penbrim/releases/latest/download/Penbrim-Mac.zip"><img src="icon.svg" alt="" width="42" height="42"><span>Mac용 다운로드 (.zip)<small>Penbrim-Mac.zip</small></span></a>
+<dl class="facts"><dt>버전</dt><dd>1.0.1 (2026년 12월 9일)</dd><dt>크기</dt><dd>5.3 MB</dd><dt>필요</dt><dd>macOS 14 이상, Apple 실리콘</dd></dl>
+<ol><li>zip 파일을 열어 나온 Penbrim을 응용 프로그램 폴더로 옮깁니다.</li><li>Penbrim을 엽니다.</li></ol>
+<details><summary>처음 열 때 막히면</summary><p>앱 스토어 밖에서 받은 앱이라 처음 한 번 확인 창이 뜰 수 있습니다. 시스템 설정 &gt; 개인정보 보호 및 보안 아래쪽에서 그래도 열기를 누른 뒤 다시 여세요.</p></details>
+</article>
+</div>
+<p class="after"><a href="https://github.com/JHKS24/penbrim/releases">모든 버전과 바뀐 점</a></p>
+</div>
+</section>
+
+<section class="part" id="faq">
+<div class="wrap">
+<header><h2>자주 묻는 질문</h2></header>
+<div class="faq"><details><summary>정말 무료인가요?</summary><p>네. 앱은 무료입니다. AI 기능을 쓰면 연결한 서비스의 요금이 그 계정에 청구됩니다.</p></details><details><summary>노트는 어디에 저장되나요?</summary><p>기기 안에 저장됩니다. Google Drive를 연결하면 내 Drive의 앱 전용 공간에 백업되고, 맥과 같은 노트를 나눕니다. 암호화를 켜면 기기에서 암호화한 파일만 올라갑니다.</p></details><details><summary>어떤 기기에서 쓸 수 있나요?</summary><p>Android 13 이상의 태블릿(64비트 ARM)과 macOS 14 이상의 Apple 실리콘 맥입니다. S Pen이 있는 갤럭시 탭에 맞춰 만들었습니다.</p></details><details><summary>맥만 있어도 되나요?</summary><p>네. 맥에서도 PDF를 가져와 쓰고 물을 수 있습니다.</p></details><details><summary>Google 계정이 꼭 있어야 하나요?</summary><p>아니요. 한 기기에서만 쓸 때는 필요 없습니다. 맥과 이어 쓰거나 백업하려면 연결하세요.</p></details></div>
+</div>
+</section>
+</main>
+<footer class="foot">
+<div class="wrap">
+<a class="brand" href="./"><img src="icon.svg" alt="" width="22" height="22">Penbrim</a>
+<nav aria-label="바닥글"><a href="privacy.html">개인정보처리방침</a><a href="https://github.com/JHKS24/penbrim">GitHub</a><a href="en/" hreflang="en" lang="en">English</a></nav>
+</div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,17 @@
+<resources>
+    <string name="audio_request_metadata">%1$s, %2$s bytes\nProvider: OpenAI API (%3$s)</string>
+    <string name="memo_enter_content">Enter some text.</string>
+    <string name="artifact_crop_description">Drag to select the area of the artifact to ask about</string>
+    <string name="drive_unused_period_description">Notes unused for %1$s</string>
+    <string name="page_body_description">Page text</string>
+    <string name="text_size_description">Text size, %1$s</string>
+    <string name="text_heading_1">Heading 1</string>
+    <string name="text_heading_2">Heading 2</string>
+    <string name="text_heading_3">Heading 3</string>
+    <string name="text_body_1">Body 1</string>
+    <string name="text_body_2">Body 2</string>
+    <string-array name="text_background_names">
+        <item>Transparent</item><item>Red</item><item>Orangeade</item><item>Yellow</item>
+        <item>Green</item><item>Royal blue</item><item>Ultraviolet</item><item>Black</item>
+    </string-array>
+</resources>

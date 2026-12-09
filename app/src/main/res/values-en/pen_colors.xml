@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="pen_colors_1">
+        <item>Red</item>
+        <item>Orangeade</item>
+        <item>Yellow</item>
+        <item>Green</item>
+        <item>Norse blue</item>
+        <item>Royal blue</item>
+        <item>Ultraviolet</item>
+        <item>Black</item>
+    </string-array>
+    <string-array name="pen_colors_2">
+        <item>Virtual pink</item>
+        <item>Vibrant orange</item>
+        <item>Spectra yellow</item>
+        <item>Limeade</item>
+        <item>Blue Curacao</item>
+        <item>Strong blue</item>
+        <item>Friar brown</item>
+        <item>Neutral grey</item>
+    </string-array>
+    <string-array name="pen_colors_21">
+        <item>Light yellow</item>
+        <item>Dark pink</item>
+        <item>Light green</item>
+        <item>Warm blue</item>
+        <item>Light grey</item>
+        <item>Dark grey</item>
+        <item>Warm yellow</item>
+        <item>Green apple</item>
+    </string-array>
+    <string-array name="pen_colors_4">
+        <item>Coral</item>
+        <item>Red clay</item>
+        <item>Ombre blue</item>
+        <item>Bottle green</item>
+        <item>Captain\'s blue</item>
+        <item>Navy blue</item>
+        <item>Leather brown</item>
+        <item>Chateau grey</item>
+    </string-array>
+    <string-array name="pen_colors_3">
+        <item>Orange</item>
+        <item>Flame orange</item>
+        <item>Buff orange</item>
+        <item>Spinach green</item>
+        <item>Gentian violet</item>
+        <item>Burnt olive</item>
+        <item>Agate green</item>
+        <item>Forest green</item>
+    </string-array>
+    <string-array name="pen_colors_5">
+        <item>Little boy blue</item>
+        <item>Ballad blue</item>
+        <item>Green lily</item>
+        <item>Yellow cream</item>
+        <item>Orange rust</item>
+        <item>Purple</item>
+        <item>Pink lady</item>
+        <item>Brown sugar</item>
+    </string-array>
+    <string-array name="pen_colors_6">
+        <item>Bright white</item>
+        <item>Grey</item>
+        <item>Dove grey</item>
+        <item>Wild dove grey</item>
+        <item>Steel grey</item>
+        <item>Charcoal grey</item>
+        <item>Back olive</item>
+        <item>Jet black</item>
+    </string-array>
+    <string-array name="pen_colors_7">
+        <item>Grey sand</item>
+        <item>Impatiens pink</item>
+        <item>Shell pink</item>
+        <item>Sachet pink</item>
+        <item>Blue ice</item>
+        <item>Sweet lavender</item>
+        <item>Lavender mist</item>
+        <item>Spring crocus</item>
+    </string-array>
+    <string-array name="pen_colors_8">
+        <item>Mint</item>
+        <item>Cadmium green</item>
+        <item>Halogen blue</item>
+        <item>Deep lavender</item>
+        <item>Blue radiance</item>
+        <item>Cornflower blue</item>
+        <item>Blue depths</item>
+        <item>Black iris</item>
+    </string-array>
+    <string-array name="pen_colors_9">
+        <item>Yellow green</item>
+        <item>Eggshell blue</item>
+        <item>Salmon buff</item>
+        <item>Dusty orange</item>
+        <item>True navy</item>
+        <item>Aster purple</item>
+        <item>Violet</item>
+        <item>Burnt ochre</item>
+    </string-array>
+    <string-array name="pen_colors_10">
+        <item>Brilliant blue</item>
+        <item>Spring bouquet green</item>
+        <item>Light purple</item>
+        <item>Fandango pink</item>
+        <item>Blue</item>
+        <item>Spring green</item>
+        <item>Lime</item>
+        <item>Reddish orange</item>
+    </string-array>
+    <string-array name="pen_colors_11">
+        <item>Pinkish red</item>
+        <item>Deep saffron</item>
+        <item>Caribbean blue</item>
+        <item>Blue violet</item>
+        <item>Goldenrod</item>
+        <item>Acid green</item>
+        <item>Cyan turquoise</item>
+        <item>Fuchsia</item>
+    </string-array>
+    <string-array name="pen_colors_12">
+        <item>Hot magenta</item>
+        <item>Ferrari red</item>
+        <item>Electric green</item>
+        <item>Electric ultramarine</item>
+        <item>Fashion fuchsia</item>
+        <item>Electric yellow</item>
+        <item>Electric cyan</item>
+        <item>Electric purple</item>
+    </string-array>
+    <string-array name="pen_colors_13">
+        <item>Classic rose</item>
+        <item>Banana mania</item>
+        <item>Baby blue</item>
+        <item>Pale lavender</item>
+        <item>Blond</item>
+        <item>Tea green</item>
+        <item>Aquamarine</item>
+        <item>Pink lace</item>
+    </string-array>
+    <string-array name="pen_colors_14">
+        <item>Brink pink</item>
+        <item>Salmon pink</item>
+        <item>Bitter lemon</item>
+        <item>Celadon</item>
+        <item>Coral pink</item>
+        <item>Saffron</item>
+        <item>Crystal</item>
+        <item>Pale cornflower blue</item>
+    </string-array>
+    <string-array name="pen_colors_15">
+        <item>Kobi</item>
+        <item>Cotton candy</item>
+        <item>Lavender blue</item>
+        <item>Lilac</item>
+        <item>Light fuchsia pink</item>
+        <item>Soap</item>
+        <item>Pastel blue</item>
+        <item>Light khaki</item>
+    </string-array>
+    <string-array name="pen_colors_100">
+        <item>Ink black</item>
+        <item>Ink navy</item>
+        <item>Ink red</item>
+        <item>Ink green</item>
+        <item>Ink ochre</item>
+        <item>Ink violet</item>
+        <item>Ink slate</item>
+        <item>Ink brown</item>
+    </string-array>
+</resources>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy: Penbrim</title>
+<meta name="description" content="How Penbrim handles information from Google Drive and the AI services you connect.">
+<link rel="canonical" href="https://jhks24.github.io/penbrim/en/privacy.html">
+<link rel="alternate" hreflang="ko" href="https://jhks24.github.io/penbrim/privacy.html">
+<link rel="alternate" hreflang="en" href="https://jhks24.github.io/penbrim/en/privacy.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Privacy policy: Penbrim">
+<meta property="og:description" content="How Penbrim handles information from Google Drive and the AI services you connect.">
+<meta property="og:url" content="https://jhks24.github.io/penbrim/en/privacy.html">
+<meta property="og:image" content="https://jhks24.github.io/penbrim/og-en.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200;300&amp;family=Roboto:wght@400;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+<a class="brand" href="./"><img src="../icon.svg" alt="" width="30" height="30">Penbrim</a>
+<nav class="nav" aria-label="Site"><a href="./#write">Features</a><a href="./#mac">Mac</a><a href="./#download">Download</a><a href="./#faq">FAQ</a><a class="lang" href="../privacy.html" hreflang="ko" lang="ko">한국어</a></nav>
+</header>
+</div>
+<main id="main">
+<div class="wrap doc">
+<h1>Privacy policy</h1>
+<p class="updated">Penbrim for Android and Mac. Effective December 9, 2026.</p>
+<p>This policy explains how Penbrim uses information it receives from your Google account and Drive, and what it sends to the AI services you connect. Penbrim is independently developed and has no server that collects user data.</p>
+
+<h2>Permission requested</h2>
+<ul>
+<li><code>https://www.googleapis.com/auth/drive.appdata</code> lets Penbrim read, create and delete data in its own hidden folder (appDataFolder) in your Google Drive. Penbrim cannot access your other Drive files.</li>
+</ul>
+
+<h2>What the apps use from Google and why</h2>
+<ul>
+<li>Note backups. When you turn on backup and sync, the tablet and Mac apps upload your notes to the hidden folder. Backups include PDFs, pen strokes, text boxes, photos, recordings, attachments, and AI conversations and memos linked to the note. Your other devices signed in to the same account download them to show the notes.</li>
+<li>Shared AI connections. A tablet and a Mac on the same account can share API keys, the ChatGPT sign-in and model settings. Penbrim keeps an encrypted connections file and the secret used for its encryption in the hidden folder. Conversations and memos are not in the connections file.</li>
+<li>Mac transcription. When you choose to transcribe a recording on your Mac, the request and the resulting transcript pass through the hidden folder.</li>
+<li>Account email address. Penbrim reads the address Drive returns to show which account is connected, and stores it only on the device.</li>
+<li>Google sign-in. The authorization that keeps you signed in stays on the device. Google Play services manages it on Android; on the Mac it is kept in a file locked by that Mac's Secure Enclave.</li>
+</ul>
+<p>Penbrim uses this Google data only for backup, sync, showing your notes and sharing connections between your devices. It is not used for ads or analytics, not sold, and not passed on to other people or companies. The developer cannot see your backups. Backup data moves only between your devices and Google.</p>
+
+<h2>AI assistant (optional)</h2>
+<p>The AI assistant works only with services you connect yourself under AI connections in Settings: a ChatGPT account, an OpenAI, Anthropic Claude or Google Gemini API key, an OpenAI-compatible service you add (for example DeepSeek, OpenRouter, Groq, Mistral or xAI), or a model server on your own computer or network. Only when you send a question does the app send that service the following.</p>
+<ul>
+<li>Your question.</li>
+<li>What you turn on with the chips above the input: an image of the visible screen or the area you picked, with handwriting; details of the note (name, page count, current page and text boxes); and the whole note as a PDF with your annotations.</li>
+<li>Earlier questions and answers in the same conversation and the memos you check. You can turn these off in the conversation and memos panel.</li>
+</ul>
+<p>If you choose AI for translated view, the page's text goes to the AI you picked. With on-device translation (Google ML Kit) the page is translated on the device, and only the language models are downloaded from Google once. If you choose an OCR model on your computer for reading text, the image of the area you picked goes to that model server.</p>
+
+<h2>Recording (optional)</h2>
+<ul>
+<li>With API transcription on, the recording is sent to OpenAI in 30-second pieces with your own OpenAI API key and turned into text while you record. With it off, only the part needed (up to 15 minutes) is sent when you tap Catch up.</li>
+<li>When you tap Catch up, the transcript and the visible screen go to the AI chosen in the AI panel.</li>
+<li>OpenAI dictation and Transcribe with OpenAI also send speech or the recording to OpenAI with your OpenAI API key.</li>
+<li>On-device speech recognition and Transcribe on this device stay on the device. If you choose Transcribe on Mac, your connected Mac processes the audio and the request and result pass through Drive.</li>
+</ul>
+
+<h2>AI credentials and the services' own policies</h2>
+<p>API keys and sign-ins are stored encrypted on the device and, for sharing between your devices, encrypted in your hidden Drive folder as described above. With sync on, AI conversations and memos linked to a note travel with it through Drive. Conversations outside a note stay on the device. Nothing goes to the Penbrim developer.</p>
+<p>What you send is handled under that service's own policy. On the unpaid Gemini API tier, Google may use what is sent to improve its services; check the terms for your account.</p>
+<p>With Keep conversations on OpenAI and continue them turned on, OpenAI keeps the conversation for 30 days so the next question continues it. With it off, the default, the app asks OpenAI not to store requests. Deleting a conversation in the app also asks OpenAI to delete the copy kept there.</p>
+
+<h2>Optional backup encryption</h2>
+<p>With backup encryption on, note files and their names are encrypted with a key derived from your passphrase before upload. The passphrase is never sent to Google or stored. Drive holds only a wrapped key that cannot be opened without it.</p>
+
+<h2>Update checks</h2>
+<p>To tell you about new versions, the app downloads version information and installers from public GitHub releases. No notes or account details are sent.</p>
+
+<h2>Google API Services User Data Policy</h2>
+<p>Penbrim's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+<h2>Retention and deletion</h2>
+<ul>
+<li>Disconnect in Settings disconnects that device only. Notes already on it stay.</li>
+<li>You can remove the access of Penbrim (formerly PenLens) under third-party connections in your Google account.</li>
+<li>To delete the hidden app data, open Google Drive on the web and go to Settings, then Manage apps.</li>
+</ul>
+
+<h2>Contact</h2>
+<p>For questions about this policy, use the <a href="https://github.com/JHKS24/penbrim/issues">GitHub issue tracker</a>. The effective date at the top changes when the policy is updated.</p>
+</div>
+</main>
+<footer class="foot">
+<div class="wrap">
+<a class="brand" href="./"><img src="../icon.svg" alt="" width="22" height="22">Penbrim</a>
+<nav aria-label="Footer"><a href="privacy.html">Privacy</a><a href="https://github.com/JHKS24/penbrim">GitHub</a><a href="../privacy.html" hreflang="ko" lang="ko">한국어</a></nav>
+</div>
+</footer>
+</body>
+</html>

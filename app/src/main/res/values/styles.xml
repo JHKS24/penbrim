@@ -1,0 +1,22 @@
+<resources>
+    <style name="PenLensLight" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F8F9FB</item>
+        <item name="android:navigationBarColor">#F8F9FB</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#364D9B</item>
+        <item name="android:windowBackground">#F8F9FB</item>
+    </style>
+    <style name="PenLensDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#15171B</item>
+        <item name="android:navigationBarColor">#15171B</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:colorAccent">#93A8F2</item>
+        <item name="android:windowBackground">#15171B</item>
+        <item name="android:colorBackground">#1F2228</item>
+    </style>
+    <style name="PenLens" parent="PenLensLight" />
+</resources>

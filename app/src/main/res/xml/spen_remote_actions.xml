@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<remote-actions version="1.2" actionset_label="@string/spen_actions">
+    <action id="pen_button" label="@string/spen_pen_button" priority="1" trigger_key="AT">
+        <preference name="gesture" value="click" />
+        <preference name="button_only" value="true" />
+    </action>
+    <action id="eraser" label="@string/spen_eraser" priority="2" trigger_key="POUND">
+        <preference name="gesture" value="double_click" />
+        <preference name="button_only" value="true" />
+    </action>
+    <action id="undo" label="@string/spen_undo" priority="3" trigger_key="F7"
+        repeatable="true" repeatable_interval="short">
+        <preference name="gesture" value="swipe_left" />
+        <preference name="motion_only" value="true" />
+    </action>
+    <action id="redo" label="@string/spen_redo" priority="4" trigger_key="F8"
+        repeatable="true" repeatable_interval="short">
+        <preference name="gesture" value="swipe_right" />
+        <preference name="motion_only" value="true" />
+    </action>
+</remote-actions>
