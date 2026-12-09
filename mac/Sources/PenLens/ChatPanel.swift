@@ -68,7 +68,7 @@ final class ChatPanelModel {
     static func prompt(of q: Quick) -> String { UserDefaults.standard.string(forKey: wordingKey(q.id)) ?? q.prompt }
 }
 
-private enum PanelCard: Equatable { case context, quick, models, usage }
+private enum PanelCard: Equatable { case context, quick, models, usage, cost }
 
 enum DrawerTab { case conversations, memos }
 
@@ -85,7 +85,6 @@ struct ChatPanel: View {
     @Environment(AIModel.self) private var ai
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
-    @State private var effortFrame: CGRect = .zero
     @State private var card: PanelCard?
     @State private var heldQuick: String?
     @State private var wordingTick = 0
@@ -100,6 +99,7 @@ struct ChatPanel: View {
     @State private var drawer: DrawerTab?
     @State private var againTurn: String?
     @State private var panelHeight: CGFloat = 0
+    @State private var panelWidth: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -127,7 +127,7 @@ struct ChatPanel: View {
         .background(Pal.paper)
         .clipped()
         .overlay { cardLayer }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { panelHeight = $0.height; panelWidth = $0.width }
         .onAppear {
             settleProvider()
             chat.focusTick += 1
@@ -144,93 +144,45 @@ struct ChatPanel: View {
     }
 
     private var head: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button { if card == .models { dismissCard() } else { openCard(.models) } } label: {
-                    HStack(spacing: 6) {
-                        if needsSignIn {
-                            Circle().fill(Pal.warn).frame(width: 8, height: 8).padding(.horizontal, 4)
-                                .accessibilityLabel(uiText("연결 확인 필요"))
-                        } else {
-                            Icon(name: "ic_sparkles", size: 17, tint: Pal.accent)
-                        }
-                        Text(providerTitle).font(.pen(13, true)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.tail)
-                        if let effort = effortLabel {
-                            Text(effort).font(.pen(12)).foregroundStyle(Pal.quiet).lineLimit(1).fixedSize()
-                        }
-                        Icon(name: "ic_chevron_down", size: 14, tint: Pal.muted)
-                            .rotationEffect(.degrees(card == .models ? 180 : 0))
-                    }
-                    .padding(.horizontal, 8).frame(height: 34).contentShape(Rectangle())
-                    .background(RoundedRectangle(cornerRadius: 8).fill(card == .models ? Pal.active : .clear))
-                }
-                .buttonStyle(PressStyle(radius: 8))
-                .help(uiText("chat.choose_ai_provider_and_model"))
-                Spacer(minLength: 4)
-                IconButton(icon: "ic_plus", help: uiText("chat.new_title"), tint: Pal.muted, box: 34, size: 20) { newChat() }
-                IconButton(icon: "ic_history", help: uiText("대화 목록과 메모"), tint: Pal.muted, box: 34, size: 20) {
-                    openDrawer(.conversations)
-                }
-                let sideLabel = panelOnLeft ? uiText("chat.move_ai_panel_right") : uiText("chat.move_ai_panel_left")
-                Button { panelOnLeft.toggle() } label: {
-                    Image(systemName: panelOnLeft ? "sidebar.right" : "sidebar.left")
-                        .font(.system(size: 14)).foregroundStyle(Pal.muted)
-                        .frame(width: 34, height: 34).contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle(radius: 8))
-                .help(sideLabel).accessibilityLabel(sideLabel)
-                IconButton(icon: "ic_x", help: uiText("chat.close"), tint: Pal.muted, box: 34, size: 20, action: close)
+        let title = conversation?.interfaceTitle ?? uiText("chat.new_title")
+        let sum = ChatTotals(conversation?.turns ?? [])
+        return HStack(spacing: 0) {
+            Button { openDrawer(.conversations) } label: {
+                Text(title).font(.pen(14, true)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.tail)
+                    .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .padding(.leading, 8).padding(.trailing, 6)
-            .frame(height: 46)
-            Rectangle().fill(Pal.border).frame(height: 1)
-            subbar
+            .buttonStyle(PressStyle(radius: 8))
+            .help(uiText("대화 바꾸기"))
+            .accessibilityLabel(uiText("대화: %@. 눌러서 바꾸기", title))
+            .padding(.trailing, 2)
+            usageMark("ic_gauge", .usage, help: UsageWords.contextWords(sum, window: contextWindow), spoken: uiText("맥락 보기"))
+            usageMark("ic_dollar_sign", .cost, help: UsageWords.costWords(sum), spoken: uiText("비용 보기"))
+            IconButton(icon: "ic_plus", help: uiText("chat.new_title"), tint: Pal.muted, box: 34, size: 20) { newChat() }
+            IconButton(icon: "ic_history", help: uiText("대화 목록과 메모"), tint: Pal.muted, box: 34, size: 20) {
+                openDrawer(.conversations)
+            }
+            let sideLabel = panelOnLeft ? uiText("chat.move_ai_panel_right") : uiText("chat.move_ai_panel_left")
+            Button { panelOnLeft.toggle() } label: {
+                Image(systemName: panelOnLeft ? "sidebar.right" : "sidebar.left")
+                    .font(.system(size: 14)).foregroundStyle(Pal.muted)
+                    .frame(width: 34, height: 34).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(radius: 8))
+            .help(sideLabel).accessibilityLabel(sideLabel)
+            IconButton(icon: "ic_x", help: uiText("chat.close"), tint: Pal.muted, box: 34, size: 20, action: close)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 46)
+    }
+
+    private func usageMark(_ icon: String, _ which: PanelCard, help: String, spoken: String) -> some View {
+        IconButton(icon: icon, help: help, selected: card == which, tint: Pal.muted, box: 34, size: 18, spoken: spoken) {
+            if card == which { dismissCard() } else { openCard(which) }
         }
     }
 
-    private var subbar: some View {
-        let title = conversation?.interfaceTitle ?? uiText("chat.new_title")
-        let memos = ai.memos(chat.space)
-        let picked = memos.filter(\.included).count
-        return HStack(spacing: 0) {
-            Button { openDrawer(.conversations) } label: {
-                HStack(spacing: 4) {
-                    Text(title).font(.pen(12.5)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.tail)
-                    if chat.space != note.id, let started = model.notes.first(where: { $0.id == chat.space }) {
-                        Text(started.name).font(.pen(12)).foregroundStyle(Pal.quiet).lineLimit(1).truncationMode(.tail)
-                    }
-                    Icon(name: "ic_chevron_down", size: 12, tint: Pal.muted)
-                }
-                .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle(radius: 7))
-            .help(uiText("대화 바꾸기"))
-            .accessibilityLabel(uiText("대화: %@. 눌러서 바꾸기", title))
-            Spacer(minLength: 8)
-            let meter = UsageWords.meter(ChatTotals(conversation?.turns ?? []), window: chat.provider.flatMap { ai.ready($0) ? ai.contextWindow($0) : nil })
-            Button { if card == .usage { dismissCard() } else { openCard(.usage) } } label: {
-                HStack(spacing: 4) {
-                    Icon(name: "ic_gauge", size: 13, tint: card == .usage ? Pal.accent : Pal.muted)
-                    Text(meter).font(.pen(12)).foregroundStyle(card == .usage ? Pal.accent : Pal.muted).lineLimit(1).fixedSize()
-                }
-                .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
-                .background(RoundedRectangle(cornerRadius: 7).fill(card == .usage ? Pal.active : .clear))
-            }
-            .buttonStyle(PressStyle(radius: 7))
-            .help(uiText("맥락과 비용"))
-            .accessibilityLabel(uiText("맥락과 비용: %@. 누르면 자세히 보여요.", meter))
-            Button { openDrawer(.memos) } label: {
-                Text(uiText("메모 %@개 적용", "\(picked)")).font(.pen(12, true)).foregroundStyle(Pal.accent)
-                    .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle(radius: 7))
-            .help(uiText("대화 메모 고르기"))
-            .accessibilityLabel(uiText("대화 메모 %1$@개 중 %2$@개가 질문과 함께 가요. 눌러서 고르기", "\(memos.count)", "\(picked)"))
-        }
-        .padding(.horizontal, 6)
-        .frame(height: 32)
-        .background(Pal.bg)
-    }
+    private var contextWindow: Int? { chat.provider.flatMap { ai.ready($0) ? ai.contextWindow($0) : nil } }
 
     private var effortLabel: String? {
         guard let p = chat.provider, ai.ready(p), !ai.model(p).isEmpty, ai.efforts(p).contains(where: { $0 != "auto" }) else { return nil }
@@ -242,6 +194,15 @@ struct ChatPanel: View {
         guard ai.ready(p) else { return uiText("chat.connect", "\(ai.shortName(p))") }
         let model = ai.modelLabel(p)
         return model.isEmpty ? ai.shortName(p) : p == ai.compatible ? model : "\(ai.shortName(p)): \(model)"
+    }
+
+    private var chipWords: String {
+        guard let p = chat.provider else { return uiText("set.sec_ai") }
+        guard ai.ready(p) else { return uiText("chat.connect", "\(ai.shortName(p))") }
+        guard !ai.model(p).isEmpty else { return ai.shortName(p) }
+        let label = ai.modelLabel(p)
+        let effort = effortLabel == nil ? nil : ModelChip.effort(ai.effort(p))
+        return [ModelChip.model(label.isEmpty ? ai.model(p) : label), effort].compactMap { $0 }.joined(separator: " ")
     }
 
     private func settleProvider() {
@@ -500,7 +461,6 @@ struct ChatPanel: View {
                         .lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 6)
                     Text(uiText("변경")).font(.pen(12, true)).foregroundStyle(Pal.accent)
-                    Icon(name: "ic_chevron_down", size: 12, tint: Pal.accent)
                 }
                 .padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 30)
                 .background(Pal.bg).contentShape(Rectangle())
@@ -514,20 +474,17 @@ struct ChatPanel: View {
                 .frame(height: composeHeight)
                 .padding(.top, 4)
             HStack(spacing: 2) {
-                tool(uiText("빠른 질문"), icon: "ic_wand_sparkles", on: card == .quick,
-                     help: uiText("빠른 질문") + ": " + ChatPanelModel.quick.map(\.label).joined(separator: ", ")) {
-                    if card == .quick { card = nil } else { openCard(.quick) }
-                }
                 tool(chat.attachments.isEmpty ? "" : "\(chat.attachments.count)", icon: "ic_paperclip", on: !chat.attachments.isEmpty,
                      help: uiText("사진이나 파일(PDF, 텍스트)을 이 질문에 붙이기"),
                      spoken: chat.attachments.isEmpty ? uiText("첨부") : uiText("첨부 %@개", "\(chat.attachments.count)")) { pickAttachments() }
+                tool(uiText("질문"), icon: "ic_message_square", on: card == .quick,
+                     help: uiText("질문") + ": " + ChatPanelModel.quick.map(\.label).joined(separator: ", ")) {
+                    if card == .quick { card = nil } else { openCard(.quick) }
+                }
                 tool(uiText("웹"), icon: "ic_globe", on: chat.web && searchable, enabled: searchable,
                      help: searchable ? uiText("답할 때 웹 검색 켜고 끄기") : uiText("이 모델은 웹 검색을 하지 않아요")) { chat.web.toggle() }
-                if let effort = effortLabel, let p {
-                    tool(uiText("추론: %@", effort), icon: nil, on: false, help: uiText("추론 강도 바꾸기")) { effortMenu(p) }
-                        .anchor($effortFrame)
-                }
                 Spacer(minLength: 6)
+                modelChip.padding(.trailing, 4)
                 if chat.busy {
                     Button { chat.task?.cancel() } label: {
                         RoundedRectangle(cornerRadius: 2.5).fill(Pal.paper).frame(width: 10, height: 10)
@@ -570,6 +527,7 @@ struct ChatPanel: View {
             .padding(.horizontal, 8).frame(height: 28)
             .background(RoundedRectangle(cornerRadius: 8).fill(on ? Pal.active : .clear))
             .contentShape(Rectangle())
+            .fixedSize()
         }
         .buttonStyle(PressStyle(radius: 8))
         .disabled(!enabled || chat.busy).opacity(enabled ? 1 : 0.4)
@@ -578,15 +536,28 @@ struct ChatPanel: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func effortMenu(_ p: String) {
-        let now = ai.effort(p)
-        overlays.show(MenuSpec(anchor: effortFrame, groups: [ai.efforts(p).map { e in
-            MenuEntry(label: AIModel.effortName(e), chosen: e == now) { ai.chooseEffort(p, e) }
-        }], width: 200))
+    private var modelChip: some View {
+        let words = chipWords
+        let on = card == .models
+        return Button { if on { dismissCard() } else { openCard(.models) } } label: {
+            HStack(spacing: 5) {
+                if needsSignIn { Circle().fill(Pal.warn).frame(width: 7, height: 7) }
+                Text(words).font(.pen(12, on)).foregroundStyle(on ? Pal.accent : Pal.muted)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8).fill(on ? Pal.active : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(radius: 8))
+        .disabled(chat.asking)
+        .help(providerTitle)
+        .accessibilityLabel(uiText("모델 %@. 눌러서 AI와 모델, 추론 바꾸기", words) + (needsSignIn ? ", " + uiText("연결 확인 필요") : ""))
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func openCard(_ which: PanelCard) {
-        guard !chat.asking, which == .models || which == .usage || !chat.busy else { return }
+        guard !chat.asking, which == .models || which == .usage || which == .cost || !chat.busy else { return }
         if which == .context { thumb = chat.visualReference?.image ?? capture.snapshot() }
         heldQuick = nil
         withAnimation(Motion.easeOut) { card = which }
@@ -602,23 +573,23 @@ struct ChatPanel: View {
                     switch card {
                     case .context: contextCard.padding(.horizontal, 12).padding(.bottom, max(footHeight - 4, 0))
                     case .quick: quickCard.padding(.leading, 18).padding(.bottom, 48)
-                    case .usage:
-                        cardStyle(usageCard)
-                            .frame(width: 340)
-                            .padding(.trailing, 8).padding(.top, 46 + 1 + 32 + 2)
+                    case .usage, .cost:
+                        cardStyle(usageCard(cost: card == .cost))
+                            .frame(width: min(340, max(panelWidth - 16, 0)))
+                            .padding(.trailing, 8).padding(.top, 46 + 1 + 2)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     case .models:
                         cardStyle(ModelPicker(chat: chat, manage: {
                             dismissCard()
                             openSettings()
                         }))
-                        .frame(maxHeight: min(560, max(240, panelHeight - 46 - footHeight - 8)), alignment: .top)
+                        .frame(maxHeight: min(560, max(240, panelHeight - footHeight - (46 + 1 + 12) + 10 - 6)), alignment: .bottom)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 8).padding(.top, 44)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .padding(.horizontal, 20).padding(.bottom, max(footHeight - 4, 0))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     }
                 }
-                .transition(.opacity.combined(with: .offset(y: card == .models || card == .usage ? -4 : 4)))
+                .transition(.opacity.combined(with: .offset(y: card == .usage || card == .cost ? -4 : 4)))
             }
             .onKeyPress(.escape) { dismissCard(); return .handled }
         }
@@ -1126,16 +1097,16 @@ struct ChatPanel: View {
         if !problems.isEmpty { overlays.notify(problems.joined(separator: "\n")) }
     }
 
-    private var usageCard: some View {
+    private func usageCard(cost: Bool) -> some View {
         let turns = conversation?.turns ?? []
         let sum = ChatTotals(turns)
-        let window = chat.provider.flatMap { ai.ready($0) ? ai.contextWindow($0) : nil }
+        let window = contextWindow
         let pdfLimit = chat.provider.flatMap { ai.ready($0) ? ai.pdfLimit($0) : nil }
         let answered = turns.filter { !$0.answer.isEmpty && ($0.status == nil || $0.status == .complete) }.count
         let enabled = answered > 0 && !chat.busy && !chat.compacting
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                Text(uiText("맥락과 비용")).font(.pen(14, true)).foregroundStyle(Pal.ink)
+                Text(cost ? uiText("이 대화 비용") : uiText("지금 맥락")).font(.pen(14, true)).foregroundStyle(Pal.ink)
                 Spacer(minLength: 8)
                 IconButton(icon: "ic_x", help: uiText("range.close"), tint: Pal.muted, box: 30, size: 18) { dismissCard() }
             }
@@ -1143,14 +1114,23 @@ struct ChatPanel: View {
             Rectangle().fill(Pal.border).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    usageSection(uiText("지금 맥락"), UsageWords.contextLines(sum, window: window))
-                    usageSection(uiText("이 대화 비용"), UsageWords.costLines(sum))
-                    usageSection(uiText("한 질문에 보내는 양"), UsageWords.limitLines(pdfLimit: pdfLimit))
+                    if cost {
+                        usageSection(nil, UsageWords.costLines(sum))
+                    } else {
+                        usageSection(nil, UsageWords.contextLines(sum, window: window))
+                        usageSection(uiText("한 질문에 보내는 양"), UsageWords.limitLines(pdfLimit: pdfLimit))
+                    }
                 }
                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 2)
             }
-            .frame(maxHeight: max(160, panelHeight - 46 - 33 - 200))
+            .frame(maxHeight: max(160, panelHeight - 47 - 200))
             .fixedSize(horizontal: false, vertical: true)
+            if !cost { compactFoot(enabled: enabled) }
+        }
+    }
+
+    private func compactFoot(enabled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
             Rectangle().fill(Pal.border).frame(height: 1)
             VStack(alignment: .leading, spacing: 8) {
                 Text(uiText("AI가 이 대화를 요약하고, 그 요약을 첫 답으로 새 대화를 시작해요. 다음 질문부터는 긴 앞 대화 대신 요약이 가서 맥락과 비용이 줄어요. 요약에는 질문 한 번만큼 비용이 들어요."))
@@ -1165,9 +1145,9 @@ struct ChatPanel: View {
         }
     }
 
-    private func usageSection(_ title: String, _ lines: [String]) -> some View {
+    private func usageSection(_ title: String?, _ lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.pen(13, true)).foregroundStyle(Pal.ink)
+            if let title { Text(title).font(.pen(13, true)).foregroundStyle(Pal.ink) }
             Text(lines.joined(separator: "\n")).font(.pen(12.5)).foregroundStyle(Pal.muted).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }

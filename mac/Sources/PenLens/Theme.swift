@@ -172,6 +172,7 @@ struct IconButton: View {
     var tint: Color = Pal.ink
     var box: CGFloat = 44
     var size: CGFloat = 24
+    var spoken: String? = nil
     let action: () -> Void
     @State private var hovering = false
 
@@ -185,7 +186,8 @@ struct IconButton: View {
         .buttonStyle(PressStyle(radius: 12))
         .onHover { hovering = $0 }
         .help(help)
-        .accessibilityLabel(help)
+        .accessibilityLabel(spoken ?? help)
+        .accessibilityValue(spoken == nil ? "" : help)
     }
 }
 

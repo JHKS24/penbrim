@@ -101,6 +101,9 @@ extension IconData {
             .init(d: "M 12 15 L 18 15", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 10 8 L 20 8 C 21.105 8 22 8.895 22 10 L 22 20 C 22 21.105 21.105 22 20 22 L 10 22 C 8.895 22 8 21.105 8 20 L 8 10 C 8 8.895 8.895 8 10 8 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 4 16 C 2.9 16 2 15.1 2 14 L 2 4 C 2 2.9 2.9 2 4 2 L 14 2 C 15.1 2 16 2.9 16 4", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_dollar_sign": .init(viewport: 24, shapes: [
+            .init(d: "M 12 2 L 12 22", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 17 5 L 9.5 5 C 7.567 5 6 6.567 6 8.5 C 6 10.433 7.567 12 9.5 12 L 14.5 12 C 16.433 12 18 13.567 18 15.5 C 18 17.433 16.433 19 14.5 19 L 6 19", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_ellipsis_vertical": .init(viewport: 24, shapes: [
             .init(d: "M 11 12 C 11 12.552 11.448 13 12 13 C 12.552 13 13 12.552 13 12 C 13 11.448 12.552 11 12 11 C 11.448 11 11 11.448 11 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 11 5 C 11 5.552 11.448 6 12 6 C 12.552 6 13 5.552 13 5 C 13 4.448 12.552 4 12 4 C 11.448 4 11 4.448 11 5", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
@@ -163,6 +166,9 @@ extension IconData {
             .init(d: "M 12 10 L 12 16", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 9 13 L 15 13", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 20 20 C 21.105 20 22 19.105 22 18 L 22 8 C 22 6.895 21.105 6 20 6 L 12.1 6 C 11.42 6.007 10.784 5.668 10.41 5.1 L 9.6 3.9 C 9.23 3.338 8.603 3 7.93 3 L 4 3 C 2.895 3 2 3.895 2 5 L 2 18 C 2 19.105 2.895 20 4 20 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_gauge": .init(viewport: 24, shapes: [
+            .init(d: "M 12 14 L 16 10", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 3.34 19 C 0.913 14.797 1.854 9.459 5.572 6.339 C 9.29 3.22 14.71 3.22 18.428 6.339 C 22.146 9.459 23.087 14.797 20.66 19", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_globe": .init(viewport: 24, shapes: [
             .init(d: "M 2 12 C 2 17.523 6.477 22 12 22 C 17.523 22 22 17.523 22 12 C 22 6.477 17.523 2 12 2 C 6.477 2 2 6.477 2 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 12 2 C 6.667 7.6 6.667 16.4 12 22 C 17.333 16.4 17.333 7.6 12 2", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
@@ -239,6 +245,9 @@ extension IconData {
             .init(d: "M 7 22 C 5.741 21.056 5 19.574 5 18", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 3.3 14 C 2.455 12.838 2 11.437 2 10 C 2 5.6 6.5 2 12 2 C 17.5 2 22 5.6 22 10 C 22 14.4 17.5 18 12 18 C 10.281 18.029 8.576 17.688 7 17", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 5 18 C 6.105 18 7 17.105 7 16 C 7 14.895 6.105 14 5 14 C 3.895 14 3 14.895 3 16 C 3 17.105 3.895 18 5 18 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_launcher_fg": .init(viewport: 108, shapes: [
+            .init(d: "M 52 52 L 102 52 L 136 86 L 136 136 L 52 136 L 52 52 Z", fill: nil, stroke: 0xFFFFFFFF, width: 8, roundCap: false, roundJoin: true),
+            .init(d: "M 68 120 L 118 70", fill: nil, stroke: 0xFFFFFFFF, width: 8, roundCap: true, roundJoin: false)]),
         "ic_layers": .init(viewport: 24, shapes: [
             .init(d: "M 12.83 2.18 C 12.303 1.94 11.697 1.94 11.17 2.18 L 2.6 6.08 C 2.237 6.24 2.003 6.599 2.003 6.995 C 2.003 7.391 2.237 7.75 2.6 7.91 L 11.18 11.82 C 11.707 12.06 12.313 12.06 12.84 11.82 L 21.42 7.92 C 21.783 7.76 22.017 7.401 22.017 7.005 C 22.017 6.609 21.783 6.25 21.42 6.09 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 2 12 C 1.999 12.391 2.226 12.746 2.58 12.91 L 11.18 16.82 C 11.704 17.057 12.306 17.057 12.83 16.82 L 21.41 12.92 C 21.772 12.757 22.003 12.397 22 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
@@ -355,10 +364,8 @@ extension IconData {
             .init(d: "M 5 3 L 19 3 C 20.105 3 21 3.895 21 5 L 21 19 C 21 20.105 20.105 21 19 21 L 5 21 C 3.895 21 3 20.105 3 19 L 3 5 C 3 3.895 3.895 3 5 3 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 9 3 L 9 21", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_paperclip": .init(viewport: 24, shapes: [
-            .init(d: "M 16 6 L 7.586 14.586 C 6.805 15.367 6.805 16.634 7.586 17.415 C 8.367 18.196 9.634 18.196 10.415 17.415 L 18.829 8.829 C 20.391 7.267 20.391 4.734 18.829 3.172 C 17.267 1.61 14.734 1.61 13.172 3.172 L 4.793 11.723 C 3.257 13.235 2.649 15.454 3.201 17.537 C 3.753 19.621 5.38 21.248 7.464 21.8 C 9.547 22.352 11.766 21.744 13.278 20.208 L 21.657 11.657", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
-        "ic_gauge": .init(viewport: 24, shapes: [
-            .init(d: "M 12 14 L 16 10", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
-            .init(d: "M 3.340 19.000 C 1.553 15.906 1.553 12.094 3.340 9.000 C 5.126 5.906 8.427 4.000 12.000 4.000 C 15.573 4.000 18.874 5.906 20.660 9.000 C 22.447 12.094 22.447 15.906 20.660 19.000", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+            .init(d: "M 13.234 20.252 L 21 12.3", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 16 6 L 7.586 14.586 C 6.805 15.367 6.805 16.633 7.586 17.414 C 8.367 18.195 9.633 18.195 10.414 17.414 L 18.828 8.828 C 20.39 7.266 20.39 4.734 18.828 3.172 C 17.266 1.61 14.734 1.61 13.172 3.172 L 4.757 11.757 C 2.414 14.1 2.414 17.9 4.757 20.243 C 7.1 22.586 10.9 22.586 13.243 20.243", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_pen_line": .init(viewport: 24, shapes: [
             .init(d: "M 13 21 L 21 21", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 21.174 6.812 C 22.275 5.711 22.275 3.926 21.174 2.826 C 20.074 1.725 18.289 1.724 17.188 2.825 L 3.842 16.174 C 3.61 16.406 3.438 16.691 3.342 17.004 L 2.021 21.356 C 1.968 21.532 2.017 21.723 2.147 21.853 C 2.277 21.983 2.468 22.031 2.644 21.978 L 6.997 20.658 C 7.31 20.563 7.595 20.392 7.827 20.161 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),

@@ -65,10 +65,13 @@ struct ChatTotals {
         return counts + ", " + cost
     }
 
-    static func meter(_ sum: ChatTotals, window: Int?) -> String {
+    static func contextWords(_ sum: ChatTotals, window: Int?) -> String {
         guard let last = sum.last else { return uiText("맥락과 비용") }
-        let size = window.map { uiText("맥락 %1$@ / %2$@", tokens(last.input), tokens(Int64($0))) } ?? uiText("맥락 %@", tokens(last.input))
-        return sum.hasBilled || sum.hasPlan ? size + ", " + money(sum.billed + sum.plan) : size
+        return window.map { uiText("맥락 %1$@ / %2$@", tokens(last.input), tokens(Int64($0))) } ?? uiText("맥락 %@", tokens(last.input))
+    }
+
+    static func costWords(_ sum: ChatTotals) -> String {
+        sum.hasBilled || sum.hasPlan ? money(sum.billed + sum.plan) : uiText("이 대화 비용")
     }
 
     static func contextLines(_ sum: ChatTotals, window: Int?) -> [String] {

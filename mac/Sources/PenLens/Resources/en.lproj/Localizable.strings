@@ -667,8 +667,6 @@
 "답 멈추기 (⌘.)" = "Stop the answer (⌘.)";
 "답을 복사했어요." = "Answer copied.";
 "답할 때 웹 검색 켜고 끄기" = "Turn web search on or off for answers";
-"대화 메모 %1$@개 중 %2$@개가 질문과 함께 가요. 눌러서 고르기" = "%2$@ of %1$@ chat memos go with the question. Click to choose";
-"대화 메모 고르기" = "Choose chat memos";
 "대화 메모로 저장" = "Save as chat memo";
 "대화 메모에 넣었어요." = "Added to chat memos.";
 "대화 목록 (%@)" = "Chats (%@)";
@@ -696,7 +694,6 @@
 "만료됨" = "Expired";
 "맞는 질문" = "Matching questions";
 "메모 %@" = "Memos %@";
-"메모 %@개 적용" = "Memos applied: %@";
 "메모 고치기: %@" = "Edit memo: %@";
 "메모지 %@" = "Sticky note %@";
 "메모지 내용" = "Sticky note text";
@@ -734,7 +731,7 @@
 "브라우저에서 허용을 누르면 자동으로 돌아와요." = "Click Allow in the browser and you’ll come back here.";
 "비우기" = "Clear";
 "비워 둬도 돼요" = "Can be left empty";
-"빠른 질문" = "Quick asks";
+"질문" = "Ask";
 "새 계정" = "a new account";
 "새 글상자 기본 크기" = "Default for new text boxes";
 "새 글상자 기본으로" = "Use for new text boxes";
@@ -860,8 +857,6 @@
 "추론 강도 %@" = "Reasoning effort %@";
 "추론 강도 (%@)" = "Reasoning effort (%@)";
 "추론 강도 높여서 다시 묻기" = "Ask again with more reasoning";
-"추론 강도 바꾸기" = "Change reasoning effort";
-"추론: %@" = "Reasoning: %@";
 "취소" = "Cancel";
 "켜짐" = "On";
 "켬" = "On";
@@ -949,7 +944,6 @@
 "맥락과 비용" = "Context and cost";
 "맥락 %@" = "Context %@";
 "맥락 %1$@ / %2$@" = "Context %1$@ / %2$@";
-"맥락과 비용: %@. 누르면 자세히 보여요." = "Context and cost: %@. Click for details.";
 "지금 맥락" = "Context now";
 "아직 토큰 수를 받은 답이 없어요. 질문하고 나면 보여요." = "No answer has come with token counts yet. Ask a question to see them.";
 "마지막 질문이 보낸 양: %1$@ 토큰 (그중 캐시 %2$@)" = "The last question sent %1$@ tokens (%2$@ from the cache)";
@@ -976,3 +970,6 @@
 "AI가 이 대화를 요약하고, 그 요약을 첫 답으로 새 대화를 시작해요. 다음 질문부터는 긴 앞 대화 대신 요약이 가서 맥락과 비용이 줄어요. 요약에는 질문 한 번만큼 비용이 들어요." = "The AI summarizes this conversation and a new one starts with that summary as its first answer. Later questions carry the summary instead of the long history, so context and cost go down. The summary costs about one question.";
 "대화를 요약하고 있어요." = "Summarizing the conversation.";
 "답을 받지 못했어요." = "No answer came back.";
+"맥락 보기" = "Show context";
+"비용 보기" = "Show cost";
+"모델 %@. 눌러서 AI와 모델, 추론 바꾸기" = "Model %@. Click to change the AI, model and effort";
