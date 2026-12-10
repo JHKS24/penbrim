@@ -23,13 +23,21 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
         fun pageRect(slot: Int): RectF?
         fun select(slot: Int, start: PointF, stop: PointF, whole: Boolean, done: (PdfPages.Pick?) -> Unit)
         fun copy(text: String)
+        fun quote(text: String)
         fun ask(text: String)
+        fun editAsk()
     }
 
     private var slot = -1
     private var pick: PdfPages.Pick? = null
     private var start = PointF()
     private var stop = PointF()
+    private var heldWord: Region? = null
+    private var heldStart = PointF()
+    private var heldStop = PointF()
+    private var reach: PointF? = null
+    private var widening = false
+    private var widenAgain = false
     private var dragging = 0
     private var lift = 0f
     private var asking = false
@@ -52,7 +60,11 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
         fun word(label: String, run: () -> Unit) = ui.button(label, size = 15) { run() }.apply { setTextColor(Palette.ink) }
         ui.add(bar, word(ui.context.getString(R.string.tool_copy)) { pick?.let { host.copy(it.text) }; clear() }, WRAP, 42)
         ui.add(bar, word(ui.context.getString(R.string.select_all)) { pickWhole() }, WRAP, 42)
-        ui.add(bar, word(ui.context.getString(R.string.menu_ask_ai)) { pick?.let { host.ask(it.text) }; clear() }, WRAP, 42)
+        ui.add(bar, word(ui.context.getString(R.string.quote_action)) { pick?.let { host.quote(it.text) }; clear() }, WRAP, 42)
+        ui.add(bar, word(ui.context.getString(R.string.menu_ask_ai)) { pick?.let { host.ask(it.text) }; clear() }.apply {
+            setOnLongClickListener { host.editAsk(); true }
+            tooltipText = ui.context.getString(R.string.pdf_ask_tip)
+        }, WRAP, 42)
         addView(bar, LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
     }
 
@@ -63,6 +75,10 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
             if (asked != token) return@select
             if (found == null || found.rects.isEmpty()) { done(false); return@select }
             show(slot, found)
+            val first = found.rects.first(); val last = found.rects.last()
+            heldWord = first
+            heldStart = PointF(first.left + INTO_START, (first.top + first.bottom) / 2)
+            heldStop = PointF(last.right + PAST_END, (last.top + last.bottom) / 2)
             done(true)
         }
     }
@@ -71,6 +87,7 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
         if (pick == null && slot < 0) return
         token++
         pick = null; slot = -1; dragging = 0; asking = false; askAgain = false
+        heldWord = null; reach = null; widening = false; widenAgain = false
         bar.visibility = GONE
         invalidate()
     }
@@ -85,10 +102,55 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
         this.slot = slot
         pick = found
         val first = found.rects.first(); val last = found.rects.last()
-        start = PointF(first.left + .001f, (first.top + first.bottom) / 2)
-        stop = PointF(last.right - .001f, (last.top + last.bottom) / 2)
+        start = PointF(first.left + INTO_START, (first.top + first.bottom) / 2)
+        stop = PointF(last.right + PAST_END, (last.top + last.bottom) / 2)
         invalidate()
         placeBar()
+    }
+
+    fun holdMove(x: Float, y: Float) {
+        if (pick == null || heldWord == null) return
+        val page = host.pageRect(slot) ?: return
+        reach = PointF(((x - page.left) / page.width()).coerceIn(0f, 1f), ((y - page.top) / page.height()).coerceIn(0f, 1f))
+        bar.visibility = GONE
+        widen()
+    }
+
+    fun holdEnd() {
+        if (heldWord == null) return
+        heldWord = null; reach = null
+        if (pick != null && !widening) placeBar()
+    }
+
+    private fun widen() {
+        if (widening) { widenAgain = true; return }
+        val to = reach ?: return
+        val held = heldWord ?: return
+        widening = true
+        val asked = token
+        val at = slot
+        val anchorStart = heldStart; val anchorStop = heldStop
+        val before = to.y < held.top || (to.y <= held.bottom && to.x < (held.left + held.right) / 2)
+        host.select(at, to, to, false) { word ->
+            if (asked != token) { widening = false; return@select }
+            val rects = word?.rects.orEmpty()
+            val edge = when {
+                rects.isEmpty() -> to
+                before -> rects.first().let { PointF(it.left + INTO_START, (it.top + it.bottom) / 2) }
+                else -> rects.last().let { PointF(it.right + PAST_END, (it.top + it.bottom) / 2) }
+            }
+            val from = if (before) edge else anchorStart
+            val until = if (before) anchorStop else edge
+            host.select(at, from, until, false) { found ->
+                if (asked != token) { widening = false; return@select }
+                widening = false
+                if (found != null && found.rects.isNotEmpty()) { pick = found; start = from; stop = until; invalidate() }
+                when {
+                    widenAgain -> { widenAgain = false; widen() }
+                    heldWord == null && pick != null -> placeBar()
+                }
+            }
+        }
     }
 
     private fun pickWhole() {
@@ -194,5 +256,10 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
             if (found != null && found.rects.isNotEmpty()) { pick = found; invalidate(); if (dragging == 0) placeBar() }
             if (askAgain) { askAgain = false; ask() }
         }
+    }
+
+    private companion object {
+        const val INTO_START = .001f
+        const val PAST_END = .0015f
     }
 }

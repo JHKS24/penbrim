@@ -81,6 +81,7 @@
 "chat.export_note" = "노트";
 "chat.failed" = "실패";
 "chat.follow_up" = "이어 질문 · ";
+"chat.quoted" = "인용한 글: ";
 "chat.image" = "그림";
 "chat.include_earlier_questions_and_answers_as_context" = "이전 질문과 답을 문맥으로 사용";
 "chat.include_the_current_screen_image" = "지금 보이는 화면 이미지 보내기 켜고 끄기";

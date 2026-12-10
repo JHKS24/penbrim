@@ -93,7 +93,8 @@ internal class DriveFolder(
     }
 
     override fun download(name: String, out: File, limit: Long, progress: ((Long) -> Unit)?) {
-        val item = find(name) ?: throw FileNotFoundException("Google Drive에서 노트 파일을 찾지 못했어요.")
+        val item = find(name) ?: index?.let { it.lookup(this, name); find(name) }
+            ?: throw FileNotFoundException("Google Drive에서 노트 파일을 찾지 못했어요.")
         val code = out.outputStream().use { media(item.id, it.counting(progress), limit) }
         if (code != 200) throw FileNotFoundException("Google Drive에서 노트 파일을 찾지 못했어요.")
     }

@@ -236,7 +236,7 @@
     <string name="quick_translate">"Translate"</string>
     <string name="range_ask">"Ask your own"</string>
     <string name="range_explain">"Explain this area"</string>
-    <string name="range_explain_q">"Explain the selected area."</string>
+    <string name="range_explain_q">"Explain the selected area. First say in one sentence what it shows, then what each formula, figure and term in it means and how it ties to what comes before and after. If there is handwriting of mine, look at that too."</string>
     <string name="range_hint">"Drag with the pen to choose an area"</string>
     <string name="range_ink">"Handwriting to text"</string>
     <string name="range_ocr">"Read text"</string>

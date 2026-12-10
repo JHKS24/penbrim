@@ -70,6 +70,8 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         fun imageBitmap(image: PageImage, maxWidth: Int): Bitmap?
         fun imagesChanged(slot: Int, after: List<PageImage>, removed: List<PageImage>)
         fun longPress(slot: Int, at: Point, x: Float, y: Float) {}
+        fun longPressMove(x: Float, y: Float) {}
+        fun longPressEnd() {}
         fun inkMovedAcross(from: Int, to: Int, picturesStayed: Boolean) {}
         fun objectsMovedAcross(from: Int, to: Int, images: List<Pair<PageImage, PageImage>>,
                                boxes: List<Pair<TypedBlock, TypedBlock>>): ((Boolean) -> Unit)? = null
@@ -1225,6 +1227,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         if (event.actionMasked == MotionEvent.ACTION_DOWN && activePointer == -1 && onBar(event)) return barEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
             click.reset(); abort(); velocity?.recycle(); velocity = null; palm = false
+            if (fingerHeld) source.longPressEnd()
             removeCallbacks(fingerHold); fingerHeld = false; panning = false
             return true
         }
@@ -1279,7 +1282,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
             MotionEvent.ACTION_MOVE -> {
                 val i = event.findPointerIndex(activePointer).takeIf { it >= 0 } ?: return true
                 val x = event.getX(i); val y = event.getY(i)
-                if (fingerHeld) return true
+                if (fingerHeld) { source.longPressMove(x, y); return true }
                 if (!moved && hypot(x - downX, y - downY) < slop) return true
                 removeCallbacks(fingerHold)
                 if (!moved) { moved = true; tapMoved = true; lastX = x; lastY = y; useLayer(false); parent?.requestDisallowInterceptTouchEvent(true) }
@@ -1290,6 +1293,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                 removeCallbacks(fingerHold)
                 val vt = velocity
                 if (fingerHeld) {
+                    source.longPressEnd()
                 } else if (moved && vt != null) {
                     vt.computeCurrentVelocity(1000)
                     val i = event.findPointerIndex(activePointer).takeIf { it >= 0 } ?: event.actionIndex
@@ -1323,6 +1327,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
             panning = true
         }
         fingerHeld = true
+        parent?.requestDisallowInterceptTouchEvent(true)
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         if (source.editable()) activate(slot)
         source.longPress(slot, normal(slot, downX, downY), downX, downY)

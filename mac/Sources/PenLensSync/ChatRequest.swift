@@ -52,7 +52,8 @@ enum ChatRequestBuilder {
                      memos: String = "", imageJPEG: String? = nil, history: [ChatTurn] = [], pdf: ChatPDF? = nil,
                      web: Bool = false, cacheKey: String? = nil, cache: Bool = true, keep: Bool = false, previous: String? = nil,
                      metadata: ChatModel? = nil, pictures: [String] = [], files: [(name: String, data: Data)] = [],
-                     texts: [(name: String, text: String)] = []) throws -> [String: Any] {
+                     texts: [(name: String, text: String)] = [], instructionOverride: String? = nil) throws -> [String: Any] {
+        let instruction = instructionOverride ?? ChatInstructions.system
         guard ChatCapabilities.validChoice(provider, model) else { throw ChatProblem("모델 ID 형식을 확인해 주세요.") }
         if web && !ChatCapabilities.supportsWebSearch(provider, model, metadata) {
             throw ChatProblem("이 모델의 웹 검색 지원을 확인하지 못했어요. 다른 모델을 선택하거나 웹 검색을 꺼 주세요.")
@@ -87,7 +88,7 @@ enum ChatRequestBuilder {
             q + (c.flatMap { $0.chatBlank ? nil : "\n\nOCR reference (may contain errors):\n" + $0.chatPrefix(8000) } ?? "")
         }
         if provider == .compatible {
-            var messages: [[String: Any]] = [["role": "system", "content": ChatInstructions.system]]
+            var messages: [[String: Any]] = [["role": "system", "content": instruction]]
             for turn in old {
                 messages.append(["role": "user", "content": turnText(turn.question, turn.context)])
                 messages.append(["role": "assistant", "content": turn.answer])
@@ -119,7 +120,7 @@ enum ChatRequestBuilder {
                 first.insert(contentsOf: [["type": "input_file", "filename": "note.pdf", "file_data": "data:application/pdf;base64," + document.data.base64EncodedString()], text(pdfNote)], at: 0)
                 input[0]["content"] = first
             }
-            var body: [String: Any] = ["model": model, "store": keeping, "instructions": ChatInstructions.system, "input": input]
+            var body: [String: Any] = ["model": model, "store": keeping, "instructions": instruction, "input": input]
             if let chain { body["previous_response_id"] = chain }
             if cache, let cacheKey { body["prompt_cache_key"] = cacheKey }
             if provider == .chatGPT { body["stream"] = true } else { body["max_output_tokens"] = budget }
@@ -153,7 +154,7 @@ enum ChatRequestBuilder {
             first.insert(contentsOf: [pdfPart, text(pdfNote)], at: 0)
             messages[0]["content"] = first
         }
-        var body: [String: Any] = ["model": model, "max_tokens": budget, "system": ChatInstructions.system, "messages": messages]
+        var body: [String: Any] = ["model": model, "max_tokens": budget, "system": instruction, "messages": messages]
         if cache { body["cache_control"] = ["type": "ephemeral"] }
         if let chosen {
             body["output_config"] = ["effort": chosen]

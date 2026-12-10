@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_tutor">"과외 선생"</string>
+    <string name="set2_tutor_head_d">"노트 화면 왼쪽 아래 [과외]로 지금 쪽을 물으면, 화살표가 글자 줄, 손글씨 줄, 그림 칸을 차례로 가리키며 말풍선으로 설명해요. 다음 단계는 직접 넘겨요."</string>
+    <string name="set2_tutor_switch">"과외 선생 켜기"</string>
+    <string name="set2_tutor_d_off">"꺼져 있어요. 켜면 노트 화면에 [과외] 버튼이 생겨요."</string>
+    <string name="set2_tutor_d_on">"[과외]에서 물을 때마다 지금 쪽의 그림과 글자 줄, 손글씨 줄 위치를 이 모델에 한 번 보내요. 기록은 AI 창의 지금 대화에 남아요."</string>
+    <string name="set2_tutor_model">"과외 모델"</string>
+    <string name="set2_tutor_model_d">"풀이를 보고 짚어 주는 일이라 사진을 보는 좋은 모델이 맞아요. ChatGPT 로그인을 권해요."</string>
+    <string name="set2_tutor_effort_d">"높을수록 풀이를 더 정확히 보지만 느려요."</string>
+
+    <string name="tutor_button">"과외"</string>
+    <string name="tutor_open_desc">"과외 선생 열기"</string>
+    <string name="tutor_close">"과외 닫기"</string>
+    <string name="tutor_explain">"이 쪽 설명"</string>
+    <string name="tutor_check">"내 풀이 봐줘"</string>
+    <string name="tutor_hint">"이 쪽에 대해 묻기"</string>
+    <string name="tutor_send">"보내기"</string>
+    <string name="tutor_q_explain">"과외: %1$d쪽을 단계별로 설명해 줘."</string>
+    <string name="tutor_q_check">"과외: %1$d쪽에 내가 쓴 풀이를 봐 줘. 틀린 곳을 짚고 다음 단계 힌트를 줘."</string>
+    <string name="tutor_q_custom">"과외 (%1$d쪽): %2$s"</string>
+    <string name="tutor_reading">"쪽을 읽는 중"</string>
+    <string name="tutor_thinking">"생각하는 중"</string>
+    <string name="tutor_prev">"이전"</string>
+    <string name="tutor_next">"다음"</string>
+    <string name="tutor_stop">"멈춤"</string>
+    <string name="tutor_done">"닫기"</string>
+    <string name="tutor_fold">"말풍선 접기"</string>
+    <string name="tutor_unfold">"말풍선 펼치기"</string>
+    <string name="tutor_count">"%1$d/%2$d"</string>
+    <string name="tutor_step_desc">"%1$d단계, %2$d단계 중"</string>
+    <string name="tutor_grid_only">"이 쪽은 글자 위치를 몰라 격자로 가리켜요."</string>
+    <string name="tutor_no_picture">"이 모델은 사진을 못 봐서 글자 줄만 보냈어요."</string>
+    <string name="tutor_no_ai">"과외에 쓸 AI가 연결되어 있지 않아요. 설정에서 연결해 주세요."</string>
+    <string name="tutor_failed">"답을 받지 못했어요. %1$s"</string>
+    <string name="tutor_stopped">"멈췄어요."</string>
+    <string name="tutor_empty">"가리킬 단계가 없는 답이 왔어요. AI 창에서 답을 볼 수 있어요."</string>
+    <string name="tutor_memo_title">"기억할까요?"</string>
+    <string name="tutor_memo_topic">"이 주제에 저장"</string>
+    <string name="tutor_memo_shared">"공통으로 저장"</string>
+    <string name="tutor_memo_skip">"버리기"</string>
+    <string name="tutor_memo_where">"주제: %1$s"</string>
+    <string name="tutor_fake_by">"개발판 시험 응답"</string>
+</resources>

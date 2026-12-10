@@ -10,6 +10,9 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -27,7 +30,11 @@ import kr.penlens.R
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-internal class AnswerViews(private val context: Context, private val onResize: () -> Unit = {}) {
+internal class AnswerViews(
+    private val context: Context,
+    private val onQuote: (String) -> Unit = {},
+    private val onResize: () -> Unit = {},
+) {
     private val main = Handler(Looper.getMainLooper())
     private val heights = HashMap<WebView, Int>()
     private val pages = LinkedHashMap<String, WebView>(16, .75f, true)
@@ -135,8 +142,43 @@ internal class AnswerViews(private val context: Context, private val onResize: (
         }
     }
 
+    private inner class AnswerPage : WebView(context) {
+        override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? =
+            super.startActionMode(callback?.let { withQuote(this, it) }, type)
+        override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
+            super.startActionMode(callback?.let { withQuote(this, it) })
+    }
+
+    private fun withQuote(page: WebView, base: ActionMode.Callback): ActionMode.Callback = object : ActionMode.Callback2() {
+        private fun add(menu: Menu): Boolean {
+            if (menu.findItem(QUOTE) != null) return false
+            menu.add(Menu.NONE, QUOTE, 0, context.getString(R.string.quote_action))
+            return true
+        }
+        override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+            val made = base.onCreateActionMode(mode, menu)
+            if (made) add(menu)
+            return made
+        }
+        override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = base.onPrepareActionMode(mode, menu) or add(menu)
+        override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+            if (item.itemId != QUOTE) return base.onActionItemClicked(mode, item)
+            page.evaluateJavascript("window.penlensSelection ? window.penlensSelection() : String(window.getSelection())") { json ->
+                val picked = runCatching { org.json.JSONArray("[$json]").getString(0) }.getOrNull().orEmpty()
+                mode.finish()
+                if (pages.containsValue(page)) page.evaluateJavascript("window.penlensClearSelection && window.penlensClearSelection()", null)
+                if (picked.isNotBlank()) onQuote(picked)
+            }
+            return true
+        }
+        override fun onDestroyActionMode(mode: ActionMode) = base.onDestroyActionMode(mode)
+        override fun onGetContentRect(mode: ActionMode, view: View, outRect: android.graphics.Rect) {
+            if (base is ActionMode.Callback2) base.onGetContentRect(mode, view, outRect) else super.onGetContentRect(mode, view, outRect)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    private fun create(answer: String, theme: String): WebView = WebView(context).apply {
+    private fun create(answer: String, theme: String): WebView = AnswerPage().apply {
         colours[this] = theme
         setBackgroundColor(Color.TRANSPARENT)
         isVerticalScrollBarEnabled = false
@@ -238,6 +280,7 @@ internal class AnswerViews(private val context: Context, private val onResize: (
     companion object {
         private const val BASE = "file:///android_asset/answer/"
         private const val KEEP = 24
+        private const val QUOTE = 0x5155
         private const val IMAGE_LIMIT = 16 * 1024 * 1024
         @Volatile private var cached: String? = null
         private fun template(context: Context): String = cached ?: context.assets.open("answer/answer.html")

@@ -18,6 +18,8 @@ struct PagesView: NSViewRepresentable {
     var notify: (String) -> Void = { _ in }
     var pagesChanged: () -> Void = {}
     var askAI: ((String) -> Void)? = nil
+    var quoteAI: ((String) -> Void)? = nil
+    var editAsk: (() -> Void)? = nil
     var audio: RecordingPlayer? = nil
     var resume: ReadingSpot? = nil
     var bookmarks: Set<Int> = []
@@ -61,6 +63,8 @@ struct PagesView: NSViewRepresentable {
         }
         stack.notify = notify
         stack.askAI = askAI
+        stack.quoteAI = quoteAI
+        stack.editAsk = editAsk
         scroll.documentView = stack
         scroll.contentView.postsBoundsChangedNotifications = true
         context.coordinator.attach(scroll, stack)
@@ -78,6 +82,8 @@ struct PagesView: NSViewRepresentable {
         guard let stack = scroll.documentView as? PageStack else { return }
         stack.notify = notify
         stack.askAI = askAI
+        stack.quoteAI = quoteAI
+        stack.editAsk = editAsk
         let editable = stack as? EditablePageStack
         let newEditor = editable != nil && editor != nil && editable?.editor !== editor
         if newEditor || stack.content.note.sha != content.note.sha {
@@ -378,6 +384,7 @@ class PageStack: NSView, EscapeConsumer {
 
     var notify: (String) -> Void = { _ in }
     var askAI: ((String) -> Void)?
+    var quoteAI: ((String) -> Void)?
 
     var pdfPick: PDFTextPick? {
         didSet {
@@ -446,8 +453,19 @@ class PageStack: NSView, EscapeConsumer {
 
     func askAboutPick() {
         guard let text = pdfPick?.text else { return }
-        askAI?("PDF에서 고른 글이에요. 무슨 뜻인지 설명해 줘.\n\n" + String(text.prefix(15000)))
+        askAI?(Quotes.compose(Quotes.clean(text), Self.pdfAsk))
     }
+
+    func quotePick() {
+        guard let text = pdfPick?.text else { return }
+        quoteAI?(text)
+    }
+
+    static let pdfQuestion = "이 부분을 설명해 줘. 이 쪽에서 무엇을 말하려는 글인지 한두 문장으로 먼저 말하고, 나오는 용어와 기호의 뜻을 " +
+        "풀어 준 뒤, 앞뒤 내용과 어떻게 이어지는지 짚어 줘. 필요하면 짧은 예를 하나 들어 줘."
+    static let pdfAskKey = "quick-prompt.pdf_ask"
+    static var pdfAsk: String { UserDefaults.standard.string(forKey: pdfAskKey) ?? pdfQuestion }
+    var editAsk: (() -> Void)?
 
     private func pickRects(_ pick: PDFTextPick) -> [CGRect] {
         guard let f = pageFrame(of: pick.slot) else { return [] }
@@ -467,7 +485,10 @@ class PageStack: NSView, EscapeConsumer {
         if let pick = pdfPick, pickRects(pick).contains(where: { $0.insetBy(dx: -3, dy: -3).contains(p) }) {
             item(uiText("chat.copy")) { [weak self] in self?.copyPick() }
             item(uiText("pm.all")) { [weak self] in self?.pickPage(at: p) }
+            if quoteAI != nil || askAI != nil { menu.addItem(.separator()) }
+            if quoteAI != nil { item(uiText("인용")) { [weak self] in self?.quotePick() } }
             if askAI != nil { item(uiText("menu.ask_ai")) { [weak self] in self?.askAboutPick() } }
+            if askAI != nil, editAsk != nil { item(uiText("AI에게 묻기 문구 고치기")) { [weak self] in self?.editAsk?() } }
             return menu
         }
         guard printed, printedText(at: p) != nil else { return nil }

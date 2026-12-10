@@ -41,6 +41,10 @@ internal interface OtherApiAccess {
 internal interface TaskAccess {
     fun get(task: kr.penlens.provider.TaskModels.Task): kr.penlens.provider.TaskModels.Choice?
     fun set(task: kr.penlens.provider.TaskModels.Task, choice: kr.penlens.provider.TaskModels.Choice?)
+    fun suggestOn(): Boolean = false
+    fun setSuggestOn(on: Boolean) {}
+    fun tutorOn(): Boolean = false
+    fun setTutorOn(on: Boolean) {}
 }
 
 internal interface AdvancedAccess {
@@ -629,7 +633,7 @@ internal class ConnectionScreen(private val ui: Ui) {
             fun pickAi(task: JobTask, after: () -> Unit) {
                 val options = mutableListOf<Pair<String, () -> Unit>>()
                 when (task) {
-                    JobTask.SUMMARY -> options += tx(R.string.set2_same_as_chat) to { tasks.set(task, null); after() }
+                    JobTask.SUMMARY, JobTask.SUGGEST, JobTask.TUTOR -> options += tx(R.string.set2_same_as_chat) to { tasks.set(task, null); after() }
                     JobTask.TRANSLATE -> options += tx(R.string.set2_on_device_free_mlkit) to { tasks.set(task, JobChoice(null)); after() }
                     JobTask.OCR -> Unit
                 }
@@ -657,7 +661,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                     null -> tx(R.string.set2_translate_d_ask)
                 }
                 JobTask.SUMMARY -> tx(R.string.set2_summary_d)
-                JobTask.OCR -> ""
+                JobTask.OCR, JobTask.SUGGEST, JobTask.TUTOR -> ""
             }
             add(taskPage, secHead(tx(R.string.set2_task_models_title), tx(R.string.set2_task_models_d),
                 button(tx(R.string.set2_manage_ai), style = "outline", size = 13) { openSection(0) }), FILL, WRAP)
@@ -671,6 +675,53 @@ internal class ConnectionScreen(private val ui: Ui) {
                 add(jobs, r.view, FILL, WRAP)
             }
             add(taskPage, jobs, FILL, WRAP, top = 14)
+
+            fun switchedJob(task: JobTask, texts: IntArray, isOn: () -> Boolean, setOn: (Boolean) -> Unit) {
+                add(taskPage, secHead(tx(texts[0]), tx(texts[1])), FILL, WRAP, top = 26)
+                val box = groupBox()
+                fun paint() {
+                    box.removeAllViews()
+                    val on = isOn()
+                    val (row, _) = switchListRow(tx(texts[2]), tx(if (on) texts[3] else texts[4]), on) { now ->
+                        setOn(now); box.post { paint() }
+                    }
+                    add(box, row.view, FILL, WRAP)
+                    if (!on) return
+                    val pick = withChevron(button(describe(task), style = "outline", size = 13,
+                        description = tx(R.string.set2_ai_for_task, ProviderLabels.task(context, task))) {
+                        pickAi(task) { paint() }
+                    }).apply { maxWidth = dp(320); ellipsize = android.text.TextUtils.TruncateAt.END }
+                    add(box, listRow(tx(texts[5]), tx(texts[6]), pick, rightHeight = 36).view, FILL, WRAP)
+                    val choice = tasks.get(task)
+                    val p = choice?.provider
+                    val model = choice?.model.orEmpty().ifBlank { p?.let(currentModel).orEmpty() }
+                    val levels = if (p == null || model.isBlank()) emptyList() else efforts(p, model).filter { it != "auto" }
+                    val level = choice?.effort.orEmpty().ifBlank { "auto" }
+                    val effortWords = when {
+                        p == null -> tx(R.string.set2_effort_same)
+                        levels.isEmpty() -> effortName(context, level) + tx(R.string.ui_fixed)
+                        else -> effortName(context, level)
+                    }
+                    val effortButton = withChevron(button(effortWords,
+                        style = "outline", size = 13, description = tx(texts[7])) {
+                        if (p != null && choice != null) effortDialog(levels, level) { option ->
+                            tasks.set(task, choice.copy(effort = if (option == "auto") "" else option)); paint()
+                        }
+                    }).apply { isEnabled = levels.isNotEmpty(); alpha = if (levels.isEmpty()) .5f else 1f }
+                    add(box, listRow(tx(texts[7]), tx(if (p == null) texts[8] else texts[9]), effortButton, rightHeight = 36).view, FILL, WRAP)
+                }
+                paint()
+                add(taskPage, box, FILL, WRAP, top = 14)
+            }
+
+            switchedJob(JobTask.SUGGEST, intArrayOf(R.string.task_suggest, R.string.set2_suggest_head_d, R.string.set2_suggest_switch,
+                R.string.set2_suggest_d_on, R.string.set2_suggest_d_off, R.string.set2_suggest_model, R.string.set2_suggest_model_d,
+                R.string.set2_suggest_effort, R.string.set2_suggest_effort_chat, R.string.set2_suggest_effort_d),
+                tasks::suggestOn, tasks::setSuggestOn)
+            switchedJob(JobTask.TUTOR, intArrayOf(R.string.task_tutor, R.string.set2_tutor_head_d, R.string.set2_tutor_switch,
+                R.string.set2_tutor_d_on, R.string.set2_tutor_d_off, R.string.set2_tutor_model, R.string.set2_tutor_model_d,
+                R.string.set2_suggest_effort, R.string.set2_suggest_effort_chat, R.string.set2_tutor_effort_d),
+                tasks::tutorOn, tasks::setTutorOn)
 
             add(taskPage, secHead(tx(R.string.set_ocr_lang), tx(R.string.set2_ocr_d)), FILL, WRAP, top = 26)
             val ocr = groupBox()

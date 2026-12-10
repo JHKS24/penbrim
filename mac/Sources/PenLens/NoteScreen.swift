@@ -143,6 +143,29 @@ struct NoteScreen: View {
         else { overlays.notify(uiText("chat.page_missing")) }
     }
 
+    private func editPDFAsk() {
+        let key = PageStack.pdfAskKey
+        let box = TextBox(text: PageStack.pdfAsk)
+        var buttons: [DialogButton] = []
+        if UserDefaults.standard.string(forKey: key) != nil {
+            buttons.append(DialogButton(label: uiText("기본값")) {
+                UserDefaults.standard.removeObject(forKey: key)
+                overlays.notify(uiText("기본 문구로 되돌렸어요."))
+            })
+        }
+        buttons.append(DialogButton(label: uiText("c.cancel")) {})
+        buttons.append(DialogButton(label: uiText("c.save"), keepOpen: true) {
+            let value = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { box.error = uiText("chat.enter_some_text"); return }
+            if value == PageStack.pdfQuestion { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(value, forKey: key) }
+            overlays.dialog = nil
+            overlays.notify(uiText("문구를 고쳤어요."))
+        })
+        overlays.show(DialogSpec(title: uiText("AI에게 묻기 문구 고치기"),
+                                 message: uiText("고른 PDF 글이 인용으로 가고, 그 아래에 이 질문이 붙어요."),
+                                 width: 460, content: AnyView(TextBoxField(box: box, lines: 3...8)), buttons: buttons))
+    }
+
     private var canvas: some View {
         ZStack {
             let _ = pageTick
@@ -157,6 +180,15 @@ struct NoteScreen: View {
                               panel.pendingAsk = question
                               withAnimation(.easeOut(duration: 0.2)) { panel.open = true }
                           },
+                          quoteAI: { [id = note.id] text in
+                              let panel = ai.panel(id)
+                              let passage = Quotes.clean(text)
+                              guard !passage.isEmpty else { return }
+                              panel.quote = passage
+                              panel.focusTick += 1
+                              withAnimation(.easeOut(duration: 0.2)) { panel.open = true }
+                          },
+                          editAsk: { editPDFAsk() },
                           audio: audio, resume: resume, bookmarks: bookmarks, left: { [id = note.id] in $0.save(id) })
             } else {
                 ProgressView()

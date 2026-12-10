@@ -164,6 +164,31 @@ import ImageIO
         return id
     }
 
+    public func suggest(provider: ChatProvider, model: String, effort: String?, picture: CGImage?, text: String?, quote: String?, recent: [String], language: String) async throws -> [String] {
+        do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch {}
+        var key = try await credentials.authorization(for: provider)
+        var base: String?
+        if provider == .compatible, let (id, _) = OtherAPIs.split(model) {
+            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem("그 연결이 지워졌어요. 모델을 다시 골라 주세요.") }
+            key = credentials.otherKey(id); base = api.baseURL
+        }
+        let metadata = models.metadata(provider, model)
+        let sees = picture != nil && (provider == .chatGPT ? ChatCapabilities.knownImage(provider, model) : metadata?.imageInput != false)
+        let image = try sees ? picture.map { try ChatRequestBuilder.jpeg($0) } : nil
+        let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort,
+            question: ChatSuggestions.material(quote: quote, text: text, recent: recent, picture: sees), context: nil,
+            imageJPEG: image, cache: false, metadata: metadata, instructionOverride: ChatSuggestions.instruction(language: language))
+        let data = try JSONSerialization.data(withJSONObject: body)
+        let request = try provider == .compatible ? ChatHTTP.other(base: base ?? "", path: "/chat/completions", key: key, body: data)
+            : ChatHTTP.request(provider: provider, path: provider == .claude ? "/messages" : "/responses", key: key, body: data)
+        let reply = try await http.answer(request, provider: provider) { _ in }
+        guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, web: false, pdf: false, requestId: reply.requestId) }
+        APIUsage.shared.record(provider, body: reply.body)
+        let questions = ChatSuggestions.parse(try ChatResponse.answer(reply.body, provider: provider, web: false))
+        guard !questions.isEmpty else { throw ChatProblem("추천 질문을 받지 못했어요.") }
+        return questions
+    }
+
     public func finishPreparation(_ request: ChatAsk, error: Error) throws {
         guard var turn = conversations.read(request.space).conversations.first(where: { $0.id == request.conversationId })?.turns
             .first(where: { $0.id == request.acceptedID }) else { return }

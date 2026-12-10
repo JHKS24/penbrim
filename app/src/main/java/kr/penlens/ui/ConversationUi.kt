@@ -164,7 +164,8 @@ internal object ConversationUi {
             status(ctx, item.turn).takeIf(String::isNotBlank), item.turn.revisionOf?.let { ui.context.getString(R.string.ui_regenerate) }).joinToString(" · ")
         class Row(val item: AiRecord) {
             val details = meta(item)
-            private val question = if (kr.penlens.assist.CatchUp.isQuestion(item.turn.question)) kr.penlens.assist.CatchUp.LABEL else item.turn.question
+            private val question = if (kr.penlens.assist.CatchUp.isQuestion(item.turn.question)) kr.penlens.assist.CatchUp.LABEL
+                else kr.penlens.context.Quotes.question(item.turn.question)
             private val label = question.replace('\n', ' ').take(110) + "\n" + details
             override fun toString() = label
         }

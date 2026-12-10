@@ -59,7 +59,11 @@ internal class NoteChatPanel(
         val attach: (Boolean, (List<ChatAttachment>) -> Unit) -> Unit,
         val compact: (Provider, String, (Result<String>) -> Unit) -> Unit,
         val contextWindow: (Provider) -> Int?,
+        val suggest: (SuggestAsk, (Result<List<String>>) -> Unit) -> Boolean = { ask, _ -> ask.picture?.recycle(); false },
+        val suggestOn: () -> Boolean = { false },
     )
+
+    class SuggestAsk(val picture: Bitmap?, val text: String?, val quote: String?, val recent: List<String>, val provider: Provider?)
     class Threads(
         val add: (String) -> Unit, val setHistory: (Boolean) -> Unit, val setMemo: (String, Boolean) -> Unit,
         val select: (String) -> Unit, val remove: (String) -> Unit, val rename: (String, String) -> Unit,
@@ -86,7 +90,8 @@ internal class NoteChatPanel(
                        val again: Int? = null,
                        val typed: Boolean = false, val id: String = java.util.UUID.randomUUID().toString(),
                        val stop: java.util.concurrent.CompletableFuture<Unit> = java.util.concurrent.CompletableFuture(), val replyTo: String? = null, val ownerScope: String = "", val pageSlot: Int? = null,
-                       val attachments: List<ChatAttachment> = emptyList())
+                       val attachments: List<ChatAttachment> = emptyList(),
+                       val quote: String? = null)
     class Prepared(val query: String, val lecture: String, val pages: String = "", val bare: String = "")
 
     private val context get() = ui.context
@@ -103,6 +108,7 @@ internal class NoteChatPanel(
         var failure: String? = null
         var visual: Snapshot? = null
         var replyTo: String? = null
+        var quote: String? = null
         var deleted = false
         val attached = mutableListOf<ChatAttachment>()
     }
@@ -111,7 +117,7 @@ internal class NoteChatPanel(
     private var threadId = activeSpace().active
     private var scopeKey = ownerScope()
     private fun composer(id: String, scope: String = scopeKey) = inFlight["$scope/$id"] ?: composers.getOrPut("$scope/$id") {
-        Composer(drafts.getString("$scope/$id", "").orEmpty())
+        Composer(drafts.getString("$scope/$id", "").orEmpty()).apply { quote = drafts.getString("$scope/$id$QUOTE_KEY", null) }
     }
     private var session = composer(threadId)
     private val busy get() = session.sending != null
@@ -119,6 +125,9 @@ internal class NoteChatPanel(
     private fun saveDraft(id: String, value: String, scope: String = scopeKey) {
         val key = "$scope/$id"
         if (drafts.getString(key, "").orEmpty() != value) drafts.edit().putString(key, value.ifEmpty { null }).apply()
+    }
+    private fun saveQuote(owner: Composer, id: String = threadId, scope: String = scopeKey) {
+        drafts.edit().putString("$scope/$id$QUOTE_KEY", owner.quote).apply()
     }
     private fun select(id: String) {
         val scope = ownerScope()
@@ -143,6 +152,95 @@ internal class NoteChatPanel(
         if (text.isNotEmpty()) session.draft = text
         refresh()
     }
+
+    fun quote(text: String) {
+        if (disposed) return
+        val passage = kr.penlens.context.Quotes.clean(text).ifEmpty { return }
+        session.quote = passage
+        saveQuote(session)
+        paintQuote?.invoke()
+        focusInput(keyboard = true)
+        suggestLater()
+    }
+
+    private fun suggestLater() {
+        later.removeCallbacks(suggestSoon)
+        if (disposed || mainView == null) return
+        if (ai?.suggestOn?.invoke() != true) {
+            if (suggested.isNotEmpty() || suggestFailure != null) { suggested = emptyList(); suggestFailure = null; suggestKey = null }
+            paintSuggest?.invoke(); return
+        }
+        later.postDelayed(suggestSoon, SUGGEST_DELAY)
+    }
+
+    private fun suggest(force: Boolean) {
+        val tools = ai ?: return
+        if (disposed || mainView == null) return
+        if (!tools.suggestOn()) { suggested = emptyList(); suggestFailure = null; paintSuggest?.invoke(); return }
+        if (busy || asking) return
+        val quote = session.quote
+        val turns = activeSpace().current.turns
+        val key = listOf(scopeKey, threadId, sourcePage()?.toString() ?: pageName(), quote?.hashCode(), turns.size).joinToString("|")
+        if (!force && key == suggestKey) return
+        val token = ++suggestToken
+        suggestKey = key; suggesting = true; suggestFailure = null
+        paintSuggest?.invoke()
+        val picture = if (offerScreen) capture(Scope.PAGE)?.image else null
+        val recent = turns.takeLast(3).map { kr.penlens.context.Quotes.question(it.question) }
+        val sent = tools.suggest(SuggestAsk(picture, describe?.invoke(), quote, recent, readyProvider())) { result ->
+            if (token != suggestToken || disposed) return@suggest
+            suggesting = false
+            result.onSuccess { suggested = it; suggestFailure = if (it.isEmpty()) context.getString(R.string.label_no_reply_received) else null }
+                .onFailure { suggestFailure = it.message.orEmpty(); suggestKey = null }
+            paintSuggest?.invoke()
+        }
+        if (!sent) { suggesting = false; suggestKey = null; paintSuggest?.invoke() }
+    }
+
+    private fun suggestStrip(): View = with(ui) {
+        val strip = android.widget.HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; visibility = View.GONE
+            contentDescription = context.getString(R.string.suggest_heading)
+        }
+        val chips = row()
+        strip.addView(chips)
+        fun chip(words: String, color: Int, spoken: String?, click: () -> Unit) = text(words, 13, color).apply {
+            maxWidth = dp(300); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            setLineSpacing(dp(1).toFloat(), 1f); pad(this, 12, 7)
+            background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Palette.inkA(0x14)),
+                shape(Palette.paper, 15, Palette.border), null)
+            contentDescription = spoken
+            setOnClickListener { click() }
+        }
+        paintSuggest = {
+            chips.removeAllViews()
+            val on = ai?.suggestOn?.invoke() == true
+            strip.visibility = if (on && (suggesting || suggested.isNotEmpty() || suggestFailure != null)) View.VISIBLE else View.GONE
+            if (strip.visibility == View.VISIBLE) {
+                add(chips, iconMark(R.drawable.ic_sparkles, Palette.accent).apply { pad(this, 0, 0) }, 16, 16, right = 8)
+                when {
+                    suggesting -> add(chips, text(context.getString(R.string.suggest_loading), 13, Palette.muted), WRAP, WRAP)
+                    suggestFailure != null -> add(chips, chip(context.getString(R.string.suggest_failed, suggestFailure).take(90), Palette.muted,
+                        context.getString(R.string.suggest_again)) { suggest(true) }, WRAP, WRAP)
+                    else -> {
+                        suggested.forEach { q ->
+                            val c = chip(q, Palette.ink, context.getString(R.string.suggest_send_desc, q)) { ask(q) }
+                            c.setOnLongClickListener {
+                                input?.let { field -> field.setText(q); field.setSelection(field.length()) }
+                                focusInput(keyboard = true); true
+                            }
+                            add(chips, c, WRAP, WRAP, right = 6)
+                        }
+                        add(chips, icon(R.drawable.ic_refresh_cw, context.getString(R.string.suggest_again), tint = Palette.muted) {
+                            suggest(true)
+                        }, 32, 32)
+                    }
+                }
+            }
+        }
+        paintSuggest?.invoke()
+        strip
+    }
     private var asking = false
     private var references = true
     private var web = prefs.getBoolean("web-search", false)
@@ -164,7 +262,17 @@ internal class NoteChatPanel(
     private var drawerHost: android.widget.FrameLayout? = null
     private var mainView: View? = null
     private var drawer: View? = null
-    private fun answerPages() = answers ?: AnswerViews(context) { answersMoved() }.also { answers = it }
+    private fun answerPages() = answers ?: AnswerViews(context, onQuote = ::quote) { answersMoved() }.also { answers = it }
+    private var paintQuote: (() -> Unit)? = null
+
+    private var suggested: List<String> = emptyList()
+    private var suggestKey: String? = null
+    private var suggesting = false
+    private var suggestFailure: String? = null
+    private var suggestToken = 0
+    private var paintSuggest: (() -> Unit)? = null
+    private val later = android.os.Handler(android.os.Looper.getMainLooper())
+    private val suggestSoon = Runnable { suggest(false) }
 
     fun dispose() {
         disposed = true
@@ -173,7 +281,9 @@ internal class NoteChatPanel(
     fun hidden() {
         saveDraft(threadId, session.draft)
         drawerHost = null; mainView = null; drawer = null; emptyHeading = null; emptyAlong = null; paintSend = null; paintContext = null; paintSubbar = null
-        input = null; paintMessages = null; syncComposer = null; answersMoved = {}
+        input = null; paintMessages = null; syncComposer = null; answersMoved = {}; paintQuote = null; paintSuggest = null
+        later.removeCallbacks(suggestSoon)
+        if (suggesting) { suggestToken++; suggesting = false; suggestKey = null }
         answers?.release(); answers = null
     }
     private fun jumpButton(icon: Int, description: String) = ui.icon(icon, description) {}.apply {
@@ -194,7 +304,7 @@ internal class NoteChatPanel(
 
     fun shareRange() { session.visual = null; shareRegion = true; prefs.edit().putBoolean("share-region", true).apply() }
 
-    fun pageChanged() { paintContext?.invoke() }
+    fun pageChanged() { paintContext?.invoke(); suggestLater() }
 
     private fun screenName() = currentContextName ?: context.getString(R.string.chat_visible_screen)
     private fun displayName(p: Provider) = if (p == Provider.COMPATIBLE) context.getString(R.string.chat2_other_api) else shortName(p)
@@ -565,7 +675,7 @@ internal class NoteChatPanel(
     private fun promptOf(q: Quick) = promptFor(quickId(q), q.prompt)
     private fun ownWording(q: Quick): String? = wordings.getString(quickId(q), null)
 
-    fun editPrompt(id: String, label: String, fallback: String) {
+    fun editPrompt(id: String, label: String, fallback: String, note: String = context.getString(R.string.lec2_quick_edit_note)) {
         if (disposed) return
         val field = EditText(context).apply {
             setText(promptFor(id, fallback)); setSelection(length()); textSize = 15f; setTextColor(Palette.ink)
@@ -575,7 +685,7 @@ internal class NoteChatPanel(
             background = ui.shape(Palette.neutral, 10, Palette.border); ui.pad(this, 12, 10)
         }
         val box = ui.stack().apply { ui.pad(this, 16, 0, 16, 6) }
-        ui.add(box, ui.text(context.getString(R.string.lec2_quick_edit_note), 13, Palette.muted).apply {
+        ui.add(box, ui.text(note, 13, Palette.muted).apply {
             setLineSpacing(ui.dp(2).toFloat(), 1f) }, FILL, WRAP, bottom = 10)
         ui.add(box, field, FILL, WRAP)
         val builder = PenDialog.Builder(context).setTitle(context.getString(R.string.lec2_quick_edit_title, label)).setView(box)
@@ -595,11 +705,12 @@ internal class NoteChatPanel(
         }
     }
 
-    fun ask(question: String) {
+    fun ask(question: String, withQuote: Boolean = true) {
         if (disposed) return
         if (busy || asking) { toast(context.getString(R.string.ui_waiting_for_the_previous_reply)); return }
-        val chosen = chosen { ask(question) } ?: return
-        deliver(chosen, question, null)
+        val chosen = chosen { ask(question, withQuote) } ?: return
+        val quote = session.quote?.takeIf { withQuote && kr.penlens.context.Quotes.split(question).first == null }
+        deliver(chosen, kr.penlens.context.Quotes.compose(quote, question), null, quote = quote)
     }
 
     fun focusInput(keyboard: Boolean = false) {
@@ -982,13 +1093,31 @@ internal class NoteChatPanel(
             scroller.smoothScrollTo(0, (history.height - scroller.height).coerceAtLeast(0))
         }
         fun bubble(words: String, color: Int, selectable: Boolean, top: Int, bottom: Int): View {
-            val view = text(words, 14, color).apply {
-                background = shape(Palette.active, 14); pad(this, 12, 9); setTextIsSelectable(selectable)
+            val (quoted, asked) = kr.penlens.context.Quotes.split(words)
+            val view = text(asked, 14, color).apply {
+                setTextIsSelectable(selectable)
                 setLineSpacing(dp(2).toFloat(), 1f)
+                if (selectable) quotable(this)
             }
-            add(history, view, WRAP, WRAP, left = 40, top = top, bottom = bottom)
-            (view.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
-            return view
+            val shown: View = if (quoted == null) view.apply { background = shape(Palette.active, 14); pad(this, 12, 9) }
+            else stack().apply {
+                background = shape(Palette.active, 14); pad(this, 12, 9)
+                val passage = row().apply {
+                    contentDescription = context.getString(R.string.quote_desc, quoted)
+                    background = rowRipple()
+                }
+                add(passage, View(context).apply { background = shape(Palette.accentA(0x99), 2) }, 3, FILL)
+                val lines = text(quoted, 13, Palette.muted).apply {
+                    maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(dp(2).toFloat(), 1f)
+                }
+                add(passage, lines, WRAP, WRAP, left = 8)
+                passage.setOnClickListener { lines.maxLines = if (lines.maxLines == 3) Int.MAX_VALUE else 3 }
+                add(this, passage, WRAP, WRAP, bottom = 6)
+                add(this, view, WRAP, WRAP)
+            }
+            add(history, shown, WRAP, WRAP, left = 40, top = top, bottom = bottom)
+            (shown.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
+            return shown
         }
         var partialView: android.widget.TextView? = null
         paintMessages = {
@@ -1098,6 +1227,22 @@ internal class NoteChatPanel(
         ctxBar.setOnClickListener { if (!busy && !asking) openContext(box) }
         add(box, ctxBar, FILL, 32)
         add(box, View(context).apply { setBackgroundColor(Palette.border) }, FILL, 1)
+        val quoteRow = row().apply { pad(this, 12, 8, 4, 0); visibility = View.GONE }
+        add(quoteRow, View(context).apply { background = shape(Palette.accent, 2) }, 3, FILL)
+        val quoteText = text("", 13, Palette.muted).apply {
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        add(quoteRow, quoteText, 0, WRAP, 1f, left = 9)
+        add(quoteRow, icon(R.drawable.ic_x, context.getString(R.string.quote_remove), tint = Palette.muted) {
+            session.quote = null; saveQuote(session); paintQuote?.invoke(); suggestLater()
+        }, 32, 32, left = 4)
+        add(box, quoteRow, FILL, WRAP)
+        paintQuote = {
+            val passage = session.quote
+            quoteRow.visibility = if (passage == null) View.GONE else View.VISIBLE
+            quoteText.text = passage.orEmpty()
+            quoteRow.contentDescription = passage?.let { context.getString(R.string.quote_desc, it) }
+        }
         val field = EditText(context).apply {
             hint = context.getString(R.string.chat_ask_ph)
             contentDescription = context.getString(R.string.ui_ask_a_question)
@@ -1168,6 +1313,7 @@ internal class NoteChatPanel(
         val submitButton = icon(R.drawable.ic_arrow_up, context.getString(R.string.chat_send)) { if (busy) session.sending?.stop?.complete(Unit) else submit() }
         add(bar, submitButton, 34, 34)
         add(box, bar, FILL, WRAP)
+        add(footer, suggestStrip(), FILL, WRAP, bottom = 8)
         add(footer, box, FILL, WRAP)
         add(root, footer, FILL, WRAP)
         paintSend = {
@@ -1231,6 +1377,7 @@ internal class NoteChatPanel(
             webTool.contentDescription = if (web && searchable) context.getString(R.string.chat2_web_search_on) else context.getString(R.string.chat2_web_search_off)
             paintTool(quickTool, false, !busy)
             paintAttachTool?.invoke()
+            paintQuote?.invoke()
             field.isEnabled = true
             if (field.text.toString() != session.draft) field.setText(session.draft)
             paintSend?.invoke()
@@ -1315,6 +1462,33 @@ internal class NoteChatPanel(
             isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }, 0, WRAP, 1f, left = 6, right = 12)
         actions
+    }
+
+    private fun putBack(owner: Composer, question: String, id: String, scope: String) {
+        val (quoted, words) = kr.penlens.context.Quotes.split(question)
+        owner.draft = words
+        if (quoted != null && owner.quote == null) { owner.quote = quoted; saveQuote(owner, id, scope) }
+    }
+
+    private fun quotable(view: android.widget.TextView) {
+        view.customSelectionActionModeCallback = object : android.view.ActionMode.Callback {
+            override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
+                menu.add(android.view.Menu.NONE, QUOTE_ITEM, 0, context.getString(R.string.quote_action))
+                return true
+            }
+            override fun onPrepareActionMode(mode: android.view.ActionMode, menu: android.view.Menu) = false
+            override fun onActionItemClicked(mode: android.view.ActionMode, item: android.view.MenuItem): Boolean {
+                if (item.itemId != QUOTE_ITEM) return false
+                val all = view.text
+                val a = view.selectionStart.coerceIn(0, all.length); val b = view.selectionEnd.coerceIn(0, all.length)
+                val picked = all.subSequence(minOf(a, b), maxOf(a, b)).toString()
+                mode.finish()
+                if (picked.isNotBlank()) quote(picked)
+                return true
+            }
+            override fun onDestroyActionMode(mode: android.view.ActionMode) = Unit
+        }
+        view.widenPickOnHold()
     }
 
     private fun copy(text: String) {
@@ -1426,7 +1600,8 @@ internal class NoteChatPanel(
         val query = session.draft.trim()
         if (query.isBlank()) { toast(context.getString(R.string.chat_enter_question)); return }
         val chosen = chosen { submit() } ?: return
-        deliver(chosen, query, null, typed = true)
+        val quote = session.quote
+        deliver(chosen, kr.penlens.context.Quotes.compose(quote, query), null, typed = true, quote = quote)
     }
 
     fun catchUp(label: String, prepare: (progress: (String) -> Unit, ready: (Result<Prepared>) -> Unit) -> Unit) {
@@ -1487,7 +1662,8 @@ internal class NoteChatPanel(
     }
 
     private fun deliver(chosen: Provider, query: String, lecture: String?, lecturePages: Boolean = false,
-                        again: Int? = null, typed: Boolean = false, thread: String = threadId, ownerKey: String = scopeKey) {
+                        again: Int? = null, typed: Boolean = false, thread: String = threadId, ownerKey: String = scopeKey,
+                        quote: String? = null) {
         val owner = composer(thread, ownerKey)
         val region = allowRegion && hasRegion()
         val scope = when {
@@ -1502,7 +1678,7 @@ internal class NoteChatPanel(
         val request = Request(chosen, query, image, references, lecture == null && web && supportsSearch(chosen), thread, notes,
             notePdf && sharePdf && chosen != Provider.COMPATIBLE, lecture, lecturePages, again, typed,
             replyTo = owner.replyTo, ownerScope = ownerKey, pageSlot = sourcePage(),
-            attachments = if (again == null && lecture == null) owner.attached.toList() else emptyList())
+            attachments = if (again == null && lecture == null) owner.attached.toList() else emptyList(), quote = quote)
         if (prefs.getBoolean("consent-${chosen.name}", false)) { go(request); return }
         asking = true
         val box = ui.stack().apply { ui.pad(this, 16, 6) }
@@ -1540,7 +1716,9 @@ internal class NoteChatPanel(
             }.create()
         dialog.setOnDismissListener {
             asking = false
-            if (!sent && !disposed && !request.typed && request.lecture == null && owner.draft.isBlank()) { owner.draft = query; refresh() }
+            if (!sent && !disposed && !request.typed && request.lecture == null && owner.draft.isBlank()) {
+                putBack(owner, query, thread, ownerKey); refresh()
+            }
         }
         dialog.show()
     }
@@ -1558,13 +1736,14 @@ internal class NoteChatPanel(
         owner.failure = null; owner.sending = request; owner.status = null
         inFlight["$ownerKey/$id"] = owner
         if (typed) { owner.draft = ""; saveDraft(id, "", ownerKey); if (session === owner) field?.setText("") }
+        if (request.quote != null) { owner.quote = null; saveQuote(owner, id, ownerKey) }
         refresh()
         send(request) { result ->
             inFlight.remove("$ownerKey/$id")
             owner.sending = null
             if (result.isFailure && !owner.deleted) {
                 owner.failure = result.exceptionOrNull()?.message ?: context.getString(R.string.label_no_reply_received)
-                if (owner.draft.isBlank() && (typed || request.lecture == null)) owner.draft = old
+                if (owner.draft.isBlank() && (typed || request.lecture == null)) putBack(owner, old, id, ownerKey)
                 saveDraft(id, owner.draft, ownerKey)
             } else { owner.replyTo = null; owner.attached.removeAll(request.attachments) }
             if (!disposed && session === owner) refresh()
@@ -1577,27 +1756,38 @@ internal class NoteChatPanel(
         fun forgetDraft(context: Context, scope: String, id: String) {
             val key = "$scope/$id"
             inFlight[key]?.let { it.deleted = true; it.draft = ""; it.sending?.stop?.complete(Unit) }
-            context.getSharedPreferences(DRAFTS, Context.MODE_PRIVATE).edit().remove(key).apply()
+            context.getSharedPreferences(DRAFTS, Context.MODE_PRIVATE).edit().remove(key).remove(key + QUOTE_KEY).apply()
         }
+        private const val QUOTE_KEY = "#quote"
+        private const val QUOTE_ITEM = 0x5155
+        private const val SUGGEST_DELAY = 1200L
         private const val SHOWN_TURNS = 12
 
         class Quick(val label: Int, val about: Int, val sentence: Int, val prompt: String)
 
         val QUICK = listOf(
             Quick(R.string.quick_summary, R.string.chat2_quick_summary_about, R.string.chat2_quick_summary_sentence,
-                "이 내용을 핵심만 짧게 요약해 줘. 제목 한 줄과 글머리 3~6개로."),
+                "이 내용을 공부용으로 요약해 줘. 맨 위에 무엇에 관한 내용인지 한 문장, 그 아래 꼭 기억할 점 3~6개를 글머리로. " +
+                    "정의와 식은 자료의 기호 그대로 쓰고, 자료에 없는 내용은 보태지 마."),
             Quick(R.string.quick_translate, R.string.chat2_quick_translate_about, R.string.chat2_quick_translate_sentence,
-                "이 내용을 한국어로 번역해 줘. 이미 한국어인 부분은 영어로. 수식과 고유명사는 그대로 둬."),
+                "이 내용을 자연스러운 한국어로 옮겨 줘. 이미 한국어인 부분은 영어로. 전문 용어는 처음 나올 때 원어를 괄호에 함께 쓰고, " +
+                    "수식, 기호, 코드, 고유명사는 그대로 둬. 문단과 목록은 원문 모양대로."),
             Quick(R.string.quick_explain, R.string.chat2_quick_explain_about, R.string.chat2_quick_explain_sentence,
-                "이 내용을 처음 배우는 사람에게 설명하듯 쉽게 풀어 줘. 어려운 용어는 한 줄씩 뜻을 붙여 줘."),
+                "이 내용을 처음 배우는 사람이 이해하도록 풀어 줘. 먼저 한두 문장으로 큰 그림을 말하고, 핵심 개념을 하나씩 " +
+                    "왜 그런지와 함께 설명한 뒤, 짧은 예를 하나 들어 줘. 처음 나오는 용어는 바로 뜻을 붙이고 자료의 기호를 그대로 써."),
             Quick(R.string.quick_key_points, R.string.chat2_quick_key_points_about, R.string.chat2_quick_key_points_sentence,
-                "이 내용에서 시험에 나올 만한 핵심 개념과 식을 표로 정리해 줘."),
+                "이 내용에서 시험에 나올 만한 것을 표로 정리해 줘. 열은 개념, 정의나 식, 언제 쓰는지, 자주 하는 실수. " +
+                    "식은 LaTeX로, 자료에 있는 것만 넣어 줘."),
             Quick(R.string.quick_solve, R.string.chat2_quick_solve_about, R.string.chat2_quick_solve_sentence,
-                "이 문제를 단계별로 풀어 줘. 각 단계의 근거를 짧게 적고 마지막에 답을 한 줄로."),
+                "이 문제를 풀어 줘. 주어진 것과 구할 것을 먼저 정리하고, 쓸 원리와 그 이유를 말한 뒤 단계별로 계산해 줘. " +
+                    "단위와 부호를 확인하고 마지막 줄에 답을 굵게. 손글씨나 그림에서 읽기 애매한 값은 어떻게 읽었는지 먼저 밝혀 줘. " +
+                    "내가 푼 흔적이 있으면 어디가 맞고 어디서 틀렸는지도 짚어 줘."),
             Quick(R.string.quick_polish, R.string.chat2_quick_polish_about, R.string.chat2_quick_polish_sentence,
-                "이 글의 맞춤법과 문장을 고쳐 줘. 고친 곳만 원래 → 고친 글 형태로 보여 줘."),
+                "이 글의 맞춤법, 띄어쓰기, 문장을 고쳐 줘. 뜻과 말투는 그대로 두고, 고친 곳만 표로(원래, 고친 글, 이유) 보여 준 뒤 " +
+                    "맨 아래에 고친 전체 글을 붙여 줘."),
             Quick(R.string.quick_quiz, R.string.chat2_quick_quiz_about, R.string.chat2_quick_quiz_sentence,
-                "이 내용으로 확인 문제 5개를 만들어 줘. 답과 짧은 해설은 맨 아래에 따로."))
+                "이 내용으로 확인 문제 5개를 만들어 줘. 개념을 묻는 것 2개, 계산이나 적용 2개, 헷갈리기 쉬운 점을 묻는 것 1개로. " +
+                    "문제를 먼저 다 쓰고, 답과 짧은 해설은 맨 아래 '답' 제목 밑에 따로 모아 줘."))
         private val SUGGESTED = listOf(R.string.quick_summary, R.string.quick_explain, R.string.quick_key_points, R.string.quick_quiz)
 
         fun chipModel(label: String): String {

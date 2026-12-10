@@ -219,6 +219,44 @@ final class AIModel {
                                          effort: effort == "auto" ? nil : effort, by: answerer(p))
     }
 
+    var suggestOn: Bool {
+        get { _ = tick; return ChatSuggestSettings.on }
+        set { ChatSuggestSettings.on = newValue; tick += 1 }
+    }
+
+    var suggestChoice: ChatSuggestChoice? {
+        get { _ = tick; return ChatSuggestSettings.choice }
+        set { ChatSuggestSettings.choice = newValue; tick += 1 }
+    }
+
+    func suggestEfforts(_ choice: ChatSuggestChoice) -> [String] {
+        let levels = models.efforts(for: provider(choice.provider), model: choice.model)
+        return levels.isEmpty ? ["auto"] : ["auto"] + levels.filter { $0 != "auto" }
+    }
+
+    func suggestLabel(_ choice: ChatSuggestChoice) -> String {
+        let listed = catalogs[choice.provider]?.first { $0.id == choice.model }?.label ?? choice.model
+        return provider(choice.provider) == .compatible ? listed : "\(shortName(choice.provider)): \(listed)"
+    }
+
+    func suggest(panelProvider: String?, picture: CGImage?, text: String?, quote: String?, recent: [String]) async throws -> [String] {
+        let p: String, model: String, effort: String?
+        if let choice = suggestChoice, ready(choice.provider) {
+            p = choice.provider; model = choice.model
+            effort = choice.effort.flatMap { $0 == "auto" ? nil : $0 }
+        } else if let chat = panelProvider, ready(chat), !self.model(chat).isEmpty {
+            p = chat; model = self.model(chat)
+            let level = self.effort(chat)
+            effort = level == "auto" ? nil : level
+        } else {
+            throw ChatProblem(uiText("질문 추천에 쓸 AI와 모델을 먼저 골라 주세요."))
+        }
+        let code = InterfaceLanguage.shared.locale.language.languageCode?.identifier ?? "ko"
+        let language = Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "Korean"
+        return try await service.suggest(provider: provider(p), model: model, effort: effort, picture: picture, text: text,
+                                         quote: quote, recent: recent, language: language)
+    }
+
     func accept(_ r: AIRequest) throws -> ChatAsk {
         var request = ask(r, pdf: nil)
         let id = UUID().uuidString

@@ -64,9 +64,31 @@ extension NoteContent {
     }
 
     private static func pick(_ selection: PDFSelection?, on page: PDFPage, slot: Int, _ toFraction: (CGRect) -> CGRect) -> PDFTextPick? {
-        guard let selection, let text = selection.string,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard let selection else { return nil }
+        let text = readingText(selection, on: page)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let boxes = selection.selectionsByLine().map { toFraction($0.bounds(for: page)) }.filter { $0.width > 0 && $0.height > 0 }
         return PDFTextPick(slot: slot, text: text, boxes: boxes)
+    }
+
+    static func readingText(_ selection: PDFSelection, on page: PDFPage) -> String {
+        var text = ""
+        var last: CGRect?
+        for piece in selection.selectionsByLine() {
+            guard let words = piece.string, !words.isEmpty else { continue }
+            let box = piece.bounds(for: page)
+            if let before = last {
+                let size = min(before.height, box.height)
+                let overlap = min(before.maxY, box.maxY) - max(before.minY, box.minY)
+                if size > 0, overlap >= 0.5 * size, box.minX >= before.maxX - 0.5 * size {
+                    if box.minX - before.maxX > 0.15 * size, !text.hasSuffix(" "), !words.hasPrefix(" ") { text += " " }
+                } else if !text.hasSuffix("\n") {
+                    text += "\n"
+                }
+            }
+            text += words
+            last = box
+        }
+        return text.isEmpty ? selection.string ?? "" : text
     }
 }

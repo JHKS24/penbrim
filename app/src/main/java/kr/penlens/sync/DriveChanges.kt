@@ -16,7 +16,9 @@ internal class DriveChanges private constructor(private val directory: File) {
     private var version = 0L
     private var loaded = false
     private var fallback = false
+    private var fallbackAt = 0L
     private var rebuilt = 0L
+    internal var clock: () -> Long = { System.currentTimeMillis() }
     private val rows get() = directory.resolve("files")
     private val state get() = directory.resolve("state.json")
     private val journal get() = directory.resolve("transaction.json")
@@ -37,11 +39,12 @@ internal class DriveChanges private constructor(private val directory: File) {
             val s = JSONObject(state.readText())
             token = s.getString("token").takeIf { it.isNotEmpty() }
             fallback = s.optBoolean("fallback", false)
+            fallbackAt = s.optLong("fallbackAt", 0L)
             rebuilt = s.optLong("rebuilt", 0L)
             val ids = s.optJSONArray("pending") ?: JSONArray()
             repeat(ids.length()) { pending += ids.getString(it) }
             rows.listFiles().orEmpty().filter { it.extension == "json" }.forEach { file -> decoded(JSONObject(file.readText())).let { files[it.id] = it } }
-        } catch (_: Exception) { files.clear(); pending.clear(); token = null; fallback = false; rebuilt = 0L; rows.deleteRecursively(); rows.mkdirs(); state.delete(); journal.delete() }
+        } catch (_: Exception) { files.clear(); pending.clear(); token = null; fallback = false; fallbackAt = 0L; rebuilt = 0L; rows.deleteRecursively(); rows.mkdirs(); state.delete(); journal.delete() }
         loaded = true
     }
     fun current(): List<RemoteFolder.ObjectInfo> { load(); return files.values.toList() }
@@ -63,9 +66,9 @@ internal class DriveChanges private constructor(private val directory: File) {
         val nextPending = pending + updates.keys
         val changes = LinkedHashMap(updates)
         if (reset) (files.keys - nextFiles.keys).forEach { changes[it] = null }
-        val nextRebuilt = if (reset) System.currentTimeMillis() else rebuilt
+        val nextRebuilt = if (reset) clock() else rebuilt
         val tx = JSONObject().put("updates", JSONArray(changes.map { (id, item) -> item?.let(::encoded) ?: JSONObject().put("id", id).put("removed", true) }))
-            .put("state", JSONObject().put("token", next ?: "").put("fallback", fallback).put("pending", JSONArray(nextPending.toList())).put("rebuilt", nextRebuilt))
+            .put("state", stateJson(next, nextPending, nextRebuilt))
         atomic(journal, tx.toString().toByteArray())
         applyTransaction(tx)
         version++
@@ -77,17 +80,21 @@ internal class DriveChanges private constructor(private val directory: File) {
         load()
         if (pending.isEmpty()) return
         pending.clear()
-        atomic(state, JSONObject().put("token", token ?: "").put("fallback", fallback).put("pending", JSONArray()).put("rebuilt", rebuilt).toString().toByteArray())
+        atomic(state, stateJson(token, emptyList(), rebuilt).toString().toByteArray())
     }
+    private fun stateJson(next: String?, pending: Collection<String>, rebuilt: Long) = JSONObject().put("token", next ?: "")
+        .put("fallback", fallback).put("fallbackAt", fallbackAt).put("pending", JSONArray(pending.toList())).put("rebuilt", rebuilt)
     fun refresh(drive: DriveFolder): List<RemoteFolder.ObjectInfo> { poll(drive); return current() }
     fun poll(drive: DriveFolder): Long {
         load()
-        if (System.currentTimeMillis() - rebuilt !in 0 until DAY_MS) token = null
+        val now = clock()
+        if (now - rebuilt !in 0 until DAY_MS) token = null
+        if (fallback && now - fallbackAt !in 0 until DAY_MS) fallback = false
         if (token == null || fallback) {
             val start = if (fallback) null else drive.call("GET", "/drive/v3/changes/startPageToken?fields=startPageToken") { conn, code ->
                 when (code) {
                     200 -> drive.json(drive.body(conn)).getString("startPageToken")
-                    400, 404, 405, 501 -> { fallback = true; null }
+                    404, 405, 501 -> { fallback = true; fallbackAt = now; null }
                     else -> drive.failed(conn, code)
                 }
             }

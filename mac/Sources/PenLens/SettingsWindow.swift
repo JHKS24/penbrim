@@ -182,6 +182,7 @@ private struct RolesPage: View {
                 }
             }
         }
+        SuggestSettings()
         VStack(alignment: .leading, spacing: 14) {
             SetHead(title: uiText("녹음 전사"))
             SetGroup {
@@ -208,6 +209,81 @@ private struct RolesPage: View {
         }
         if !ai.model(ai.compatible).isEmpty { parts.append(ai.modelLabel(ai.compatible)) }
         return parts.isEmpty ? uiText("연결한 AI가 없어요. AI 연결에서 추가하면 여기 보여요.") : parts.joined(separator: "\n")
+    }
+}
+
+private struct SuggestSettings: View {
+    @Environment(AIModel.self) private var ai
+    @State private var catalogs: [String: [AIModelRow]] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SetHead(title: uiText("질문 추천"),
+                    sub: uiText("AI 창에 지금 화면에 맞는 질문을 띄워요. 누르면 바로 묻고, 꾹 누르면 입력칸에 넣어 고칠 수 있어요."))
+            SetGroup {
+                SetSwitchRow(title: uiText("질문 추천 켜기"),
+                             desc: ai.suggestOn
+                                ? uiText("AI 창을 열어 둔 동안 쪽을 넘기거나, 글을 인용하거나, 답을 받으면 화면 그림과 노트 글을 이 모델에 보내 질문을 새로 골라요.")
+                                : uiText("꺼져 있어요. 켜면 보고 있는 화면에 맞는 질문 몇 개를 AI 창에 띄워요."),
+                             isOn: Binding(get: { ai.suggestOn }, set: { ai.suggestOn = $0 }))
+                if ai.suggestOn {
+                    SetHairline()
+                    SetRow(title: uiText("추천 모델"), desc: uiText("추천만 하는 일이라 Luna 같은 싼 모델로 충분해요.")) { modelPicker }
+                    SetHairline()
+                    SetRow(title: uiText("추론"),
+                           desc: ai.suggestChoice == nil ? uiText("대화 모델의 추론 단계를 따라요. 모델을 따로 고르면 바꿀 수 있어요.")
+                                                         : uiText("낮을수록 빠르고 싸요.")) { effortPicker }
+                }
+            }
+        }
+        .task(id: ai.suggestOn) {
+            guard ai.suggestOn else { return }
+            for p in ai.providers where ai.ready(p) && catalogs[p] == nil {
+                catalogs[p] = await ai.catalog(p, refresh: false).models
+            }
+        }
+    }
+
+    private var modelPicker: some View {
+        let choice = ai.suggestChoice
+        let current = choice.map { $0.provider + "|" + $0.model } ?? ""
+        let listed = ai.providers.filter { ai.ready($0) && !(catalogs[$0] ?? []).isEmpty }
+        return Picker(uiText("추천 모델"), selection: Binding(get: { current }, set: { picked in
+            guard picked != current else { return }
+            let parts = picked.split(separator: "|", maxSplits: 1).map(String.init)
+            ai.suggestChoice = parts.count == 2 ? ChatSuggestChoice(provider: parts[0], model: parts[1]) : nil
+        })) {
+            Text(uiText("대화와 같게")).tag("")
+            if let choice, !listed.contains(where: { p in p == choice.provider && (catalogs[p] ?? []).contains { $0.id == choice.model } }) {
+                Text(ai.suggestLabel(choice)).tag(current)
+            }
+            ForEach(listed, id: \.self) { p in
+                Section(ai.shortName(p)) {
+                    ForEach(catalogs[p] ?? []) { entry in
+                        Text(entry.label + (entry.imageInput == false ? uiText("  (이미지 안 받음)") : "")).tag(p + "|" + entry.id)
+                    }
+                }
+            }
+        }
+        .labelsHidden().pickerStyle(.menu).fixedSize()
+    }
+
+    @ViewBuilder private var effortPicker: some View {
+        if let choice = ai.suggestChoice {
+            let levels = ai.suggestEfforts(choice)
+            if levels.contains(where: { $0 != "auto" }) {
+                Picker(uiText("추론"), selection: Binding(get: { choice.effort ?? "auto" }, set: { level in
+                    ai.suggestChoice = ChatSuggestChoice(provider: choice.provider, model: choice.model, effort: level == "auto" ? nil : level)
+                })) {
+                    ForEach(levels, id: \.self) { Text(AIModel.effortName($0)).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).fixedSize()
+            } else {
+                Text(uiText("자동 (조절 안 됨)")).font(.system(size: 13)).foregroundStyle(Pal.quiet)
+            }
+        } else {
+            Text(uiText("대화와 같게")).font(.system(size: 13)).foregroundStyle(Pal.quiet)
+        }
     }
 }
 

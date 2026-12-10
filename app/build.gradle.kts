@@ -10,8 +10,8 @@ android {
         applicationId = "kr.penlens.next"
         minSdk = 33
         targetSdk = 37
-        versionCode = 103
-        versionName = "1.0.3"
+        versionCode = 104
+        versionName = "1.0.4"
         ndk.abiFilters += listOf("arm64-v8a")
         manifestPlaceholders["penlensLabel"] = "Penbrim"
     }

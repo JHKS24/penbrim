@@ -19,7 +19,7 @@ internal data class Turn(
 )
 internal data class Conversation(val id: String, val name: String, val includePriorTurns: Boolean, val turns: List<Turn>, val order: Long? = null) {
     val title: String get() = name.takeUnless { it.isBlank() || it == "새 대화" || (id == "first" && it == "기본 대화") }
-        ?: turns.firstOrNull()?.question?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(80) ?: "새 대화"
+        ?: turns.firstOrNull()?.question?.let(Quotes::question)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(80) ?: "새 대화"
 }
 internal data class AiRecord(val scope: String, val thread: String, val turn: Turn, val threadName: String? = null)
 internal data class Memory(val id: String, val text: String, val included: Boolean, val order: Long? = null)
@@ -216,6 +216,11 @@ internal class ConversationStore(context: Context) {
 
     fun sessions(scope: String): List<Conversation> = synchronized(NotebookChanges.lock) {
         archive(scope)?.space?.conversations.orEmpty().filterNot { it.id == "first" && it.name == "기본 대화" && it.turns.isEmpty() }
+    }
+
+    fun noteMemos(kept: (String) -> Boolean): List<String> = synchronized(NotebookChanges.lock) {
+        prefs.all.keys.filter { it.startsWith("note:") && kept(it.removePrefix("note:")) }
+            .flatMap { key -> archive(key)?.space?.memories.orEmpty().map { it.text } }
     }
 
     fun records(scope: String?): List<AiRecord> = synchronized(NotebookChanges.lock) {

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_tutor">"Tutor"</string>
+    <string name="set2_tutor_head_d">"Ask about the page with Tutor at the bottom left of a note: a pointer moves to the printed lines, your handwritten lines and parts of figures in turn and explains them in a bubble. You go to the next step yourself."</string>
+    <string name="set2_tutor_switch">"Turn on Tutor"</string>
+    <string name="set2_tutor_d_off">"Off. When on, a Tutor button shows on the note screen."</string>
+    <string name="set2_tutor_d_on">"Each Tutor question sends a picture of the page and where its printed and handwritten lines are to this model, once. It is kept in the AI panel's current conversation."</string>
+    <string name="set2_tutor_model">"Model for Tutor"</string>
+    <string name="set2_tutor_model_d">"It reads your work and points at it, so a good model that sees pictures fits. Signing in with ChatGPT is recommended."</string>
+    <string name="set2_tutor_effort_d">"Higher reads your work more carefully but takes longer."</string>
+
+    <string name="tutor_button">"Tutor"</string>
+    <string name="tutor_open_desc">"Open Tutor"</string>
+    <string name="tutor_close">"Close Tutor"</string>
+    <string name="tutor_explain">"Explain this page"</string>
+    <string name="tutor_check">"Check my work"</string>
+    <string name="tutor_hint">"Ask about this page"</string>
+    <string name="tutor_send">"Send"</string>
+    <string name="tutor_q_explain">"Tutor: explain page %1$d step by step."</string>
+    <string name="tutor_q_check">"Tutor: check the work I wrote on page %1$d. Point at what goes wrong and give me a hint for the next step."</string>
+    <string name="tutor_q_custom">"Tutor (page %1$d): %2$s"</string>
+    <string name="tutor_reading">"Reading the page"</string>
+    <string name="tutor_thinking">"Thinking"</string>
+    <string name="tutor_prev">"Back"</string>
+    <string name="tutor_next">"Next"</string>
+    <string name="tutor_stop">"Stop"</string>
+    <string name="tutor_done">"Close"</string>
+    <string name="tutor_fold">"Fold the bubble"</string>
+    <string name="tutor_unfold">"Unfold the bubble"</string>
+    <string name="tutor_count">"%1$d/%2$d"</string>
+    <string name="tutor_step_desc">"Step %1$d of %2$d"</string>
+    <string name="tutor_grid_only">"Where text sits on this page is unknown, so the grid points."</string>
+    <string name="tutor_no_picture">"This model cannot see pictures, so only the printed lines went."</string>
+    <string name="tutor_no_ai">"No AI is connected for Tutor. Connect one in Settings."</string>
+    <string name="tutor_failed">"No answer came. %1$s"</string>
+    <string name="tutor_stopped">"Stopped."</string>
+    <string name="tutor_empty">"The answer had no steps to point with. It is in the AI panel."</string>
+    <string name="tutor_memo_title">"Remember this?"</string>
+    <string name="tutor_memo_topic">"Save for this topic"</string>
+    <string name="tutor_memo_shared">"Save for all topics"</string>
+    <string name="tutor_memo_skip">"Skip"</string>
+    <string name="tutor_memo_where">"Topic: %1$s"</string>
+    <string name="tutor_fake_by">"Development test answer"</string>
+</resources>

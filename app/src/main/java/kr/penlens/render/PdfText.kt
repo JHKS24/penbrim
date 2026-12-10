@@ -31,12 +31,7 @@ internal class PdfTextPage(
     fun within(area: RectF): Pair<String, List<RectF>>? {
         val all = selectAll() ?: return null
         if (area.left <= 0f && area.top <= 0f && area.right >= width && area.bottom >= height) return all
-        val lines = mutableListOf<RectF>()
-        for (box in all.second) {
-            val last = lines.lastOrNull()
-            val level = last != null && minOf(last.bottom, box.bottom) - maxOf(last.top, box.top) > .5f * minOf(last.height(), box.height())
-            if (level) last!!.union(box) else lines += RectF(box)
-        }
+        val lines = lineBoxes(all.second)
         val parts = lines.filter { it.centerY() in area.top..area.bottom && it.right > area.left && it.left < area.right }
             .mapNotNull { line ->
                 val y = line.centerY()
@@ -45,6 +40,25 @@ internal class PdfTextPage(
         if (parts.isEmpty()) return null
         val text = parts.joinToString("\n") { it.first.trim('\r', '\n') }
         return if (text.isBlank()) null else text to parts.flatMap { it.second }
+    }
+
+    private fun lineBoxes(boxes: List<RectF>): List<RectF> {
+        val lines = mutableListOf<RectF>()
+        for (box in boxes) {
+            val last = lines.lastOrNull()
+            val level = last != null && minOf(last.bottom, box.bottom) - maxOf(last.top, box.top) > .5f * minOf(last.height(), box.height())
+            if (level) last!!.union(box) else lines += RectF(box)
+        }
+        return lines
+    }
+
+    fun lines(): List<Pair<String, RectF>> {
+        val all = selectAll() ?: return emptyList()
+        return lineBoxes(all.second).mapNotNull { line ->
+            val y = line.centerY()
+            val text = select(PointF(line.left + .5f, y), PointF(line.right - .5f, y))?.first?.trim('\r', '\n', ' ')
+            if (text.isNullOrBlank()) null else text.replace('\n', ' ') to line
+        }
     }
 
     private fun chosen(selection: PageSelection?): Pair<String, List<RectF>>? {

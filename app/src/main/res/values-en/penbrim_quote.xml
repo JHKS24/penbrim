@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quote_action">"Quote"</string>
+    <string name="quote_remove">"Remove quote"</string>
+    <string name="quote_desc">"Quoted: %1$s"</string>
+    <string name="suggest_heading">"Worth asking about this screen"</string>
+    <string name="suggest_loading">"Reading the screen for questions"</string>
+    <string name="suggest_again">"Suggest again"</string>
+    <string name="suggest_failed">"No suggestions came back: %1$s"</string>
+    <string name="suggest_send_desc">"Ask %1$s now"</string>
+    <string name="task_suggest">"Question suggestions"</string>
+    <string name="set2_suggest_d_off">"Off. When on, a few questions that fit the screen you are reading show in the AI panel."</string>
+    <string name="set2_suggest_d_on">"While the AI panel is open, turning a page, quoting text or getting an answer sends a picture of the screen and the note text to this model for new questions."</string>
+    <string name="set2_suggest_switch">"Turn on question suggestions"</string>
+    <string name="set2_suggest_model">"Model for suggestions"</string>
+    <string name="set2_suggest_effort">"Reasoning"</string>
+    <string name="pdf_ask_tip">"Long press to change what it asks"</string>
+    <string name="pdf_ask_q">"Explain this passage. First say in a sentence or two what it is doing on this page, then explain the terms and symbols in it, and how it connects to what comes before and after. Add a short example if it helps."</string>
+    <string name="pdf_ask_note">"The picked PDF text goes as a quote, with this question under it."</string>
+    <string name="set2_suggest_head_d">"Shows questions that fit the screen in the AI panel. Tap one to ask it, or press and hold to edit it in the input."</string>
+    <string name="set2_suggest_model_d">"It only suggests, so a cheap model such as Luna is enough."</string>
+    <string name="set2_suggest_effort_d">"Lower is faster and cheaper."</string>
+    <string name="set2_suggest_effort_chat">"Follows the reasoning level of the chat model. Pick a model for this to change it."</string>
+    <string name="set2_effort_same">"Same as chat"</string>
+</resources>

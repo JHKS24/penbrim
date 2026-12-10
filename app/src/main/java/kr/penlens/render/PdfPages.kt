@@ -306,6 +306,24 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
         }
     }
 
+    fun textLines(id: String, index: Int, done: (List<Pair<String, kr.penlens.domain.Region>>) -> Unit) {
+        val documentGeneration = pdfGeneration(id)
+        queue {
+            val lines = runCatching {
+                synchronized(lock) {
+                    textPage(id, index) { page ->
+                        val w = page.width.toFloat(); val h = page.height.toFloat()
+                        page.lines().map { (text, r) ->
+                            text to kr.penlens.domain.Region((r.left / w).coerceIn(0f, 1f), (r.top / h).coerceIn(0f, 1f),
+                                (r.right / w).coerceIn(0f, 1f), (r.bottom / h).coerceIn(0f, 1f))
+                        }.filter { it.second.right > it.second.left && it.second.bottom > it.second.top }
+                    }.orEmpty()
+                }
+            }.getOrDefault(emptyList())
+            main.post { done(if (pdfGeneration(id) == documentGeneration) lines else emptyList()) }
+        }
+    }
+
     fun textWithin(id: String, index: Int, area: kr.penlens.domain.Region, done: (String?) -> Unit) {
         val documentGeneration = pdfGeneration(id)
         queue {

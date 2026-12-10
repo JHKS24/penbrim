@@ -67,7 +67,7 @@ public struct ChatConversation: Identifiable, Codable, Sendable, Equatable {
     public var turns: [ChatTurn]
     public var displayTitle: String {
         if name.isEmpty || name == "새 대화" || (id == "first" && name == "기본 대화") {
-            return turns.first.map { String($0.question.prefix(60)) } ?? "새 대화"
+            return turns.first.map { String(Quotes.question($0.question).prefix(60)) } ?? "새 대화"
         }
         return name
     }

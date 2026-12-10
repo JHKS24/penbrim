@@ -236,7 +236,7 @@
     <string name="quick_translate">"번역"</string>
     <string name="range_ask">"직접 묻기"</string>
     <string name="range_explain">"이 범위 설명"</string>
-    <string name="range_explain_q">"선택한 범위를 설명해 줘."</string>
+    <string name="range_explain_q">"선택한 범위를 설명해 줘. 무엇을 보여 주는지 한 문장으로 먼저 말하고, 그 안의 식, 그림, 용어가 각각 무엇을 뜻하는지와 앞뒤 내용과의 관계를 풀어 줘. 내 손글씨가 있으면 그것도 같이 봐 줘."</string>
     <string name="range_hint">"펜으로 끌어 범위를 고르세요"</string>
     <string name="range_ink">"필기를 텍스트로"</string>
     <string name="range_ocr">"글자 읽기"</string>

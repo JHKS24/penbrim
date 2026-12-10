@@ -121,6 +121,7 @@ internal class EditorScreen(
     private val aiReader: ((Bitmap, (Result<String>) -> Unit) -> Boolean)? = null,
     private val chatThreads: NoteChatPanel.Threads? = null,
     private val chatTools: NoteChatPanel.Tools? = null,
+    private val tutor: TutorHost? = null,
 ) {
     private val context get() = ui.context
     private val notebook get() = editor.notebook
@@ -276,6 +277,8 @@ internal class EditorScreen(
         }
         override fun imagesChanged(slot: Int, after: List<PageImage>, removed: List<PageImage>) = savePictures(slot, after, removed)
         override fun longPress(slot: Int, at: Point, x: Float, y: Float) = holdMenu(slot, at, x, y)
+        override fun longPressMove(x: Float, y: Float) { if (pdfPickLazy.isInitialized()) pdfPick.holdMove(x, y) }
+        override fun longPressEnd() { if (pdfPickLazy.isInitialized()) pdfPick.holdEnd() }
         override fun inkMovedAcross(from: Int, to: Int, picturesStayed: Boolean) {
             pageEdited(from); pageEdited(to)
             if (picturesStayed) toast(context.getString(R.string.ui_pictures_stayed_on_their_original_page))
@@ -432,7 +435,7 @@ internal class EditorScreen(
             paper = PaperView(context, editor, Palette.accent, source).apply {
                 layoutMode = if (inkInput.singlePage) PaperView.Layout.SINGLE else PaperView.Layout.CONTINUOUS
                 onViewport = { placeSelectionBar(); textEditor.place(); if (pdfPickLazy.isInitialized()) pdfPick.place()
-                    if (notesLayerLazy.isInitialized()) notesLayer.place(); flashPill() }
+                    if (notesLayerLazy.isInitialized()) notesLayer.place(); if (tutorLazy.isInitialized()) tutorLayer.place(); flashPill() }
             }
         }
         (paper.parent as? ViewGroup)?.removeView(paper)
@@ -567,6 +570,8 @@ internal class EditorScreen(
         if (fullScreen && (readMode || editor.tool == Tool.TEXT || ToolItem.FULLSCREEN !in toolbarPrefs.items)) frame.addView(icon(R.drawable.ic_minimize_2, context.getString(R.string.editor_fullscreen_exit)) { fullScreen = false; redraw() }.apply {
             background = shape(Palette.glass(0xF2), 22, Palette.border); elevation = dp(4).toFloat()
         }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { topMargin = dp(12); rightMargin = dp(12) })
+        if (tutorLazy.isInitialized()) (tutorLayer.parent as? ViewGroup)?.removeView(tutorLayer)
+        if (tutor?.on() == true) frame.addView(tutorLayer, FrameLayout.LayoutParams(FILL, FILL))
         if (dock == Dock.FLOAT) {
             val floating = floatingBar(frame)
             frame.addView(floating, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
@@ -2569,6 +2574,90 @@ internal class EditorScreen(
         }), width = 280)
     }
 
+    private val tutorLazy = lazy {
+        TutorLayer(ui, object : TutorLayer.Host {
+            override fun pageRect(slot: Int): RectF? = if (::paper.isInitialized && !isDisposed) paper.rectOf(slot) else null
+            override fun reveal(slot: Int, region: Region) { if (::paper.isInitialized && !isDisposed) paper.revealRegion(slot, region) }
+            override fun ask(kind: TutorLayer.Kind, typed: String, slot: Int?) = startTutor(kind, typed, slot)
+            override fun slotInView(): Int = this@EditorScreen.slotInView()
+            override fun stop() { tutorStop?.complete(Unit) }
+            override fun findQuote(slot: Int, line: Region, quote: String, found: (Region?) -> Unit) = findTutorQuote(slot, line, quote, found)
+            override fun remember(text: String, shared: Boolean) = rememberAnswer(kr.penlens.tutor.TutorMemory.compose(
+                if (shared || notebook.folder.isBlank()) kr.penlens.tutor.TutorMemory.Tag.Shared
+                else kr.penlens.tutor.TutorMemory.Tag.Topic(notebook.folder), text))
+            override fun topic(): String = notebook.folder
+        })
+    }
+    private val tutorLayer by tutorLazy
+    private var tutorStop: java.util.concurrent.CompletableFuture<Unit>? = null
+    private var tutorToken: Any? = null
+
+    fun tutorChanged() {
+        if (tutor?.on() != true && tutorLazy.isInitialized()) tutorLayer.close()
+        redraw()
+    }
+
+    private fun startTutor(kind: TutorLayer.Kind, typed: String, picked: Int?) {
+        val host = tutor ?: return
+        if (!::paper.isInitialized || isDisposed) return
+        tutorStop?.complete(Unit); tutorStop = null
+        val slot = picked?.takeIf { it in slotOrder } ?: slotInView()
+        val book = notebook
+        val token = Any(); tutorToken = token
+        val alive = { tutorToken === token && !isDisposed }
+        tutorLayer.preparing(slot)
+        val sees = host.sees()
+        if (sees == null) { tutorLayer.finish(context.getString(R.string.tutor_no_ai)); return }
+        paper.withPageImage(slot) { ok ->
+            if (!alive()) return@withPageImage
+            val aspect = aspectOf(slot)
+            val ink = if (slot == notebook.page) editor.strokes else inkOnPage(slot)
+            val written = kr.penlens.tutor.TutorAnchors.written(kr.penlens.ocr.InkLines.group(ink, aspect))
+            fun go(lines: List<Pair<String, Region>>) {
+                if (!alive()) return
+                val number = displayNumber(slot)
+                val anchors = kr.penlens.tutor.PageAnchors(number, kr.penlens.tutor.TutorAnchors.printed(lines), written,
+                    kr.penlens.tutor.Grid.forAspect(aspect))
+                val crop = paper.crop(wholePage, slot = slot)
+                val picture = try { kr.penlens.tutor.TutorPicture.mark(crop, anchors) } finally { crop.recycle() }
+                val question = when (kind) {
+                    TutorLayer.Kind.EXPLAIN -> context.getString(R.string.tutor_q_explain, number)
+                    TutorLayer.Kind.CHECK -> context.getString(R.string.tutor_q_check, number)
+                    TutorLayer.Kind.ASK -> context.getString(R.string.tutor_q_custom, number, typed)
+                }
+                val stop = java.util.concurrent.CompletableFuture<Unit>()
+                tutorStop = stop
+                val notice = listOfNotNull(
+                    context.getString(R.string.tutor_grid_only).takeIf { book.kind == Kind.PDF && anchors.printed.isEmpty() },
+                    context.getString(R.string.tutor_no_picture).takeIf { !sees },
+                ).joinToString("\n").ifEmpty { null }
+                tutorLayer.begin(slot, anchors, notice)
+                host.ask(TutorAsk(question, picture, anchors, slot, book.folder, sees, stop),
+                    { raw -> if (alive()) tutorLayer.receive(raw) }) { result ->
+                    if (tutorStop === stop) tutorStop = null
+                    if (!alive()) return@ask
+                    result.fold({ whole -> tutorLayer.receive(whole); tutorLayer.finish(null) },
+                        { tutorLayer.finish(it.message.orEmpty().ifBlank { context.getString(R.string.tutor_stopped) }) })
+                }
+            }
+            if (ok && book.kind == Kind.PDF) pdf.textLines(book.id, slot) { lines -> go(lines) } else go(emptyList())
+        }
+    }
+
+    private fun findTutorQuote(slot: Int, line: Region, quote: String, found: (Region?) -> Unit) {
+        if (notebook.kind != Kind.PDF || isDisposed) { found(null); return }
+        val token = tutorToken
+        val alive = { tutorToken === token && !isDisposed }
+        var hit: Region? = null
+        val h = line.bottom - line.top
+        pdf.search(notebook.id, listOf(slot), quote, alive, { _, boxes ->
+            if (hit == null) hit = boxes.filter { b ->
+                val y = (b.top + b.bottom) / 2f
+                y >= line.top - h * .5f && y <= line.bottom + h * .5f
+            }.minByOrNull { it.left }
+        }) { if (alive()) found(hit) }
+    }
+
     private val pageNotes by lazy { kr.penlens.storage.PageNotes(context) }
     private fun readPageNotes() = runCatching { pageNotes.read(notebook.id) }.getOrDefault(emptyList())
 
@@ -3622,7 +3711,13 @@ internal class EditorScreen(
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(context.getString(R.string.ui_pdf_text), text))
                 toast(context.getString(R.string.ui_text_copied))
             }
-            override fun ask(text: String) = openChat("PDF에서 고른 글이에요. 무슨 뜻인지 설명해 줘.\n\n" + text.take(15000))
+            override fun quote(text: String) {
+                if (!chatOpen) { chatOpen = true; redraw() }
+                chatPanel.quote(text)
+            }
+            override fun ask(text: String) = openChat(kr.penlens.context.Quotes.compose(text, pdfQuestion()))
+            override fun editAsk() = chatPanel.editPrompt(PDF_QUESTION, context.getString(R.string.menu_ask_ai),
+                context.getString(R.string.pdf_ask_q), context.getString(R.string.pdf_ask_note))
         })
     }
     private val pdfPick by pdfPickLazy
@@ -4010,10 +4105,12 @@ internal class EditorScreen(
 
     private fun openChat(question: String? = null, typing: Boolean = false) {
         if (!chatOpen) { chatOpen = true; redraw() }
-        if (question != null) chatPanel.ask(question) else chatPanel.focusInput(typing)
+        if (question != null) chatPanel.ask(question, withQuote = false) else chatPanel.focusInput(typing)
     }
 
     private fun rangeQuestion() = chatPanel.promptFor(RANGE_QUESTION, context.getString(R.string.range_explain_q))
+
+    private fun pdfQuestion() = chatPanel.promptFor(PDF_QUESTION, context.getString(R.string.pdf_ask_q))
 
     private fun capture(scope: NoteChatPanel.Scope): NoteChatPanel.Snapshot? {
         if (!::paper.isInitialized) return null
@@ -4565,6 +4662,8 @@ internal class EditorScreen(
 
     fun dispose() {
         if (notesLayerLazy.isInitialized()) notesLayer.flush()
+        tutorStop?.complete(Unit); tutorStop = null; tutorToken = null
+        if (tutorLazy.isInitialized()) tutorLayer.release()
         dictation?.let { live -> live.onChange = null; live.stop(LiveListening.Use.DICTATION) }
         finishTyping()
         if (searching) search.stop()
@@ -4611,6 +4710,7 @@ internal class EditorScreen(
 
     companion object {
         private const val RANGE_QUESTION = "range_explain"
+        private const val PDF_QUESTION = "pdf_ask"
         const val DEVICE_TRANSLATE = "device"
         private const val DICTATION_PARAGRAPH_GAP = 4_000L
         private const val BODY_LEFT = .045f

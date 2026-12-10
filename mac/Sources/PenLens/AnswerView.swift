@@ -6,13 +6,14 @@ import WebKit
 struct AnswerBlock: View {
     let markdown: String
     var zoom: ((String, @escaping () -> Void) -> Void)?
+    var quote: ((String) -> Void)?
     @State private var picture: String?
     @State private var copyPicture: (() -> Void)?
     @State private var height: CGFloat = 48
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        AnswerWeb(markdown: markdown, dark: scheme == .dark, height: $height) { source, copy in
+        AnswerWeb(markdown: markdown, dark: scheme == .dark, height: $height, quote: quote) { source, copy in
             if let zoom { zoom(source, copy) }
             else { picture = source; copyPicture = copy }
         }
@@ -33,9 +34,28 @@ struct AnswerBlock: View {
 }
 
 final class AnswerWebView: WKWebView {
+    var quote: ((String) -> Void)?
+
     override func scrollWheel(with event: NSEvent) {
         if abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) || event.modifierFlags.contains(.shift) { super.scrollWheel(with: event) }
         else { nextResponder?.scrollWheel(with: event) }
+    }
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        guard quote != nil, menu.items.contains(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopy" }) else { return }
+        let item = NSMenuItem(title: uiText("인용"), action: #selector(quoteSelection(_:)), keyEquivalent: "")
+        item.target = self
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+    }
+
+    @objc private func quoteSelection(_ sender: Any?) {
+        evaluateJavaScript("window.penlensSelection ? window.penlensSelection() : ''") { [weak self] value, _ in
+            guard let self, let text = value as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            self.quote?(text)
+            self.evaluateJavaScript("window.penlensClearSelection && window.penlensClearSelection()", completionHandler: nil)
+        }
     }
 }
 
@@ -43,6 +63,7 @@ struct AnswerWeb: NSViewRepresentable {
     let markdown: String
     let dark: Bool
     @Binding var height: CGFloat
+    var quote: ((String) -> Void)?
     let zoom: (String, @escaping () -> Void) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -65,6 +86,7 @@ struct AnswerWeb: NSViewRepresentable {
             };
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = AnswerWebView(frame: .zero, configuration: config)
+        view.quote = quote
         view.setValue(false, forKey: "drawsBackground")
         view.navigationDelegate = context.coordinator
         view.allowsMagnification = false
@@ -76,6 +98,7 @@ struct AnswerWeb: NSViewRepresentable {
     func updateNSView(_ view: AnswerWebView, context: Context) {
         let before = context.coordinator.parent
         context.coordinator.parent = self
+        view.quote = quote
         if before.markdown != markdown || before.dark != dark { context.coordinator.load(view) }
     }
 

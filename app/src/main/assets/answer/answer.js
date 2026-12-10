@@ -99,9 +99,10 @@
       var item = maths[+index];
       if (!item) return whole;
       try {
-        return katex.renderToString(item.tex, {
+        var written = item.display ? "$$" + item.tex + "$$" : "$" + item.tex + "$";
+        return '<span class="math" data-tex="' + utils.escapeHtml(written) + '">' + katex.renderToString(item.tex, {
           displayMode: item.display, throwOnError: false, output: "html", strict: "ignore", trust: false
-        });
+        }) + "</span>";
       } catch (e) {
         var raw = item.display ? "$$" + item.tex + "$$" : "$" + item.tex + "$";
         return '<span class="math-error">' + md.utils.escapeHtml(raw) + "</span>";
@@ -140,6 +141,35 @@
     if (bridge && bridge.copyCode) bar.appendChild(button("코드 복사", function () { bridge.copyCode(code.textContent); }));
     pre.before(bar);
   });
+
+  window.penlensSelection = function () {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) return "";
+    var range = sel.getRangeAt(0).cloneRange();
+    function mathOf(node) {
+      var el = node && (node.nodeType === 1 ? node : node.parentElement);
+      return el ? el.closest(".math") : null;
+    }
+    var first = mathOf(range.startContainer), last = mathOf(range.endContainer);
+    if (first) range.setStartBefore(first);
+    if (last) range.setEndAfter(last);
+    var box = document.createElement("div");
+    box.appendChild(range.cloneContents());
+    box.querySelectorAll(".math").forEach(function (m) {
+      var tex = m.getAttribute("data-tex") || m.textContent;
+      m.replaceWith(document.createTextNode(m.querySelector(".katex-display") ? "\n" + tex + "\n" : tex));
+    });
+    box.querySelectorAll(".code-actions").forEach(function (b) { b.remove(); });
+    box.style.cssText = "position:fixed;left:-100000px;top:0;width:" + root.clientWidth + "px;white-space:normal";
+    document.body.appendChild(box);
+    var picked = box.innerText;
+    box.remove();
+    return picked.replace(/\n{3,}/g, "\n\n").trim();
+  };
+  window.penlensClearSelection = function () {
+    var sel = window.getSelection();
+    if (sel) sel.removeAllRanges();
+  };
 
   var last = 0;
   var tables = root.querySelectorAll(".table");

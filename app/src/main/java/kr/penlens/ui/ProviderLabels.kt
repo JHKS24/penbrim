@@ -10,6 +10,8 @@ internal object ProviderLabels {
         TaskModels.Task.TRANSLATE -> R.string.task2_translate
         TaskModels.Task.OCR -> R.string.task2_ocr
         TaskModels.Task.SUMMARY -> R.string.task2_summary
+        TaskModels.Task.SUGGEST -> R.string.task_suggest
+        TaskModels.Task.TUTOR -> R.string.task_tutor
     })
 
     fun kindName(context: Context, kind: OtherApis.Kind): String = when (kind.id) {

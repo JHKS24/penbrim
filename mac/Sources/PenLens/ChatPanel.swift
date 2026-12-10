@@ -22,6 +22,12 @@ final class ChatPanelModel {
     var failure: String?
     var focusTick = 0
     var pendingAsk: String?
+    var quote: String?
+    var suggested: [String] = []
+    var suggestKey: String?
+    var suggesting = false
+    var suggestFailure: String?
+    @ObservationIgnored var suggestToken = 0
     var focusTurn: String?
     static let pageSize = 12
     var shownTurns = ChatPanelModel.pageSize
@@ -108,6 +114,7 @@ struct ChatPanel: View {
                 Rectangle().fill(Pal.border).frame(height: 1)
                 messages
                 Rectangle().fill(Pal.border).frame(height: 1)
+                if showsSuggestions { suggestStrip }
                 foot
             }
             .opacity(drawer == nil ? 1 : 0)
@@ -137,6 +144,7 @@ struct ChatPanel: View {
             chat.pendingAsk = nil
             ask(question)
         }
+        .task(id: suggestTrigger) { await suggestSoon() }
     }
 
     private var conversation: ChatConversation? {
@@ -252,7 +260,7 @@ struct ChatPanel: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                         .padding(.trailing, 12).padding(.bottom, 4)
                                 } else {
-                                    AnswerBlock(markdown: turn.answer, zoom: showPicture)
+                                    AnswerBlock(markdown: turn.answer, zoom: showPicture, quote: { quote($0) })
                                         .padding(.trailing, 12).padding(.bottom, 2)
                                         .id("\(chat.thread)#\(turn.id ?? "\(index)")#\(turn.answer.hashValue)")
                                 }
@@ -348,14 +356,15 @@ struct ChatPanel: View {
     private static func rowID(_ turn: ChatTurn, _ index: Int) -> String { "turn#" + (turn.id ?? "\(index)") }
 
     private func question(_ text: String, pending: Bool) -> some View {
-        HStack(spacing: 0) {
+        let parts = Quotes.split(text)
+        return HStack(spacing: 0) {
             Spacer(minLength: 40)
-            Text(text).font(.pen(14, pending)).foregroundStyle(pending ? Pal.accent : Pal.ink)
-                .textSelection(.enabled)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Pal.active))
+            VStack(alignment: .leading, spacing: 6) {
+                if let quote = parts.quote { QuotedPassage(text: quote) }
+                QuotableText(text: parts.question, bold: pending, color: pending ? Pal.accent : Pal.ink) { quote($0) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Pal.active))
         }
     }
 
@@ -469,6 +478,7 @@ struct ChatPanel: View {
             .help(uiText("이번 질문에 보낼 맥락 바꾸기"))
             .accessibilityLabel(uiText("보낼 맥락: %@. 눌러서 바꾸기", along.isEmpty ? uiText("첨부 없음") : along.joined(separator: ", ")))
             Rectangle().fill(Pal.border).frame(height: 1)
+            if let quote = chat.quote { quoteStrip(quote) }
             ComposeField(text: $chat.draft, placeholder: uiText("%@쪽 내용에 대해 묻기", "\(position + 1)"), enabled: !chat.busy,
                          focusTick: chat.focusTick, height: $composeHeight) { submit() }
                 .frame(height: composeHeight)
@@ -515,6 +525,113 @@ struct ChatPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Pal.border, lineWidth: 1))
         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
+    }
+
+    private func quoteStrip(_ quote: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(quote).font(.pen(12.5)).foregroundStyle(Pal.muted).lineLimit(2).truncationMode(.tail)
+                .lineSpacing(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 11)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(Pal.accent).frame(width: 3).padding(.vertical, 2)
+                }
+                .help(quote.count > 600 ? String(quote.prefix(600)) + "\n…" : quote)
+            IconButton(icon: "ic_x", help: uiText("인용 빼기"), tint: Pal.muted, box: 24, size: 13) {
+                chat.quote = nil
+                chat.focusTick += 1
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 6).padding(.top, 8).padding(.bottom, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(uiText("인용한 글: %@", quote))
+    }
+
+    private var showsSuggestions: Bool {
+        ai.suggestOn && (chat.suggesting || !chat.suggested.isEmpty || chat.suggestFailure != nil)
+    }
+
+    private var suggestTrigger: String {
+        [suggestScreen, ai.suggestOn ? "on" : "off", chat.busy || chat.asking ? "busy" : ""].joined(separator: "|")
+    }
+
+    private var suggestScreen: String {
+        [chat.space, chat.thread, "\(position)", "\(chat.quote?.hashValue ?? 0)", "\(conversation?.turns.count ?? 0)"]
+            .joined(separator: "|")
+    }
+
+    private func suggestSoon() async {
+        guard ai.suggestOn else {
+            chat.suggestToken += 1
+            chat.suggested = []; chat.suggestFailure = nil; chat.suggestKey = nil; chat.suggesting = false
+            return
+        }
+        guard !chat.busy, !chat.asking, chat.suggestKey != suggestScreen else { return }
+        try? await Task.sleep(for: .milliseconds(1200))
+        guard !Task.isCancelled else { return }
+        await suggest(force: false)
+    }
+
+    private func suggest(force: Bool) async {
+        guard ai.suggestOn, !chat.busy, !chat.asking else { return }
+        let key = suggestScreen
+        if !force && key == chat.suggestKey { return }
+        chat.suggestToken += 1
+        let token = chat.suggestToken
+        chat.suggestKey = key; chat.suggesting = true; chat.suggestFailure = nil
+        let picture = chat.shareScreen ? (chat.visualReference?.image ?? capture.snapshot()) : nil
+        let text = chat.shareNote ? describeNote() : nil
+        let recent = (conversation?.turns ?? []).suffix(3).map { Quotes.question($0.question) }
+        do {
+            let questions = try await ai.suggest(panelProvider: chat.provider, picture: picture, text: text, quote: chat.quote, recent: recent)
+            guard token == chat.suggestToken else { return }
+            chat.suggested = questions; chat.suggesting = false
+        } catch {
+            guard token == chat.suggestToken else { return }
+            chat.suggesting = false; chat.suggestKey = nil
+            if !(error is CancellationError) { chat.suggestFailure = AIModel.message(error, fallback: uiText("추천 질문을 받지 못했어요.")) }
+        }
+    }
+
+    private func suggestAgain() { Task { await suggest(force: true) } }
+
+    private func askSuggested(_ question: String) {
+        guard !chat.busy, !chat.asking else { overlays.notify(uiText("앞 질문의 답을 기다리는 중이에요.")); return }
+        let typed = chat.draft
+        ask(question)
+        if chat.busy, !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { chat.draft = typed }
+    }
+
+    private var suggestStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Icon(name: "ic_sparkles", size: 15, tint: Pal.accent).padding(.trailing, 2).accessibilityHidden(true)
+                if chat.suggesting {
+                    Text(uiText("화면을 보고 질문을 고르는 중")).font(.pen(12.5)).foregroundStyle(Pal.muted)
+                } else if let failure = chat.suggestFailure {
+                    SuggestChip(text: String(uiText("추천 질문을 받지 못했어요: %@", failure).prefix(90)), color: Pal.muted,
+                                spoken: uiText("추천 다시 받기"), held: $heldQuick, send: suggestAgain, prepare: nil)
+                } else {
+                    ForEach(chat.suggested, id: \.self) { question in
+                        SuggestChip(text: question, color: Pal.ink, spoken: uiText("%@ 바로 묻기", question), held: $heldQuick,
+                                    send: { askSuggested(question) }, prepare: { prepare(question) })
+                    }
+                    IconButton(icon: "ic_refresh_cw", help: uiText("추천 다시 받기"), tint: Pal.muted, box: 28, size: 14) { suggestAgain() }
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Pal.paper)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(uiText("이 화면에서 물어볼 만한 것"))
+    }
+
+    func quote(_ text: String) {
+        let passage = Quotes.clean(text)
+        guard !passage.isEmpty else { return }
+        chat.quote = passage
+        chat.focusTick += 1
     }
 
     private func tool(_ label: String, icon: String?, on: Bool, enabled: Bool = true, help: String, spoken: String? = nil,
@@ -961,10 +1078,11 @@ struct ChatPanel: View {
 
     private func submit() {
         guard !chat.busy, !chat.asking else { return }
-        let query = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { overlays.notify(uiText("chat.enter_a_question")); return }
+        let typed = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { overlays.notify(uiText("chat.enter_a_question")); return }
         guard let chosen = chosenProvider() else { return }
-        deliver(chosen, query)
+        let quote = Quotes.split(typed).quote == nil ? chat.quote : nil
+        deliver(chosen, Quotes.compose(quote, typed), quote: quote)
     }
 
     private func chosenProvider() -> String? {
@@ -982,7 +1100,7 @@ struct ChatPanel: View {
         return p
     }
 
-    private func deliver(_ p: String, _ query: String, revision: ChatTurn? = nil) {
+    private func deliver(_ p: String, _ query: String, revision: ChatTurn? = nil, quote: String? = nil) {
         if ai.model(p).isEmpty {
             overlays.notify(uiText("%@에 쓸 모델을 먼저 골라 주세요.", ai.shortName(p)))
             openCard(.models)
@@ -1007,7 +1125,7 @@ struct ChatPanel: View {
                                 sourceNoteID: source, pageSlot: revision == nil ? slot : revision?.pageSlot,
                                 replyTo: revision == nil ? chat.reply?.id : revision?.replyTo, revision: revision,
                                 attachments: revision == nil ? chat.attachments : [])
-        if ai.agreed(p) { go(request); return }
+        if ai.agreed(p) { go(request, quote: quote); return }
         chat.asking = true
         let remember = ConsentChoice()
         overlays.show(DialogSpec(title: uiText("chat.send_to", "\(ai.label(p))"), width: 600,
@@ -1017,13 +1135,13 @@ struct ChatPanel: View {
                                      DialogButton(label: uiText("chat.send.chat")) {
                                          chat.asking = false
                                          if remember.on { ai.agree(p) }
-                                         go(request)
+                                         go(request, quote: quote)
                                      },
                                  ]))
     }
 
-    private func go(_ request: AIRequest) {
-        let typed = request.question
+    private func go(_ request: AIRequest, quote: String? = nil) {
+        let typed = quote == nil ? request.question : Quotes.question(request.question)
         let asked = request.revision == nil
         let accepted: ChatAsk
         do { accepted = try ai.accept(request) }
@@ -1035,6 +1153,7 @@ struct ChatPanel: View {
         if asked {
             chat.reply = nil
             chat.draft = ""
+            if quote != nil && chat.quote == quote { chat.quote = nil }
         }
         let note = note, content = content
         let requestID = accepted.acceptedID!
@@ -1066,7 +1185,10 @@ struct ChatPanel: View {
                           ai.conversations.read(request.space).conversations.first(where: { $0.id == request.thread })?.turns.first(where: { $0.id == accepted.acceptedID })?.error == nil {
                     chat.failure = AIModel.message(error)
                 }
-                if asked && chat.draft.isEmpty { chat.draft = typed }
+                if asked && chat.draft.isEmpty {
+                    chat.draft = typed
+                    if let quote, chat.quote == nil { chat.quote = quote }
+                }
             }
             chat.busy = false
             chat.status = nil
@@ -1478,6 +1600,47 @@ extension ChatConversation {
     }
 }
 
+private struct SuggestChip: View {
+    let text: String
+    let color: Color
+    let spoken: String
+    @Binding var held: String?
+    let send: () -> Void
+    let prepare: (() -> Void)?
+
+    var body: some View {
+        Button { if held == text { held = nil } else { send() } } label: {
+            Text(text).font(.pen(13)).foregroundStyle(color).lineLimit(2).lineSpacing(1)
+                .multilineTextAlignment(.leading)
+                .frame(width: wordsWidth, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Pal.paper)
+                .clipShape(RoundedRectangle(cornerRadius: 15))
+                .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Pal.border, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 15))
+        }
+        .buttonStyle(.plain)
+        .help(prepare == nil ? spoken : uiText("누르면 바로 묻고, 꾹 누르면 입력칸에 넣어 고칠 수 있어요."))
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+            guard let prepare else { return }
+            held = text; prepare()
+        })
+        .contextMenu {
+            if let prepare {
+                Button(uiText("바로 묻기"), action: send)
+                Button(uiText("입력칸에 넣기"), action: prepare)
+            }
+        }
+        .accessibilityLabel(spoken)
+    }
+
+    private var wordsWidth: CGFloat {
+        let line = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width
+        return min(300, ceil(line) + 1)
+    }
+}
+
 private struct HoldToEdit: ViewModifier {
     @Binding var held: String?
     let id: String
@@ -1487,5 +1650,95 @@ private struct HoldToEdit: ViewModifier {
         content
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in held = id; edit() })
             .contextMenu { Button(uiText("문구 고치기")) { edit() } }
+    }
+}
+
+private struct QuotedPassage: View {
+    let text: String
+    @State private var open = false
+
+    var body: some View {
+        Text(text).font(.pen(13)).foregroundStyle(Pal.muted)
+            .lineSpacing(2)
+            .lineLimit(open ? nil : 3)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 11)
+            .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 1.5).fill(Pal.accent.opacity(0.6)).frame(width: 3) }
+        .contentShape(Rectangle())
+        .onTapGesture { open.toggle() }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(uiText("chat.quoted") + text)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+private struct QuotableText: NSViewRepresentable {
+    let text: String
+    let bold: Bool
+    let color: Color
+    let quote: (String) -> Void
+
+    private var attributed: NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = 2
+        return NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 14, weight: bold ? .medium : .regular),
+            .foregroundColor: NSColor(color),
+            .paragraphStyle: paragraph,
+        ])
+    }
+
+    func makeNSView(context: Context) -> QuoteTextView {
+        let view = QuoteTextView(frame: .zero)
+        view.isEditable = false
+        view.isSelectable = true
+        view.isRichText = false
+        view.drawsBackground = false
+        view.textContainerInset = .zero
+        view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.widthTracksTextView = true
+        view.isVerticallyResizable = false
+        view.isHorizontallyResizable = false
+        view.setAccessibilityRole(.staticText)
+        update(view)
+        return view
+    }
+
+    func updateNSView(_ view: QuoteTextView, context: Context) { update(view) }
+
+    private func update(_ view: QuoteTextView) {
+        view.quote = quote
+        let next = attributed
+        if view.textStorage?.isEqual(to: next) != true { view.textStorage?.setAttributedString(next) }
+        view.setAccessibilityValue(text)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: QuoteTextView, context: Context) -> CGSize? {
+        let room = max(40, proposal.width ?? 10_000)
+        let box = attributed.boundingRect(with: CGSize(width: room, height: .greatestFiniteMagnitude),
+                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return CGSize(width: min(room, ceil(box.width) + 1), height: ceil(box.height))
+    }
+}
+
+final class QuoteTextView: NSTextView {
+    var quote: ((String) -> Void)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let range = selectedRange()
+        guard quote != nil, range.length > 0, NSMaxRange(range) <= (string as NSString).length else { return menu }
+        let item = NSMenuItem(title: uiText("인용"), action: #selector(quotePicked(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = (string as NSString).substring(with: range)
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    @objc private func quotePicked(_ sender: NSMenuItem) {
+        guard let picked = sender.representedObject as? String else { return }
+        setSelectedRange(NSRange(location: selectedRange().location, length: 0))
+        quote?(picked)
     }
 }
