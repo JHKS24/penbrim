@@ -122,9 +122,10 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
         }
     }
 
-    fun page(id: String, index: Int, width: Int = 1700): Bitmap = renderPage(id, index, width, admission.token(), pdfGeneration(id))
-    private fun renderPage(id: String, index: Int, width: Int, generation: Long, documentGeneration: Long): Bitmap = synchronized(lock) {
-        val key = "$id/$index/$width"
+    fun page(id: String, index: Int, width: Int = 1700, dark: Boolean = false): Bitmap =
+        renderPage(id, index, width, dark, admission.token(), pdfGeneration(id))
+    private fun renderPage(id: String, index: Int, width: Int, dark: Boolean, generation: Long, documentGeneration: Long): Bitmap = synchronized(lock) {
+        val key = pictureKey(id, index, width, dark)
         if (pdfGeneration(id) != documentGeneration) throw java.io.IOException("PDF가 바뀌어 다시 확인하고 있어요.")
         cache.get(key)?.let { return it }
         val pdf = open(id)
@@ -138,6 +139,7 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
                 (h * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.WHITE)
                 page?.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                if (dark) NoteColors.darkBitmap(this)
                 synchronized(kr.penlens.storage.DocumentTextRevisions.lock) {
                     if (pdfGeneration(id) != documentGeneration) throw java.io.IOException("PDF가 바뀌어 다시 확인하고 있어요.")
                     synchronized(admission) { if (admission.accepts(generation, key)) cache.put(key, this) }
@@ -147,11 +149,16 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
         }
     }
 
-    fun cached(id: String, index: Int, width: Int): Bitmap? = cache.get("$id/$index/$width")
+    fun cached(id: String, index: Int, width: Int, dark: Boolean = false): Bitmap? = cache.get(pictureKey(id, index, width, dark))
 
-    fun request(id: String, index: Int, width: Int, done: (Bitmap?) -> Unit) {
-        cached(id, index, width)?.let { done(it); return }
-        val key = "$id/$index/$width"
+    private fun pictureKey(id: String, index: Int, width: Int, dark: Boolean) =
+        "$id/$index/$width" + if (dark) "/dark" else ""
+
+    fun request(id: String, index: Int, width: Int, done: (Bitmap?) -> Unit) = request(id, index, width, false, done)
+
+    fun request(id: String, index: Int, width: Int, dark: Boolean, done: (Bitmap?) -> Unit) {
+        cached(id, index, width, dark)?.let { done(it); return }
+        val key = pictureKey(id, index, width, dark)
         synchronized(pending) {
             pending[key]?.let { it += done; return }
             pending[key] = mutableListOf(done)
@@ -159,13 +166,16 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
         val generation = admission.token()
         val documentGeneration = pdfGeneration(id)
         queue {
-            val result = runCatching { renderPage(id, index, width, generation, documentGeneration) }.getOrNull()
+            val result = runCatching { renderPage(id, index, width, dark, generation, documentGeneration) }.getOrNull()
             val callbacks = synchronized(pending) { pending.remove(key).orEmpty() }
             main.post { callbacks.forEach { it(result.takeIf { pdfGeneration(id) == documentGeneration }) } }
         }
     }
 
-    fun region(id: String, index: Int, pageWidth: Int, clip: Rect, done: (Bitmap?) -> Unit) {
+    fun region(id: String, index: Int, pageWidth: Int, clip: Rect, done: (Bitmap?) -> Unit) =
+        region(id, index, pageWidth, clip, false, done)
+
+    fun region(id: String, index: Int, pageWidth: Int, clip: Rect, dark: Boolean, done: (Bitmap?) -> Unit) {
         tileDocument = id
         val documentGeneration = pdfGeneration(id)
         val serial = tileSerial.incrementAndGet()
@@ -182,10 +192,17 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
                         val matrix = Matrix().apply { setScale(scale, scale); postTranslate(-clip.left.toFloat(), -clip.top.toFloat()) }
                         page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     }
+                    if (dark) NoteColors.darkBitmap(bitmap)
                     bitmap
                 }
             }.getOrNull()
-            main.post { done(result.takeIf { pdfGeneration(id) == documentGeneration }) }
+            main.post {
+                when {
+                    serial != tileSerial.get() -> result?.recycle()
+                    pdfGeneration(id) != documentGeneration -> { result?.recycle(); done(null) }
+                    else -> done(result)
+                }
+            }
         }
     }
 
@@ -349,6 +366,7 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
     }
 
     fun dispose() {
+        PdfPagePictures.trim()
         synchronized(watching) {
             if (disposed) return
             disposed = true
@@ -386,10 +404,12 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
     }
 
     override fun trimDerived(level: Int, pins: kr.penlens.memory.MemoryPins) {
+        PdfPagePictures.trim()
         this.pins = pins
         synchronized(admission) {
-            admission.trim(pins.pdfBitmaps)
-            cache.snapshot().keys.filter { it !in pins.pdfBitmaps }.forEach { cache.remove(it) }
+            val keys = pins.pdfBitmaps + pins.pdfBitmaps.map { "$it/dark" }
+            admission.trim(keys)
+            cache.snapshot().keys.filter { it !in keys }.forEach { cache.remove(it) }
         }
         if (tileDocument !in pins.pdfDocuments) tileSerial.incrementAndGet()
         if (level >= 40) {
@@ -417,4 +437,43 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
     private companion object {
         const val MAX_TEXT_LOOKUPS = 80
     }
+}
+
+internal object PdfPagePictures {
+    private data class Key(val bitmap: Bitmap, val generation: Int, val dark: Boolean = true)
+    private val cache = kr.penlens.memory.DerivedCache<Key, Bitmap>(32L * 1024 * 1024) { it.byteCount.toLong() }
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { task ->
+        Thread(task, "penlens-pdf-colors").apply { isDaemon = true }
+    }
+    private val main = Handler(Looper.getMainLooper())
+    private val admission = kr.penlens.memory.CacheAdmission()
+
+    fun cached(bitmap: Bitmap): Bitmap? = cache[Key(bitmap, bitmap.generationId)]
+
+    fun turned(bitmap: Bitmap, dark: Boolean = true): Bitmap {
+        val key = Key(bitmap, bitmap.generationId, dark)
+        cache[key]?.let { return it }
+        val token = admission.token()
+        return NoteColors.darkCopy(bitmap).also { copy ->
+            synchronized(admission) { if (admission.accepts(token, "")) cache.put(key, copy) }
+        }
+    }
+
+    fun request(bitmap: Bitmap, ready: (Bitmap?) -> Unit): Bitmap? {
+        cached(bitmap)?.let { return it }
+        worker.execute {
+            val copy = runCatching { turned(bitmap) }.getOrNull()
+            main.post { ready(copy) }
+        }
+        return null
+    }
+
+    fun tile(bitmap: Bitmap, ready: (Bitmap?) -> Unit) {
+        worker.execute {
+            val copy = try { runCatching { NoteColors.darkCopy(bitmap) }.getOrNull() } finally { bitmap.recycle() }
+            main.post { ready(copy) }
+        }
+    }
+
+    fun trim() = synchronized(admission) { admission.trim(emptySet()); cache.retain { false }; admission.resume() }
 }

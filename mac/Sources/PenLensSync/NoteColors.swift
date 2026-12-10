@@ -32,6 +32,24 @@ public enum NoteColors {
         return (a << 24) | (channel(hue(h + 1.0 / 3)) << 16) | (channel(hue(h)) << 8) | channel(hue(h - 1.0 / 3))
     }
 
+    public static func darkPixel(_ argb: UInt32) -> UInt32 {
+        let r = Int((argb >> 16) & 255), g = Int((argb >> 8) & 255), b = Int(argb & 255)
+        let shift = 255 - max(r, g, b) - min(r, g, b)
+        return (argb & 0xFF00_0000) | (UInt32(r + shift) << 16) | (UInt32(g + shift) << 8) | UInt32(b + shift)
+    }
+
+    static func darkPixels(_ bytes: UnsafeMutablePointer<UInt8>, width: Int, height: Int, bytesPerRow: Int) {
+        for y in 0..<height {
+            let row = bytes.advanced(by: y * bytesPerRow)
+            for x in 0..<width {
+                let p = row.advanced(by: x * 4)
+                let r = Int(p[0]), g = Int(p[1]), b = Int(p[2])
+                let shift = Int(p[3]) - max(r, g, b) - min(r, g, b)
+                p[0] = UInt8(r + shift); p[1] = UInt8(g + shift); p[2] = UInt8(b + shift)
+            }
+        }
+    }
+
     public static func shown(_ argb: UInt32, dark: Bool) -> UInt32 { dark ? Self.dark(argb) : argb }
 
     public static var active: Bool { (Thread.current.threadDictionary[key] as? Bool) == true }

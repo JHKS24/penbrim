@@ -963,10 +963,10 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
         private val frame = FrameLayout(context)
         private val image = CoverImage(context)
         private val star = ui.iconMark(R.drawable.ic_star, 0xFFE8A93A.toInt()).apply { ui.pad(this, 0, 0) }
-        private val badge = ui.text(context.getString(R.string.library_import_pdf), 10, Palette.paper, true).apply {
+        private val badge = ui.text(context.getString(R.string.library_import_pdf), 10, android.graphics.Color.WHITE, true).apply {
             gravity = Gravity.CENTER; background = ui.shape(0xCC202431.toInt(), 6); ui.pad(this, 6, 0)
         }
-        private val cloud = ui.iconMark(R.drawable.ic_cloud_download, Palette.paper).apply {
+        private val cloud = ui.iconMark(R.drawable.ic_cloud_download, android.graphics.Color.WHITE).apply {
             background = ui.shape(0xCC202431.toInt(), 6); ui.pad(this, 4, 1)
         }
         private val check = CheckMark(context)

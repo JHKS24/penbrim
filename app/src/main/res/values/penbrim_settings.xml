@@ -193,7 +193,7 @@
     <string name="set2_mode_light_d">"밝은 종이 톤을 그대로 써요."</string>
     <string name="set2_mode_dark_d">"앱의 창과 목록이 어두운 색으로 바뀌어요. 쪽과 PDF는 원래 색 그대로예요."</string>
     <string name="set2_screen_mode_named">"화면 모드: %1$s"</string>
-    <string name="set2_note_dark_d">"어두운 화면에서 손글씨 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. PDF 쪽과 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요."</string>
+    <string name="set2_note_dark_d">"어두운 화면에서 손글씨 쪽과 PDF 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요."</string>
     <string name="set2_advanced">"고급 설정"</string>
     <string name="set2_advanced_d">"대화 보관, AI 전송 확인, 기기 번역 언어 모델, 앱 업데이트와 임시 파일을 다뤄요."</string>
     <string name="set2_keep_openai_d">"OpenAI API에만 해당해요. 켜면 새 질문만 보내고 대화는 OpenAI에 30일 보관돼요. 끄면(기본) 앞 차례를 이 기기에서 매번 보내요."</string>

@@ -12,8 +12,8 @@ done
 
 swift build -c release --product PenLens
 
-version=1.0.4
-build=247
+version=1.0.5
+build=249
 app=build.noindex/Penbrim.app
 rm -rf build.noindex/Penbrim.app build.noindex/AppIcon.iconset
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

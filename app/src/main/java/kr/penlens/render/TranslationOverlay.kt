@@ -31,25 +31,26 @@ internal object TranslationOverlay {
 
     private var laidFor: List<Item>? = null
     private var laidHeight = 0f
+    private var laidDark = false
     private var laid: Map<Item, Laid> = emptyMap()
 
-    @Synchronized private fun laidOut(items: List<Item>, h: Float): Map<Item, Laid> {
-        if (laidFor === items && laidHeight == h) return laid
+    @Synchronized private fun laidOut(items: List<Item>, h: Float, dark: Boolean): Map<Item, Laid> {
+        if (laidFor === items && laidHeight == h && laidDark == dark) return laid
         val fit = IdentityHashMap<Item, Float>()
         for (item in items) fit[item] = fitScale(item, h) ?: continue
         val groupScale = HashMap<Int, Float>()
         for ((item, scale) in fit) if (item.group >= 0) groupScale[item.group] = min(groupScale[item.group] ?: 1f, scale)
         val out = IdentityHashMap<Item, Laid>()
-        for ((item, scale) in fit) out[item] = lay(item, h, if (item.group >= 0) groupScale[item.group] ?: scale else scale)
-        laidFor = items; laidHeight = h; laid = out
+        for ((item, scale) in fit) out[item] = lay(item, h, if (item.group >= 0) groupScale[item.group] ?: scale else scale, dark)
+        laidFor = items; laidHeight = h; laidDark = dark; laid = out
         return out
     }
 
-    fun draw(c: Canvas, rect: RectF, items: List<Item>) {
+    fun draw(c: Canvas, rect: RectF, items: List<Item>, dark: Boolean = false) {
         if (items.isEmpty() || rect.width() <= 0f) return
         val k = rect.width() / WIDTH
         val h = rect.height() / k
-        val sets = laidOut(items, h)
+        val sets = laidOut(items, h, dark)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val save = c.save()
         c.clipRect(rect)
@@ -59,7 +60,7 @@ internal object TranslationOverlay {
             val set = sets[item] ?: continue
             val b = item.bounds
             val pad = max(1.2f, item.lineHeight * h * .12f)
-            paint.color = item.paper
+            paint.color = NoteColors.shown(item.paper, dark)
             val left = min(b.left * WIDTH, set.left) - pad
             val right = max(b.right * WIDTH, set.right) + pad
             val bottom = max(b.bottom * h, set.bottom) + pad
@@ -76,8 +77,8 @@ internal object TranslationOverlay {
         c.restoreToCount(save)
     }
 
-    private fun paintFor(item: Item) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = item.ink
+    private fun paintFor(item: Item, dark: Boolean = false) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = NoteColors.shown(item.ink, dark)
         typeface = Typeface.create(Typeface.SANS_SERIF, item.weight, false)
     }
 
@@ -118,8 +119,8 @@ internal object TranslationOverlay {
         }
     }
 
-    private fun lay(item: Item, h: Float, scale: Float): Laid {
-        val layout = build(item, h, scale, paintFor(item))!!
+    private fun lay(item: Item, h: Float, scale: Float, dark: Boolean): Laid {
+        val layout = build(item, h, scale, paintFor(item, dark))!!
         val x = item.left * WIDTH
         val top = item.bounds.top * h
         var l = Float.MAX_VALUE; var r = -Float.MAX_VALUE

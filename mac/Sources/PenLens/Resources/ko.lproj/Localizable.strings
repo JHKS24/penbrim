@@ -427,7 +427,7 @@
 "set.mac_finder" = "Finder에서 보기";
 "set.model" = "모델";
 "set.note_dark" = "다크 모드일 때 노트 색 조절";
-"set.note_dark_d" = "어두운 화면에서 손글씨 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. PDF 쪽과 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요.";
+"set.note_dark_d" = "어두운 화면에서 손글씨 쪽과 PDF 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요.";
 "set.refresh_models" = "모델 목록 새로고침";
 "set.screen" = "화면";
 "set.screen_dark" = "어둡게";

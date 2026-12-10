@@ -201,7 +201,7 @@
     <string name="set2_mode_light_d">"Keeps the light paper tone."</string>
     <string name="set2_mode_dark_d">"The app's windows and lists turn dark. Pages and PDFs keep their own colors."</string>
     <string name="set2_screen_mode_named">"Screen mode: %1$s"</string>
-    <string name="set2_note_dark_d">"On a dark screen, handwritten pages show paper, lines, ink and text with their brightness flipped. PDF pages, inserted pictures, exports and pictures sent to AI keep their own colors."</string>
+    <string name="set2_note_dark_d">"On a dark screen, handwritten and PDF pages show paper, lines, ink and text with their brightness flipped. Inserted pictures, exports and pictures sent to AI keep their own colors."</string>
     <string name="set2_advanced">"Advanced"</string>
     <string name="set2_advanced_d">"Conversation storage, AI send confirmations, on-device translation models, app updates and temporary files."</string>
     <string name="set2_keep_openai_d">"Applies only to the OpenAI API. When on, only the new question is sent and the conversation is kept by OpenAI for 30 days. When off (the default), earlier turns are sent from this device each time."</string>

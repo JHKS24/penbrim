@@ -45,6 +45,12 @@ public final class NoteContent: @unchecked Sendable {
         cache.totalCostLimit = 256 * 1024 * 1024
         return cache
     }()
+    private let pdfImageCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        cache.countLimit = 128
+        return cache
+    }()
     private var layoutCache: [String: TextLayout] = [:]
     private var searchable: PDFDocument?
     private var pdfPageSizes: [Int: CGSize] = [:]
@@ -185,7 +191,7 @@ public final class NoteContent: @unchecked Sendable {
     public func draw(slot: Int, in context: CGContext, rect: CGRect, visible: CGRect? = nil, dark: Bool = false,
                      replay: InkReplay? = nil) {
         InkReplay.drawing(replay) {
-            NoteColors.drawing(dark: dark && note.kind == .note) { drawPage(slot: slot, in: context, rect: rect, visible: visible) }
+            NoteColors.drawing(dark: dark) { drawPage(slot: slot, in: context, rect: rect, visible: visible) }
         }
     }
 
@@ -221,7 +227,7 @@ public final class NoteContent: @unchecked Sendable {
         context.setFillColor(Self.color(note.kind == .pdf ? 0xFFFF_FFFF : background))
         context.fill(rect)
         if let page {
-            drawPDF(page, in: context, rect: rect)
+            drawPDF(page, in: context, rect: rect, visible: visible, dark: NoteColors.active)
         } else if note.kind == .note {
             PaperPainter.draw(template, in: context, rect: rect)
         }
@@ -343,7 +349,64 @@ public final class NoteContent: @unchecked Sendable {
         return made
     }
 
-    func drawPDF(_ page: CGPDFPage, in context: CGContext, rect: CGRect) {
+    func drawPDF(_ page: CGPDFPage, in context: CGContext, rect: CGRect, visible: CGRect? = nil, dark: Bool = false) {
+        guard dark else { drawPDFVector(page, in: context, rect: rect); return }
+        lock.lock(); defer { lock.unlock() }
+        let clip = rect.intersection(context.boundingBoxOfClipPath).intersection(visible ?? rect)
+        guard !clip.isNull, !clip.isEmpty else { return }
+        let transform = context.ctm
+        let sx = hypot(transform.a, transform.b), sy = hypot(transform.c, transform.d)
+        guard sx.isFinite, sy.isFinite, sx > 0, sy > 0, rect.width > 0, rect.height > 0 else { return }
+        let pixelWidth = ceil(rect.width * sx), pixelHeight = ceil(rect.height * sy)
+        guard pixelWidth.isFinite, pixelHeight.isFinite, pixelWidth < 1_000_000_000, pixelHeight < 1_000_000_000 else { return }
+        let scaleX = pixelWidth / rect.width, scaleY = pixelHeight / rect.height
+        let pixels = CGRect(x: (clip.minX - rect.minX) * scaleX, y: (clip.minY - rect.minY) * scaleY,
+                            width: clip.width * scaleX, height: clip.height * scaleY)
+        let tileSize = 512
+        let firstX = max(0, Int(floor(pixels.minX / CGFloat(tileSize))))
+        let firstY = max(0, Int(floor(pixels.minY / CGFloat(tileSize))))
+        let lastX = Int(ceil(pixels.maxX / CGFloat(tileSize)))
+        let lastY = Int(ceil(pixels.maxY / CGFloat(tileSize)))
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.clip(to: clip)
+        context.interpolationQuality = .none
+        for y in firstY..<max(firstY, lastY) {
+            for x in firstX..<max(firstX, lastX) {
+                let left = x * tileSize, top = y * tileSize
+                let w = min(tileSize, Int(pixelWidth) - left), h = min(tileSize, Int(pixelHeight) - top)
+                guard w > 0, h > 0 else { continue }
+                let key = "\(page.pageNumber)/\(Int(pixelWidth))/\(Int(pixelHeight))/\(x)/\(y)/dark" as NSString
+                let image: CGImage
+                if let cached = pdfImageCache.object(forKey: key) { image = cached }
+                else {
+                    guard let bitmap = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                 bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
+                          let data = bitmap.data else { continue }
+                    bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
+                    bitmap.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                    bitmap.translateBy(x: 0, y: CGFloat(h))
+                    bitmap.scaleBy(x: 1, y: -1)
+                    drawPDFVector(page, in: bitmap,
+                                  rect: CGRect(x: -CGFloat(left), y: -CGFloat(top), width: pixelWidth, height: pixelHeight))
+                    NoteColors.darkPixels(data.assumingMemoryBound(to: UInt8.self), width: w, height: h, bytesPerRow: bitmap.bytesPerRow)
+                    guard let made = bitmap.makeImage() else { continue }
+                    pdfImageCache.setObject(made, forKey: key, cost: made.bytesPerRow * made.height)
+                    image = made
+                }
+                let target = CGRect(x: rect.minX + CGFloat(left) / scaleX, y: rect.minY + CGFloat(top) / scaleY,
+                                    width: CGFloat(w) / scaleX, height: CGFloat(h) / scaleY)
+                context.saveGState()
+                context.translateBy(x: target.minX, y: target.maxY)
+                context.scaleBy(x: 1, y: -1)
+                context.draw(image, in: CGRect(origin: .zero, size: target.size))
+                context.restoreGState()
+            }
+        }
+    }
+
+    private func drawPDFVector(_ page: CGPDFPage, in context: CGContext, rect: CGRect) {
         let visible = Self.visibleSize(page)
         context.saveGState()
         context.clip(to: rect)

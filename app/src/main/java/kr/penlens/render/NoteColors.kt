@@ -27,6 +27,32 @@ internal object NoteColors {
         return (a shl 24) or (channel(hue(p, q, h + 1f / 3f)) shl 16) or (channel(hue(p, q, h)) shl 8) or channel(hue(p, q, h - 1f / 3f))
     }
 
+    fun darkPixel(color: Int): Int {
+        val r = color ushr 16 and 255
+        val g = color ushr 8 and 255
+        val b = color and 255
+        val shift = 255 - maxOf(r, g, b) - minOf(r, g, b)
+        return (color and 0xFF000000.toInt()) or ((r + shift) shl 16) or ((g + shift) shl 8) or (b + shift)
+    }
+
+    fun darkPixels(pixels: IntArray, count: Int = pixels.size) {
+        for (i in 0 until count) pixels[i] = darkPixel(pixels[i])
+    }
+
+    fun darkBitmap(bitmap: android.graphics.Bitmap) {
+        val rows = minOf(bitmap.height, 64)
+        val pixels = IntArray(bitmap.width * rows)
+        for (top in 0 until bitmap.height step rows) {
+            val height = minOf(rows, bitmap.height - top)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, top, bitmap.width, height)
+            darkPixels(pixels, bitmap.width * height)
+            bitmap.setPixels(pixels, 0, bitmap.width, 0, top, bitmap.width, height)
+        }
+    }
+
+    fun darkCopy(bitmap: android.graphics.Bitmap): android.graphics.Bitmap =
+        checkNotNull(bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, true)).also { darkBitmap(it) }
+
     fun shown(color: Int, dark: Boolean = screen): Int = if (dark) dark(color) else color
 
     private fun hue(p: Float, q: Float, at: Float): Float {

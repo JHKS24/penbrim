@@ -407,7 +407,7 @@
 "set.mac_finder" = "Show in Finder";
 "set.model" = "Model";
 "set.note_dark" = "Adjust note colors in dark mode";
-"set.note_dark_d" = "On a dark screen, the paper, lines, handwriting and text of handwritten pages are shown with inverted brightness. PDF pages, pictures, exports and images sent to AI keep their colors.";
+"set.note_dark_d" = "On a dark screen, the paper, lines, handwriting and text of handwritten and PDF pages are shown with inverted brightness. Inserted pictures, exports and pictures sent to AI keep their original colors.";
 "set.refresh_models" = "Refresh model list";
 "set.screen" = "Display";
 "set.screen_dark" = "Dark";
@@ -760,7 +760,7 @@
 "앱 업데이트" = "App updates";
 "앱의 창과 목록이 어두운 색으로 바뀌어요. 쪽과 PDF는 원래 색 그대로예요." = "The app’s windows and lists turn dark. Pages and PDFs keep their colors.";
 "약 %@" = "about %@";
-"어두운 화면에서 손글씨 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. PDF 쪽과 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요." = "In dark mode, inverts the brightness of paper, lines, ink and text on handwriting pages. PDF pages, inserted images, exports and images sent to AI keep their colors.";
+"어두운 화면에서 손글씨 쪽과 PDF 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요." = "On a dark screen, the paper, lines, handwriting and text of handwritten and PDF pages are shown with inverted brightness. Inserted pictures, exports and pictures sent to AI keep their original colors.";
 "업데이트 확인" = "Check for updates";
 "업데이트는 설치하고 다시 열기를 눌러야 바뀌어요. 받아 둔 노트와 연결은 그대로예요." = "Updates apply after Install and relaunch. Your notes and connections stay.";
 "없으면 비워 두세요" = "Leave empty if none";

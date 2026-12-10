@@ -238,11 +238,16 @@ internal class EditorScreen(
         override fun pdfCached(slot: Int, width: Int) = pdf.cached(notebook.id, slot, width)
         override fun pdfRegion(slot: Int, pageWidth: Int, clip: android.graphics.Rect, ready: (Bitmap?) -> Unit) =
             pdf.region(notebook.id, slot, pageWidth, clip, ready)
+        override fun pdf(slot: Int, width: Int, dark: Boolean, ready: (Bitmap?) -> Unit): Bitmap? =
+            pdf.cached(notebook.id, slot, width, dark) ?: run { pdf.request(notebook.id, slot, width, dark, ready); null }
+        override fun pdfCached(slot: Int, width: Int, dark: Boolean) = pdf.cached(notebook.id, slot, width, dark)
+        override fun pdfRegion(slot: Int, pageWidth: Int, clip: android.graphics.Rect, dark: Boolean, ready: (Bitmap?) -> Unit) =
+            pdf.region(notebook.id, slot, pageWidth, clip, dark, ready)
         override fun storedInk(slot: Int) = inkOnPage(slot)
         override fun text(slot: Int) = textOnPage(slot).getOrDefault(emptyList())
         override fun template() = template
         override fun background() = paperColor
-        override fun darkPaper() = notebook.kind == Kind.NOTE && kr.penlens.render.NoteColors.screen
+        override fun darkPaper() = kr.penlens.render.NoteColors.screen
         override fun editable() = !readMode
         override fun visiblePage(slot: Int) {
             val moved = slot != visibleSlot
@@ -1662,7 +1667,7 @@ internal class EditorScreen(
         }
     }
 
-    private fun onPage(color: Int) = if (notebook.kind == Kind.NOTE) kr.penlens.render.NoteColors.shown(color) else color
+    private fun onPage(color: Int) = kr.penlens.render.NoteColors.shown(color)
 
     private fun darkEnough(stored: Int): Int {
         val color = onPage(stored)
@@ -3726,7 +3731,7 @@ internal class EditorScreen(
         PageTextEditor(ui, textLayer, object : PageTextEditor.Host {
             override fun pageRect(slot: Int): RectF? = if (::paper.isInitialized && !isDisposed) paper.rectOf(slot) else null
             override fun aspect(slot: Int) = aspectOf(slot)
-            override fun darkPage() = notebook.kind == Kind.NOTE && kr.penlens.render.NoteColors.screen
+            override fun darkPage() = kr.penlens.render.NoteColors.screen
             override fun save(slot: Int, before: TypedBlock?, role: TextRole, bounds: Region, text: String, rich: RichText,
                               done: (Result<TypedBlock?>) -> Unit) {
                 val finish = { r: Result<TypedBlock?> ->

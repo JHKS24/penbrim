@@ -533,7 +533,7 @@ class PageStack: NSView, EscapeConsumer {
         guard picksText, content.note.kind == .pdf, !isPicking else { return }
         (printedText(at: convert(event.locationInWindow, from: nil)) != nil ? NSCursor.iBeam : idleCursor).set()
     }
-    var darkPage: Bool { content.note.kind == .note && NoteDark.active(effectiveAppearance) }
+    var darkPage: Bool { NoteDark.active(effectiveAppearance) }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

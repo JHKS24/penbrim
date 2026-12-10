@@ -42,6 +42,21 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         fun pdf(slot: Int, width: Int, ready: (Bitmap?) -> Unit): Bitmap?
         fun pdfCached(slot: Int, width: Int): Bitmap?
         fun pdfRegion(slot: Int, pageWidth: Int, clip: Rect, ready: (Bitmap?) -> Unit)
+        fun pdf(slot: Int, width: Int, dark: Boolean, ready: (Bitmap?) -> Unit): Bitmap? {
+            if (!dark) return pdf(slot, width, ready)
+            val light = pdf(slot, width) { bitmap ->
+                if (bitmap == null) ready(null)
+                else PdfPagePictures.request(bitmap, ready)?.let(ready)
+            }
+            return light?.let { PdfPagePictures.request(it, ready) }
+        }
+        fun pdfCached(slot: Int, width: Int, dark: Boolean): Bitmap? =
+            pdfCached(slot, width)?.let { if (dark) PdfPagePictures.cached(it) else it }
+        fun pdfRegion(slot: Int, pageWidth: Int, clip: Rect, dark: Boolean, ready: (Bitmap?) -> Unit) {
+            pdfRegion(slot, pageWidth, clip) { bitmap ->
+                if (!dark || bitmap == null) ready(bitmap) else PdfPagePictures.tile(bitmap, ready)
+            }
+        }
         fun storedInk(slot: Int): List<Stroke>
         fun text(slot: Int): List<TypedBlock>
         fun template(): PaperTemplate
@@ -247,6 +262,9 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         var bandsW = 0
         var bandsH = 0
         var bitmap: Bitmap? = null
+        var dark = darkInk
+        var pdfRequest = 0
+        var tileRequest = 0
         var broken = false
         var requested = false
         var askedWidth = 0
@@ -590,17 +608,23 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val typedPainter = TypedBlockPainter()
-    private val darkInk get() = !source.isPdf() && source.darkPaper()
+    private val darkInk get() = source.darkPaper()
 
-    private fun drawPageContent(c: Canvas, st: PageState, rect: RectF, units: Boolean, ink: List<Stroke> = st.ink) {
+    private fun drawPageContent(c: Canvas, st: PageState, rect: RectF, units: Boolean, ink: List<Stroke> = st.ink,
+                                screen: Boolean = true) {
         val shown = (if (st.slot == editor.notebook.page) liveImages else null) ?: st.images
         val all = (if (st.slot == editor.notebook.page) liveText else null) ?: st.text
         val text = hiddenText?.let { id -> all.filter { it.id != id } } ?: all
-        val page = PagePainter.Page(st.aspect, if (source.isPdf()) null else source.template(), st.bitmap, text, st.ink,
+        val lightCopy = if (!screen && st.dark) st.bitmap?.let { NoteColors.darkCopy(it) } else null
+        val pdf = if (screen) st.bitmap else lightCopy ?: st.bitmap
+        val page = PagePainter.Page(st.aspect, if (source.isPdf()) null else source.template(), pdf, text, st.ink,
             source.isPdf() && st.broken, shown.mapNotNull { img -> st.bitmaps[img.id]?.let { img.bounds to it } },
-            if (source.isPdf()) Color.WHITE else source.background(), darkInk, replay,
-            if (source.isPdf() && st.slot == translationSlot) translations else emptyList())
-        PagePainter.draw(c, rect, page, paint, typedPainter, if (units) st.paths else null, st.tile, st.tileArea, ink)
+            if (source.isPdf()) Color.WHITE else source.background(), screen && darkInk, replay,
+            if (source.isPdf() && st.slot == translationSlot) translations else emptyList(), pdfDark = screen && st.dark)
+        try {
+            PagePainter.draw(c, rect, page, paint, typedPainter, if (units) st.paths else null,
+                if (screen) st.tile else null, if (screen) st.tileArea else null, ink)
+        } finally { lightCopy?.recycle() }
     }
 
     private val dryNode = RenderNode("paper")
@@ -680,6 +704,17 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         if (slots.isEmpty()) return
         val range = visibleRange()
         trim(range)
+        val dark = darkInk
+        for (st in pages.values) if (st.dark != dark) {
+            st.dark = dark
+            st.pdfRequest++; st.tileRequest++
+            st.requested = false; st.broken = false
+            if (source.isPdf()) st.bitmap = null
+            st.tile?.recycle(); st.tile = null; st.tileArea = null
+            discard(st); takeInk(st)
+            st.dirty = true; dryDirty = true
+            scheduleTiles()
+        }
         for (i in range) {
             val st = state(slots[i])
             ensureLoaded(st)
@@ -689,9 +724,11 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                 val slot = st.slot
                 val asked = if (Perf.on) Perf.now() else 0L
                 st.askedWidth = pdfWidth()
-                val bmp = source.pdf(slot, st.askedWidth) { loaded ->
+                val request = ++st.pdfRequest
+                val bmp = source.pdf(slot, st.askedWidth, dark) { loaded ->
                     if (Perf.on) Perf.span("pdf.ready", asked, "page=$slot shown=${slot in visibleSlots()}")
                     val s = pages[slot] ?: return@pdf
+                    if (s !== st || s.pdfRequest != request || s.dark != dark || darkInk != dark) return@pdf
                     if (loaded != null || s.bitmap == null) { s.bitmap = loaded; s.broken = loaded == null }
                     s.requested = false
                     s.dirty = true; dryDirty = true; invalidate()
@@ -728,7 +765,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
     }
 
     private val pageBox = RectF()
-    private fun drawDocument(c: Canvas, range: IntRange, direct: Boolean) {
+    private fun drawDocument(c: Canvas, range: IntRange, direct: Boolean, screen: Boolean = true) {
         c.drawColor(kr.penlens.ui.Palette.canvas)
         for (i in range) {
             val r = pageRect(i, pageBox)
@@ -736,9 +773,9 @@ internal class PaperView(context: Context, private val editor: Editor, private v
             paint.reset(); paint.isAntiAlias = true
             paint.color = 0x1A1D2333
             c.drawRoundRect(r.left - dp(.5f), r.top + dp(1.5f), r.right + dp(.5f), r.bottom + dp(3f), dp(3f), dp(3f), paint)
-            if (direct) drawPageContent(c, st, RectF(r), units = false)
+            if (direct) drawPageContent(c, st, RectF(r), units = false, screen = screen)
             else drawPageNodes(c, st, r)
-            if (!source.isPdf() && st.slot == translationSlot && translations.isNotEmpty()) TranslationOverlay.draw(c, r, translations)
+            if (!source.isPdf() && st.slot == translationSlot && translations.isNotEmpty()) TranslationOverlay.draw(c, r, translations, screen && darkInk)
         }
         if (addPageHeight > 0f && slots.isNotEmpty()) {
             val last = pageRect(slots.lastIndex)
@@ -2451,9 +2488,15 @@ internal class PaperView(context: Context, private val editor: Editor, private v
             (visible.right - page.left).toInt(), (visible.bottom - page.top).toInt())
         val widthPx = page.width().toInt()
         val area = RectF(clip.left / page.width(), clip.top / page.height(), clip.right / page.width(), clip.bottom / page.height())
-        source.pdfRegion(slot, widthPx, clip) { bmp ->
-            val st = pages[slot] ?: return@pdfRegion
-            if (bmp == null) return@pdfRegion
+        val state = pages[slot] ?: return
+        val dark = darkInk
+        val request = ++state.tileRequest
+        source.pdfRegion(slot, widthPx, clip, dark) { bmp ->
+            val st = pages[slot]
+            if (st !== state || state.tileRequest != request || state.dark != dark || darkInk != dark) {
+                bmp?.recycle(); return@pdfRegion
+            }
+            if (bmp == null || st == null) return@pdfRegion
             st.tile?.takeIf { it !== bmp }?.recycle()
             st.tile = bmp; st.tileArea = area; st.dirty = true; dryDirty = true; invalidate()
         }
@@ -2464,7 +2507,8 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     fun crop(area: Region, includeTyped: Boolean = true, slot: Int = editor.notebook.page, includeInk: Boolean = true): Bitmap {
         val st = pages[slot]
-        val pdf = if (source.isPdf()) source.pdfCached(slot, 1450) ?: st?.bitmap else null
+        val lightCopy = if (source.isPdf() && st?.dark == true) st.bitmap?.let { NoteColors.darkCopy(it) } else null
+        val pdf = if (source.isPdf()) source.pdfCached(slot, 1450, false) ?: lightCopy ?: st?.bitmap else null
         val text = if (!includeTyped) emptyList() else st?.takeIf { it.loaded }?.text
             ?: runCatching { source.text(slot) }.getOrDefault(emptyList())
         val ink = if (!includeInk) emptyList() else if (slot == editor.notebook.page) editor.strokes else st?.takeIf { it.loaded }?.ink ?: source.storedInk(slot)
@@ -2473,7 +2517,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         val page = PagePainter.Page(aspectOf(slot), if (source.isPdf()) null else source.template(), pdf, text, ink,
             source.isPdf() && pdf == null, imgs.mapNotNull { img -> bmps[img.id]?.let { img.bounds to it } },
             if (source.isPdf()) Color.WHITE else source.background())
-        return PagePainter.image(page, area, 1450)
+        return try { PagePainter.image(page, area, 1450) } finally { lightCopy?.recycle() }
     }
 
     fun snapshotViewport(maxEdge: Int = 1600): Bitmap? {
@@ -2483,7 +2527,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
             Bitmap.Config.ARGB_8888)
         val c = Canvas(bitmap)
         c.scale(scale, scale)
-        drawDocument(c, visibleRange(), direct = true)
+        drawDocument(c, visibleRange(), direct = true, screen = false)
         return bitmap
     }
 
@@ -2492,9 +2536,9 @@ internal class PaperView(context: Context, private val editor: Editor, private v
     fun hasRenderedPage(slot: Int = editor.notebook.page): Boolean = !source.isPdf() || pages[slot]?.broken != true
 
     fun withPageImage(slot: Int, then: (Boolean) -> Unit) {
-        if (!source.isPdf() || source.pdfCached(slot, 1450) != null || pages[slot]?.bitmap != null) { then(true); return }
+        if (!source.isPdf() || source.pdfCached(slot, 1450, false) != null || pages[slot]?.bitmap != null) { then(true); return }
         if (pages[slot]?.broken == true) { then(false); return }
-        source.pdf(slot, 1450) { bitmap -> post { then(bitmap != null) } }?.let { then(true) }
+        source.pdf(slot, 1450, false) { bitmap -> post { then(bitmap != null) } }?.let { then(true) }
     }
 
     override fun onDetachedFromWindow() {

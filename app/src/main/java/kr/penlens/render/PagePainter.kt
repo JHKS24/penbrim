@@ -13,7 +13,7 @@ internal object PagePainter {
     class Page(
         val aspect: Float,
         val template: PaperTemplate?,
-        val pdf: Bitmap? = null,
+        pdf: Bitmap? = null,
         val text: List<TypedBlock> = emptyList(),
         val ink: List<Stroke> = emptyList(),
         val broken: Boolean = false,
@@ -22,14 +22,18 @@ internal object PagePainter {
         val dark: Boolean = false,
         val replay: InkReplay? = null,
         val translations: List<TranslationOverlay.Item> = emptyList(),
-    )
+        val pdfDark: Boolean = false,
+    ) {
+        private val sourcePdf = pdf
+        val pdf: Bitmap? by lazy { sourcePdf?.let { if (dark == pdfDark) it else PdfPagePictures.turned(it, dark) } }
+    }
 
     fun draw(c: Canvas, rect: RectF, page: Page, paint: Paint, typed: TypedBlockPainter,
              cache: MutableMap<Stroke, StrokePath>? = null, tile: Bitmap? = null, tileArea: RectF? = null,
              ink: List<Stroke> = page.ink) {
         paint.reset(); paint.isAntiAlias = true; paint.isFilterBitmap = true
-        val dark = page.dark && page.pdf == null
-        paint.color = if (page.pdf == null) NoteColors.shown(page.background, dark) else Color.WHITE
+        val dark = page.dark
+        paint.color = NoteColors.shown(if (page.pdf == null) page.background else Color.WHITE, dark)
         c.drawRect(rect, paint)
         val pdf = page.pdf
         if (pdf != null) c.drawBitmap(pdf, null, rect, paint)
@@ -37,7 +41,7 @@ internal object PagePainter {
             rect.top + tileArea.top * rect.height(), rect.left + tileArea.right * rect.width(),
             rect.top + tileArea.bottom * rect.height()), paint)
         if (pdf == null && page.template != null) page.template.draw(c, rect, paint, dark)
-        if (page.translations.isNotEmpty()) TranslationOverlay.draw(c, rect, page.translations)
+        if (page.translations.isNotEmpty()) TranslationOverlay.draw(c, rect, page.translations, dark)
         if (page.images.isNotEmpty()) {
             paint.alpha = 255
             c.save(); c.clipRect(rect)
@@ -49,7 +53,7 @@ internal object PagePainter {
             c.restore()
         }
         if (pdf == null && page.broken) {
-            paint.color = Color.DKGRAY; paint.textAlign = Paint.Align.CENTER; paint.textSize = rect.width() / 32f
+            paint.color = NoteColors.shown(Color.DKGRAY, dark); paint.textAlign = Paint.Align.CENTER; paint.textSize = rect.width() / 32f
             c.drawText("이 쪽을 표시하지 못했어요.", rect.centerX(), rect.centerY(), paint)
             paint.textAlign = Paint.Align.LEFT
         }

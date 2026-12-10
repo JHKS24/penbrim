@@ -1637,14 +1637,14 @@ open class MainActivity : Activity() {
     } else runCatching { notePaper.size(book).aspect }.getOrDefault(PaperSize.LANDSCAPE.aspect)
 
     private fun renderPage(book: Notebook, slot: Int, width: Int, aspect: Float?, dark: Boolean = false): Bitmap? = runCatching {
-        val pdfImage = if (book.kind == Kind.PDF) runCatching { pdf.page(book.id, slot, maxOf(width, 160)) }.getOrNull() else null
+        val pdfImage = if (book.kind == Kind.PDF) runCatching { pdf.page(book.id, slot, maxOf(width, 160), dark) }.getOrNull() else null
         val shape = aspect ?: pageShape(book, slot)
         val template = if (book.kind == Kind.NOTE) paperTemplate(book) else null
         val pics = pictures(book.id, slot, width)
         try {
             val page = PagePainter.Page(shape, template, pdfImage,
                 runCatching { typed.page(book.id, slot) }.getOrDefault(emptyList()), storage.ink(book.id, slot),
-                book.kind == Kind.PDF && pdfImage == null, pics, paperColor(book), dark && book.kind == Kind.NOTE)
+                book.kind == Kind.PDF && pdfImage == null, pics, paperColor(book), dark, pdfDark = dark)
             PagePainter.image(page, Region(0f, 0f, 1f, 1f), width)
         } finally { pics.forEach { it.second.recycle() } }
     }.getOrNull()
