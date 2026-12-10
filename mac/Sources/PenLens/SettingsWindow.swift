@@ -413,7 +413,7 @@ private struct SyncPage: View {
                     SetRow(title: uiText("지금 Drive에만 있는 노트 %@권", "\(model.awayCount)"), desc: bringLine, extra: {
                         if let result { Text(result).font(.system(size: 12)).foregroundStyle(Pal.quiet).padding(.top, 2) }
                     }) {
-                        if !model.driveOnly {
+                        if !model.driveOnly && model.notes.contains(where: { $0.driveOnly && !model.driveMarks.covers($0) }) {
                             HStack(spacing: 8) {
                                 if bringing { ProgressView().controlSize(.small) }
                                 SetButton(label: uiText("모두 이 Mac으로 받기")) { bringAll() }.disabled(bringing).opacity(bringing ? 0.4 : 1)
@@ -421,6 +421,15 @@ private struct SyncPage: View {
                         }
                     }
                     .background(Pal.bg)
+                }
+                let markedFolders = model.driveMarks.folders.filter(model.folderTree.contains).count
+                let markedNotes = model.notes.filter { model.driveMarks.notes.contains($0.id) }.count
+                if markedFolders + markedNotes > 0 {
+                    SetHairline()
+                    let parts = [markedFolders > 0 ? uiText("drive.marked_folders", Int64(markedFolders)) : nil,
+                                 markedNotes > 0 ? uiText("drive.marked_notes", Int64(markedNotes)) : nil].compactMap { $0 }
+                    SetRow(title: uiText("drive.marked", parts.joined(separator: ", ")), desc: uiText("drive.marked_desc")) { EmptyView() }
+                        .background(Pal.bg)
                 }
             }
         }

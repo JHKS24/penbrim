@@ -30,6 +30,7 @@ final class AppModel {
 
     private(set) var driveOnly = false
     private(set) var driveOnlyMonths = BackupReader.defaultMonths
+    private(set) var driveMarks = DriveOnlyMarks()
     var openNote: String?
     var freshNote: FreshNote?
     private(set) var bringing = false
@@ -90,6 +91,14 @@ final class AppModel {
         driveOnly = Self.setting("driveOnly", test: testFolder != nil).map(Self.truth) ?? false
         if let months = Self.setting("driveOnlyMonths", test: testFolder != nil).flatMap(Self.number),
            BackupReader.periods.contains(months) { driveOnlyMonths = months }
+        if testFolder == nil, let data = UserDefaults.standard.data(forKey: "driveOnlyMarks"),
+           let marks = try? JSONDecoder().decode(DriveOnlyMarks.self, from: data) { driveMarks = marks }
+        if testFolder != nil {
+            func list(_ key: String) -> Set<String> {
+                Set(((Self.setting(key, test: true) as? String) ?? "").split(separator: ",").map(String.init))
+            }
+            driveMarks = DriveOnlyMarks(notes: list("driveOnlyNotes"), folders: list("driveOnlyFolders"))
+        }
         if testFolder == nil {
             if let data = UserDefaults.standard.data(forKey: "syncSettings"), var saved = try? JSONDecoder().decode(MacSyncSettings.self, from: data) {
                 saved.idleSeconds = min(300, max(5, saved.idleSeconds / 5 * 5))
@@ -325,7 +334,10 @@ final class AppModel {
                 try await noteSync?.flushNow()
                 guard syncWaitReason == nil, case .connected = link else { return }
             }
-            let leave = driveOnly ? BackupReader.LeavePolicy(months: driveOnlyMonths, keep: keptHere()) : nil
+            let leave = driveOnly || !driveMarks.isEmpty
+                ? BackupReader.LeavePolicy(months: driveOnly ? driveOnlyMonths : nil, keep: keptHere(), marks: driveMarks,
+                                           held: Set([openNote].compactMap { $0 }))
+                : nil
             let policy = leave.flatMap { BackupReader.idle(notes, policy: $0).isEmpty ? nil : $0 }
             let fresh = try await reader.poll(force: force, progress: { done, total in
                 guard total > 0 else { return }
@@ -425,6 +437,14 @@ final class AppModel {
         if driveOnly { Task { await refresh(manual: false) } }
     }
 
+    func setDriveMarks(_ marks: DriveOnlyMarks) {
+        guard marks != driveMarks else { return }
+        let more = !marks.notes.isSubset(of: driveMarks.notes) || !marks.folders.isSubset(of: driveMarks.folders)
+        driveMarks = marks
+        if testFolder == nil, let data = try? JSONEncoder().encode(marks) { UserDefaults.standard.set(data, forKey: "driveOnlyMarks") }
+        if more { Task { await refresh(manual: false) } }
+    }
+
     private func keptHere() -> Set<String> {
         var keep = Set((UserDefaults.standard.string(forKey: "favorites") ?? "").split(separator: "\n").map(String.init))
         if let openNote { keep.insert(openNote) }
@@ -454,7 +474,7 @@ final class AppModel {
         let reader: BackupReader
         do { reader = try await startBringing() } catch { return DriveOnlyText.failure(error, received: 0) }
         defer { bringing = false }
-        let (brought, missed) = await reader.bringAllBack(step: step)
+        let (brought, missed) = await reader.bringAllBack(staying: driveMarks, step: step)
         reloadNotes()
         if missed == 0 { return uiText("sync.downloaded_notes_to_this_mac", Int64(brought)) }
         return uiText("sync.downloaded_cannot_download_select_a_note_for_details", "\(brought)", "\(missed)")

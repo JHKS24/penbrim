@@ -139,6 +139,11 @@
 "drive.downloading_from_drive" = "Downloading from Drive";
 "drive.downloading_notes" = "Downloading notes (%@/%@)";
 "drive.downloading_notes_from_drive" = "Downloading notes from Drive";
+"drive.mark" = "Keep on Drive only";
+"drive.mark_by_folder" = "Keep on Drive only (folder setting)";
+"drive.mark_on" = "It leaves this Mac and stays in the Drive backup. Click it to download and open it.";
+"drive.marked" = "Always on Drive only: %@";
+"drive.marked_desc" = "They leave whatever their age and stay out of Download all. Right-click a folder or note to change it.";
 "drive.keep_unused_notes_on_drive_only" = "Keep unused notes on Drive only";
 "drive.notes_currently_on_drive_only" = "Notes currently on Drive only";
 "drive.notes_unused_for_months_can_be_removed_from_this" = "Notes unused for %@ months can be removed from this Mac. They remain in your library. ";

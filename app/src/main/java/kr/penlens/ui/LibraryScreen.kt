@@ -77,6 +77,9 @@ internal interface LibraryActions {
     fun sync()
     fun pageCount(note: Notebook): Int = note.pages
     fun away(note: Notebook): Boolean = false
+    fun driveMarks(): kr.penlens.sync.DriveOnlyNotes.Marks? = null
+    fun markNotes(notes: List<Notebook>, on: Boolean) {}
+    fun markFolder(folder: String, on: Boolean) {}
 }
 
 internal enum class LibraryView(val title: String) { LARGE("큰 격자"), SMALL("작은 격자"), LIST("목록"), SIMPLE("간단한 목록") }
@@ -574,16 +577,24 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
             MenuEntry(context.getString(R.string.ui_add_a_subfolder), R.drawable.ic_folder_plus) { actions.addFolder(name) },
             MenuEntry(context.getString(R.string.c_rename), R.drawable.ic_pen_line) { actions.renameFolder(name) },
             MenuEntry(context.getString(R.string.ui_change_folder_color), R.drawable.ic_palette) { chooseFolderColor(name) }),
-            listOf(MenuEntry(context.getString(R.string.ui_delete_folder), R.drawable.ic_trash_2, danger = true) { actions.removeFolder(name) })), width = 230)
+            listOfNotNull(folderMarkEntry(name)),
+            listOf(MenuEntry(context.getString(R.string.ui_delete_folder), R.drawable.ic_trash_2, danger = true) { actions.removeFolder(name) }))
+            .filter { it.isNotEmpty() }, width = 260)
     }
 
     private fun manageFolders() {
         PenDialog.Builder(context).setTitle(context.getString(R.string.library_manage_folders)).setItems(folders.map(FolderPath::label).toTypedArray()) { _, which ->
             val name = folders[which]
+            val mark = folderMarkEntry(name)?.takeIf { it.enabled }
+            val choices = listOfNotNull<Pair<String, () -> Unit>>(
+                context.getString(R.string.ui_add_a_subfolder) to { actions.addFolder(name) },
+                context.getString(R.string.c_rename) to { actions.renameFolder(name) },
+                context.getString(R.string.ui_change_folder_color) to { chooseFolderColor(name) },
+                mark?.let { context.getString(if (it.checked == true) R.string.drive_mark_off else R.string.drive_only_mode) to it.run },
+                context.getString(R.string.ui_delete_folder) to { actions.removeFolder(name) })
             PenDialog.Builder(context).setTitle(FolderPath.label(name))
-                .setItems(arrayOf(context.getString(R.string.ui_add_a_subfolder), context.getString(R.string.c_rename), context.getString(R.string.ui_change_folder_color), context.getString(R.string.ui_delete_folder))) { _, i ->
-                when (i) { 0 -> actions.addFolder(name); 1 -> actions.renameFolder(name); 2 -> chooseFolderColor(name); else -> actions.removeFolder(name) }
-            }.setNegativeButton(context.getString(R.string.c_close), null).show()
+                .setItems(choices.map { it.first }.toTypedArray()) { _, i -> choices[i].second() }
+                .setNegativeButton(context.getString(R.string.c_close), null).show()
         }.setNegativeButton(context.getString(R.string.c_close), null).show()
     }
 
@@ -686,15 +697,34 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
             endSelection(); refresh()
         }
         item(context.getString(R.string.c_delete), R.drawable.ic_trash_2, any) { actions.trash(picked) }
-        item(context.getString(R.string.c_more), R.drawable.ic_ellipsis_vertical, one) { anchor ->
+        item(context.getString(R.string.c_more), R.drawable.ic_ellipsis_vertical, any) { anchor ->
             val note = picked[0]
-            menuCard(anchor, listOf(listOf(
-                MenuEntry(context.getString(R.string.library_open_window), R.drawable.ic_app_window) { actions.openWindow(note); endSelection() },
-                MenuEntry(context.getString(R.string.c_rename), R.drawable.ic_pen_line) { actions.rename(note) },
-                MenuEntry(context.getString(R.string.library_copy_note), R.drawable.ic_copy_plus) { actions.duplicate(note) },
-                MenuEntry(context.getString(R.string.library_save_pdf), R.drawable.ic_file_down) { actions.exportPdf(note) }) +
-                if (actions.hasRecovery(note.id)) listOf(MenuEntry(context.getString(R.string.ui_restore_the_previous_version), R.drawable.ic_rotate_ccw) { actions.restoreRecovery(note) }) else emptyList()), width = 240)
+            val groups = mutableListOf(listOf(
+                MenuEntry(context.getString(R.string.library_open_window), R.drawable.ic_app_window, one) { actions.openWindow(note); endSelection() },
+                MenuEntry(context.getString(R.string.c_rename), R.drawable.ic_pen_line, one) { actions.rename(note) },
+                MenuEntry(context.getString(R.string.library_copy_note), R.drawable.ic_copy_plus, one) { actions.duplicate(note) },
+                MenuEntry(context.getString(R.string.library_save_pdf), R.drawable.ic_file_down, one) { actions.exportPdf(note) }) +
+                if (one && actions.hasRecovery(note.id)) listOf(MenuEntry(context.getString(R.string.ui_restore_the_previous_version), R.drawable.ic_rotate_ccw) { actions.restoreRecovery(note) }) else emptyList())
+            driveMarkEntry(picked)?.let { groups.add(listOf(it)) }
+            menuCard(anchor, groups, width = 260)
         }
+    }
+
+    private fun driveMarkEntry(picked: List<Notebook>): MenuEntry? {
+        val marks = actions.driveMarks() ?: return null
+        val byFolder = picked.all { marks.folderMark(it.folder) != null }
+        val on = picked.all(marks::covers)
+        val label = context.getString(if (byFolder) R.string.drive_mark_by_folder else R.string.drive_only_mode)
+        return MenuEntry(label, R.drawable.ic_cloud, enabled = !byFolder, checked = on) {
+            actions.markNotes(picked.filter { marks.folderMark(it.folder) == null }, !on); endSelection()
+        }
+    }
+
+    private fun folderMarkEntry(name: String): MenuEntry? {
+        val marks = actions.driveMarks() ?: return null
+        val around = marks.folderMark(FolderPath.parent(name))
+        return MenuEntry(context.getString(if (around != null) R.string.drive_mark_by_folder else R.string.drive_only_mode), R.drawable.ic_cloud,
+            enabled = around == null, checked = around != null || name in marks.folders) { actions.markFolder(name, name !in marks.folders) }
     }
 
     private fun rail(dismiss: (() -> Unit)?): View = with(ui) {
@@ -708,7 +738,7 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
         add(outer, head, FILL, 48, bottom = 12)
         val col = stack()
         fun entry(label: String, icon: Int, title: String, count: Int?, tint: Int? = null, indent: Int = 0,
-                  long: ((View) -> Unit)? = null) {
+                  cloud: Boolean = false, long: ((View) -> Unit)? = null) {
             val active = selected == label
             val line = row().apply {
                 pad(this, 14 + 16 * indent, 0, 12, 0)
@@ -721,6 +751,10 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
             add(line, iconMark(icon, tint ?: if (active) Palette.accent else Palette.muted).apply { pad(this, 0, 0) }, 20, 20, right = 12)
             add(line, text(title, 14, if (active) Palette.ink else Palette.muted, active).apply {
                 isSingleLine = true; ellipsize = TextUtils.TruncateAt.END }, 0, 40, 1f)
+            if (cloud) {
+                add(line, iconMark(R.drawable.ic_cloud, Palette.quiet).apply { pad(this, 0, 0) }, 16, 16, left = 6)
+                line.contentDescription = "${line.contentDescription}, ${context.getString(R.string.drive_only_mode)}"
+            }
             if (count != null) add(line, text("$count", 13, Palette.quiet), WRAP, 40, left = 8)
             add(col, line, FILL, 40, bottom = 2)
         }
@@ -734,9 +768,10 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
         add(heading, text(context.getString(R.string.library_folders), 13, Palette.muted, true), 0, 36, 1f, left = 12)
         add(heading, icon(R.drawable.ic_folder_plus, context.getString(R.string.library_add_folder)) { go { actions.addFolder("") } }, 40, 40)
         add(col, heading, FILL, 40)
+        val marks = actions.driveMarks()
         folders.forEach { folder ->
             entry(folder, R.drawable.ic_folder, FolderPath.name(folder), folderCounts[folder] ?: 0, folderColor(context, folder),
-                indent = minOf(FolderPath.depth(folder), 4)) { anchor ->
+                indent = minOf(FolderPath.depth(folder), 4), cloud = folder in marks?.folders.orEmpty()) { anchor ->
                 if (dismiss == null) folderMenu(anchor, folder) else go { manageFolders() }
             }
         }
@@ -1077,9 +1112,11 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
         private val art = FolderArt(context)
         private val count = ui.text("", 12)
         private val name = ui.text("", 15, bold = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.BOTTOM }
+        private val cloud = ui.iconMark(R.drawable.ic_cloud, 0).apply { ui.pad(this, 0, 0) }
 
         init {
             addView(art, LayoutParams(FILL, FILL))
+            addView(cloud, LayoutParams(ui.dp(16), ui.dp(16), Gravity.TOP or Gravity.END))
             addView(count, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
             addView(name, LayoutParams(FILL, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
                 setMargins(ui.dp(12), 0, ui.dp(10), ui.dp(12)) })
@@ -1089,7 +1126,8 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             (count.layoutParams as LayoutParams).setMargins(ui.dp(12), (h * .30f).toInt() + ui.dp(8), 0, 0)
-            count.requestLayout()
+            (cloud.layoutParams as LayoutParams).setMargins(0, (h * .30f).toInt() + ui.dp(9), ui.dp(12), 0)
+            count.requestLayout(); cloud.requestLayout()
         }
 
         fun bind(folder: String) {
@@ -1099,11 +1137,15 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
             val dark = 0xFF202431.toInt()
             val ink = if ((l + .05f) / (Color.luminance(dark) + .05f) >= 1.05f / (l + .05f)) dark else 0xFFFFFFFF.toInt()
             count.setTextColor(ink); name.setTextColor(ink)
+            cloud.imageTintList = ColorStateList.valueOf(ink)
+            val marked = folder in actions.driveMarks()?.folders.orEmpty()
+            cloud.visibility = if (marked) View.VISIBLE else View.GONE
             name.textSize = if (folderCell < ui.dp(100)) 13f else 15f
             val n = folderCounts[folder] ?: 0
             count.text = "$n"
             name.text = FolderPath.name(folder)
-            contentDescription = context.getString(R.string.library_folder_desc, FolderPath.name(folder), noteCount(n))
+            contentDescription = context.getString(R.string.library_folder_desc, FolderPath.name(folder), noteCount(n)) +
+                if (marked) ", " + context.getString(R.string.drive_only_mode) else ""
             setOnClickListener { if (!selecting) actions.navigate(folder) }
             setOnLongClickListener { folderMenu(this, folder); true }
         }

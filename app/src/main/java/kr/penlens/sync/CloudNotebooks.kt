@@ -860,13 +860,15 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     fun bringAllBack(target: CloudTarget, step: (Int, Int) -> Unit): Pair<Int, Int> = SyncGate.run {
         val (dav, scope) = open(target)
         storage.flush()
-        val (brought, missed) = reviveAll(dav, scope, strict = false, step)
-        return@run brought to missed + driveOnly.all().values.count { it.scope.isNotEmpty() && it.scope != scope }
+        val marks = driveOnly.marks()
+        val stay = storage.notebooks().filter(marks::covers).mapTo(HashSet()) { it.id }
+        val (brought, missed) = reviveAll(dav, scope, strict = false, step, stay)
+        return@run brought to missed + driveOnly.all().values.count { it.scope.isNotEmpty() && it.scope != scope && it.id !in stay }
     }
 
     private fun reviveAll(dav: RemoteFolder, scope: String, strict: Boolean = true,
-                          step: ((Int, Int) -> Unit)? = null): Pair<Int, Int> {
-        val away = driveOnly.all().values.filter { it.scope.isEmpty() || it.scope == scope }
+                          step: ((Int, Int) -> Unit)? = null, stay: Set<String> = emptySet()): Pair<Int, Int> {
+        val away = driveOnly.all().values.filter { (it.scope.isEmpty() || it.scope == scope) && it.id !in stay }
         if (away.isEmpty()) return 0 to 0
         val incremental = delta(dav, scope)
         if (incremental.active(false)) {

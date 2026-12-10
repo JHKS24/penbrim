@@ -16,6 +16,9 @@ internal class DriveOnlyCard(
     val enabled: Boolean,
     val months: Int,
     val away: Int,
+    val returnable: Int,
+    val markedFolders: Int,
+    val markedNotes: Int,
     val turn: (Boolean) -> Unit,
     val choose: (Int) -> Unit,
     val bringAll: ((String) -> Unit) -> Unit,
@@ -59,11 +62,18 @@ internal fun Ui.driveOnlySection(card: DriveOnlyCard, status: (String) -> Unit):
     add(away, bring, WRAP, 39, left = 8)
     add(section, away, FILL, WRAP, top = 8)
     away.visibility = if (card.away > 0) View.VISIBLE else View.GONE
+    if (card.markedFolders + card.markedNotes > 0) {
+        val res = context.resources
+        val parts = listOfNotNull(
+            card.markedFolders.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.drive_marked_folders, it, it) },
+            card.markedNotes.takeIf { it > 0 }?.let { res.getQuantityString(R.plurals.drive_marked_notes, it, it) })
+        add(section, text(context.getString(R.string.drive_marked, parts.joinToString(", ")), 13, Palette.muted), FILL, WRAP, top = 8)
+    }
 
     fun show(on: Boolean) {
         detail.text = describe(on, months)
         periods.visibility = if (on) View.VISIBLE else View.GONE
-        bring.visibility = if (on) View.GONE else View.VISIBLE
+        bring.visibility = if (on || card.returnable == 0) View.GONE else View.VISIBLE
     }
     paint(periods, months)
     show(card.enabled)

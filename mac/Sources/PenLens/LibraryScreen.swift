@@ -607,7 +607,8 @@ struct Rail: View {
                     let counts = FolderPath.counts(model.notes.map(\.folder))
                     ForEach(model.folderTree, id: \.self) { folder in
                         entry(folder, icon: "ic_folder", title: FolderPath.name(folder), count: counts[folder] ?? 0,
-                              tint: Color(argb: Pal.folders[0]), indent: min(FolderPath.depth(folder), 4))
+                              tint: Color(argb: Pal.folders[0]), indent: min(FolderPath.depth(folder), 4),
+                              cloud: model.driveMarks.folders.contains(folder))
                             .contextMenu { FolderMenu(path: folder) }
                             .dropNotes(into: folder)
                     }
@@ -627,7 +628,8 @@ struct Rail: View {
         .background(Pal.rail)
     }
 
-    private func entry(_ label: String, icon: String, title: String, count: Int?, tint: Color? = nil, indent: Int = 0) -> some View {
+    private func entry(_ label: String, icon: String, title: String, count: Int?, tint: Color? = nil, indent: Int = 0,
+                       cloud: Bool = false) -> some View {
         let active = shelf == label
         return Button {
             shelf = label
@@ -637,6 +639,7 @@ struct Rail: View {
                 Icon(name: icon, size: 20, tint: tint ?? (active ? Pal.accent : Pal.muted)).padding(.trailing, 12)
                 Text(title).font(.pen(14, active)).foregroundStyle(active ? Pal.ink : Pal.muted).lineLimit(1)
                 Spacer(minLength: 8)
+                if cloud { Icon(name: "ic_cloud", size: 16, tint: Pal.quiet).padding(.trailing, 6) }
                 if let count { Text("\(count)").font(.pen(13)).foregroundStyle(Pal.quiet) }
             }
             .padding(.leading, 14 + 16 * CGFloat(indent)).padding(.trailing, 12)
@@ -644,7 +647,7 @@ struct Rail: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(RowStyle(radius: 6, selected: active, marked: true))
-        .accessibilityLabel(title + (count.map { ", \($0)" } ?? ""))
+        .accessibilityLabel(title + (count.map { ", \($0)" } ?? "") + (cloud ? ", " + uiText("drive.mark") : ""))
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
@@ -895,6 +898,10 @@ struct NoteContextMenu: View {
                 Button(uiText("c.rename")) { flows?.rename(note) }
                 Button(uiText("library.save_pdf")) { DriveOnlyFlow(model: model, overlays: overlays).withContent(note) { PDFSaver.save($0) } }
             }
+            if case .connected = model.link {
+                Divider()
+                DriveMarkToggle(notes: notes)
+            }
             Divider()
             Button(many ? uiText("library.delete_notes", Int64(notes.count)) : uiText("pm.delete"), role: .destructive) { flows?.trash(notes); selection.end() }
         }
@@ -904,12 +911,36 @@ struct NoteContextMenu: View {
 struct FolderMenu: View {
     let path: String
     @Environment(\.libraryFlows) private var flows
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Button(uiText("library.add_a_folder_here")) { flows?.addFolder(in: path) }
         Button(uiText("c.rename")) { flows?.renameFolder(path) }
+        if case .connected = model.link {
+            Divider()
+            let around = model.driveMarks.folderMark(FolderPath.parent(path))
+            Toggle(uiText(around == nil ? "drive.mark" : "drive.mark_by_folder"), isOn: Binding(
+                get: { around != nil || model.driveMarks.folders.contains(path) },
+                set: { flows?.markDrive(folder: path, on: $0) }))
+                .disabled(around != nil)
+        }
         Divider()
         Button(uiText("library.delete_folder.library"), role: .destructive) { flows?.removeFolder(path) }
+    }
+}
+
+struct DriveMarkToggle: View {
+    let notes: [LocalNote]
+    @Environment(\.libraryFlows) private var flows
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let marks = model.driveMarks
+        let byFolder = notes.allSatisfy { marks.folderMark($0.folder) != nil }
+        Toggle(uiText(byFolder ? "drive.mark_by_folder" : "drive.mark"), isOn: Binding(
+            get: { notes.allSatisfy(marks.covers) },
+            set: { flows?.markDrive(notes, on: $0) }))
+            .disabled(byFolder)
     }
 }
 
@@ -1048,6 +1079,7 @@ private struct NoteDrop: ViewModifier {
 }
 
 struct FolderTiles: View {
+    @Environment(AppModel.self) private var model
     let folders: [String]
     let counts: [String: Int]
     let width: CGFloat
@@ -1062,7 +1094,9 @@ struct FolderTiles: View {
             let row = item.names
             HStack(spacing: gap) {
                 ForEach(row, id: \.self) { name in
-                    Button { pick(name) } label: { FolderTile(name: FolderPath.name(name), count: counts[name] ?? 0, size: tile) }
+                    Button { pick(name) } label: {
+                        FolderTile(name: FolderPath.name(name), count: counts[name] ?? 0, size: tile, cloud: model.driveMarks.folders.contains(name))
+                    }
                         .buttonStyle(PressStyle(radius: 16))
                         .contextMenu { FolderMenu(path: name) }
                         .dropNotes(into: name)
@@ -1078,6 +1112,7 @@ struct FolderTile: View {
     let name: String
     let count: Int
     let size: CGFloat
+    var cloud = false
 
     var body: some View {
         let color = Pal.folders[0]
@@ -1098,12 +1133,17 @@ struct FolderTile: View {
             }
             Text("\(count)").font(.pen(12)).foregroundStyle(textColor(color))
                 .padding(.leading, 12).padding(.top, size * 0.30 + 8)
+            if cloud {
+                Icon(name: "ic_cloud", size: 16, tint: textColor(color))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 12).padding(.top, size * 0.30 + 9)
+            }
             Text(name).font(.pen(size < 100 ? 13 : 15, true)).foregroundStyle(textColor(color)).lineLimit(2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 .padding(.leading, 12).padding(.trailing, 10).padding(.bottom, 12)
         }
         .frame(width: size, height: size)
-        .accessibilityLabel(uiText("library.folder_with_notes", "\(name)", Int64(count)))
+        .accessibilityLabel(uiText("library.folder_with_notes", "\(name)", Int64(count)) + (cloud ? ", " + uiText("drive.mark") : ""))
     }
 
     private func textColor(_ argb: UInt32) -> Color {

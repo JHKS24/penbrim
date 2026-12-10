@@ -974,6 +974,17 @@ open class MainActivity : Activity() {
         override fun open(note: Notebook) = this@MainActivity.open(note)
         override fun openWindow(note: Notebook) = this@MainActivity.openWindow(note)
         override fun away(note: Notebook) = note.id in awayIds
+        override fun driveMarks() = if (driveConnected()) cloud.driveOnly.marks() else null
+        override fun markNotes(notes: List<Notebook>, on: Boolean) {
+            val before = cloud.driveOnly.marks()
+            cloud.driveOnly.markNotes(notes.map { it.id }, on)
+            marked(on, notes.filter(before::covers))
+        }
+        override fun markFolder(folder: String, on: Boolean) {
+            val before = cloud.driveOnly.marks()
+            cloud.driveOnly.markFolder(folder, on)
+            marked(on, library.all().filter { FolderPath.within(it.folder, folder) && before.covers(it) })
+        }
         override fun newNote() = createNote()
         override fun newNoteStyled() {
             val settings = kr.penlens.input.InkSettings(this@MainActivity)
@@ -1009,6 +1020,7 @@ open class MainActivity : Activity() {
                 else -> {
                     storage.renameFolder(name, path)
                     LibraryScreen.renameFolderColor(this@MainActivity, name, path)
+                    cloud.driveOnly.renameFolder(name, path)
                     if (FolderPath.within(selected, name) && selected !in LibraryScreen.RESERVED) selected = FolderPath.rename(selected, name, path)
                     shelfEdited()
                 }
@@ -1018,7 +1030,7 @@ open class MainActivity : Activity() {
             if (library.folders().any { it != name && FolderPath.within(it, name) })
                 this@MainActivity.getString(R.string.label_notes_in_this_folder_and_its_subfolders_will)
             else this@MainActivity.getString(R.string.label_notes_in_this_folder_will_move_to_trash), this@MainActivity.getString(R.string.ui_delete_folder)) {
-            storage.removeFolder(name); LibraryScreen.forgetFolderColor(this@MainActivity, name)
+            storage.removeFolder(name); LibraryScreen.forgetFolderColor(this@MainActivity, name); cloud.driveOnly.forgetFolder(name)
             if (selected !in LibraryScreen.RESERVED && FolderPath.within(selected, name)) selected = LibraryScreen.up(name)
             shelfEdited()
         }
@@ -1113,7 +1125,7 @@ open class MainActivity : Activity() {
     }
 
     private fun eraseNote(id: String) {
-        cloud.forget(id); storage.purge(id)
+        cloud.forget(id); storage.purge(id); cloud.driveOnly.markNotes(listOf(id), false)
         conversation.remove("note:$id")
         getSharedPreferences("penlens-note-view", MODE_PRIVATE).edit().remove("zoom-$id").apply()
         java.io.File(cacheDir, "ink-search/$id").takeIf { it.parentFile?.name == "ink-search" }?.deleteRecursively()
@@ -1474,16 +1486,17 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun keptHere(): Set<String> = buildSet {
-        addAll(getSharedPreferences("penlens-library-view", MODE_PRIVATE).getStringSet("favorites", emptySet()).orEmpty())
-        addAll(storage.trashed().keys)
-        windows.mapNotNullTo(this) { it.windowNote }
-    }
+    private fun keptHere(): KeptHere = KeptHere(
+        getSharedPreferences("penlens-library-view", MODE_PRIVATE).getStringSet("favorites", emptySet()).orEmpty().toSet(),
+        buildSet { addAll(storage.trashed().keys); windows.mapNotNullTo(this) { it.windowNote } })
 
-    private fun leaveIdle(target: CloudTarget, keep: Set<String>): List<String> = runCatching {
+    private class KeptHere(val favorites: Set<String>, val held: Set<String>)
+
+    private fun leaveIdle(target: CloudTarget, keep: KeptHere): List<String> = runCatching {
         if (kr.penlens.sync.AutoSync.waitingForWifi()) return emptyList()
-        val idle = DriveOnlyNotes.idle(storage.notebooks(), System.currentTimeMillis(), cloud.driveOnly.months,
-            keep + listOfNotNull(openAfterSync))
+        val notes = cloud.driveOnly
+        val idle = DriveOnlyNotes.chosen(storage.notebooks(), System.currentTimeMillis(), notes.months.takeIf { notes.enabled },
+            keep.favorites, keep.held + listOfNotNull(openAfterSync), notes.marks())
         if (idle.isEmpty()) return emptyList()
         SyncGate.background { cloud.leaveOnDrive(target, idle, ::coverPng, ::shownPages) }.onEach { id ->
             java.io.File(cacheDir, "ink-search/$id").takeIf { it.parentFile?.name == "ink-search" }?.deleteRecursively()
@@ -1547,10 +1560,28 @@ open class MainActivity : Activity() {
         else -> error.message?.takeIf { it.contains("요.") && it.length < 180 } ?: this@MainActivity.getString(R.string.label_could_not_download_the_note_from_drive_try)
     }
 
+    private fun marked(on: Boolean, was: List<Notebook>) {
+        render()
+        if (on) {
+            toast(getString(R.string.drive_mark_on))
+            leaveIdleAfterSync()
+            return
+        }
+        val marks = cloud.driveOnly.marks()
+        val back = was.filter { it.id in awayIds && !marks.covers(it) }
+        if (back.isNotEmpty()) withContent(back) { render() }
+    }
+
     private fun driveOnlyCard(): DriveOnlyCard? {
         if (!driveConnected()) return null
         val notes = cloud.driveOnly
-        return DriveOnlyCard(notes.enabled, notes.months, notes.ids().size,
+        val marks = notes.marks()
+        val away = notes.ids()
+        val books = storage.notebooks()
+        val stay = books.count { it.id in away && marks.covers(it) }
+        val folders = library.folders().toSet()
+        return DriveOnlyCard(notes.enabled, notes.months, away.size, away.size - stay,
+            marks.folders.count { it in folders }, books.count { it.id in marks.notes },
             turn = { on -> notes.enabled = on }, choose = { months -> notes.months = months }, bringAll = ::bringAllBack)
     }
 
@@ -2302,7 +2333,7 @@ open class MainActivity : Activity() {
         var left = emptyList<String>()
         val config = cloudTarget() ?: run { if (!quiet) onStatus(getString(R.string.sync_no_account)); return }
         val drive = config is GoogleDriveTarget
-        val keep = if (drive && action == "sync" && cloud.driveOnly.enabled) keptHere() else null
+        val keep = if (drive && action == "sync" && cloud.driveOnly.active) keptHere() else null
         cloudBusy = true
         if (!quiet) cloudDialog = ProgressPenDialog(this).apply {
             setMessage(if (action != "test") getString(R.string.sync_notes_in_progress) else if (drive) getString(R.string.sync_check_google) else getString(R.string.sync_check_webdav))
@@ -2413,7 +2444,7 @@ open class MainActivity : Activity() {
     private var leaving = false
 
     private fun leaveIdleAfterSync() {
-        if (leaving || !cloud.driveOnly.enabled) return
+        if (leaving || !cloud.driveOnly.active) return
         val target = cloudTarget() as? GoogleDriveTarget ?: return
         val keep = keptHere()
         leaving = true

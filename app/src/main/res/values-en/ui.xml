@@ -995,6 +995,18 @@
     <string name="drive_downloading">"Downloading from Drive…"</string>
     <string name="drive_qty_received">"Downloaded: %1$s"</string>
     <string name="drive_only_mode">"Keep only in Drive"</string>
+    <string name="drive_mark_by_folder">"Keep only in Drive (folder setting)"</string>
+    <string name="drive_mark_off">"Stop keeping only in Drive"</string>
+    <string name="drive_mark_on">"It leaves this device once it is backed up to Drive. Tap it to download and open it."</string>
+    <string name="drive_marked">"Always kept only in Drive: %1$s. They leave whatever their age and stay out of Download all."</string>
+    <plurals name="drive_marked_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="drive_marked_notes">
+        <item quantity="one">%1$d note</item>
+        <item quantity="other">%1$d notes</item>
+    </plurals>
     <string name="note_memo_page">"Added a memo to page %1$d."</string>
     <string name="note_inserted_page">"Inserted on page %1$d."</string>
     <string name="pen_remote_instructions">"Favorite pens: %1$d of %2$d. To switch pens away from the screen, enable Penbrim in S Pen settings under Air actions → App actions."</string>

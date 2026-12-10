@@ -987,6 +987,16 @@
     <string name="drive_downloading">"Drive에서 받는 중"</string>
     <string name="drive_qty_received">"받은 크기 %1$s"</string>
     <string name="drive_only_mode">"Drive에만 두기"</string>
+    <string name="drive_mark_by_folder">"Drive에만 두기 (폴더 설정)"</string>
+    <string name="drive_mark_off">"Drive에만 두기 끄기"</string>
+    <string name="drive_mark_on">"Drive 백업에 올라간 뒤 이 기기에서 비워요. 누르면 다시 받아서 열어요."</string>
+    <string name="drive_marked">"늘 Drive에만 두는 %1$s. 기간과 상관없이 비우고, 모두 받기에서도 빠져요."</string>
+    <plurals name="drive_marked_folders">
+        <item quantity="other">폴더 %1$d개</item>
+    </plurals>
+    <plurals name="drive_marked_notes">
+        <item quantity="other">노트 %1$d권</item>
+    </plurals>
     <string name="note_memo_page">"%1$d쪽에 메모로 넣었어요."</string>
     <string name="note_inserted_page">"%1$d쪽에 넣었어요."</string>
     <string name="pen_remote_instructions">"즐겨찾는 펜 %1$d개 (최대 %2$d개). 화면에서 떨어져 버튼으로 펜을 바꾸려면 S펜 설정의 에어 액션 → 앱별 액션에서 Penbrim을 켜세요."</string>

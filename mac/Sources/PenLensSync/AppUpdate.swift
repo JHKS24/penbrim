@@ -167,6 +167,23 @@ enum AppUpdateInstaller {
 
     static let bundleName = "Penbrim.app"
 
+    static let waiterPolls = 150
+
+    static func waiterArguments(pid: pid_t, running: String, renamed: String,
+                                opener: String = "/usr/bin/open", polls: Int = waiterPolls) -> [String] {
+        let script = """
+            IFS= read -r proceed || exit 0
+            case "$proceed" in go) app="$2" ;; moved) app="$3" ;; *) exit 0 ;; esac
+            n=0
+            while kill -0 "$1" 2>/dev/null; do
+              n=$((n + 1)); [ "$n" -gt "$5" ] && exit 0
+              /bin/sleep 0.2
+            done
+            "$4" "$app"
+            """
+        return ["-c", script, "penlens-update", String(pid), running, renamed, opener, String(polls)]
+    }
+
     static func replace(bundle: URL, entry: MacUpdateEntry, verifier: AppUpdateVerifier) throws {
         try verifier.requireWritableLocation()
         try verifier.validate(bundle, entry: entry)
@@ -180,7 +197,7 @@ enum AppUpdateInstaller {
         let renamed = parent.appending(path: bundleName)
         let signal = Pipe(), waiter = Process()
         waiter.executableURL = URL(fileURLWithPath: "/bin/sh")
-        waiter.arguments = ["-c", "IFS= read -r proceed || exit 0; case \"$proceed\" in go) app=\"$2\" ;; moved) app=\"$3\" ;; *) exit 0 ;; esac; while kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$app\"", "penlens-update", String(getpid()), verifier.running.path, renamed.path]
+        waiter.arguments = waiterArguments(pid: getpid(), running: verifier.running.path, renamed: renamed.path)
         waiter.standardInput = signal; waiter.standardOutput = FileHandle.nullDevice; waiter.standardError = FileHandle.nullDevice
         try waiter.run()
         defer { try? signal.fileHandleForWriting.close() }

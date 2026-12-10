@@ -57,14 +57,23 @@ struct PenLensApp: App {
 
 @MainActor final class SyncTermination: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
+    static let quitSyncLimit: Duration = .seconds(8)
+    private var quitting: UUID?
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let model, model.syncSettings.allows(.quit), case .connected = model.link else { return .terminateNow }
         sender.keyWindow?.makeFirstResponder(nil)
-        Task {
-            await model.sync(on: .quit)
-            sender.reply(toApplicationShouldTerminate: true)
-        }
+        let token = UUID()
+        quitting = token
+        Task { await model.sync(on: .quit); self.finish(token, sender) }
+        Task { try? await Task.sleep(for: Self.quitSyncLimit); self.finish(token, sender) }
         return .terminateLater
+    }
+
+    private func finish(_ token: UUID, _ sender: NSApplication) {
+        guard quitting == token else { return }
+        quitting = nil
+        sender.reply(toApplicationShouldTerminate: true)
     }
 }
 

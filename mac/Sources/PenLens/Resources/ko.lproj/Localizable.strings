@@ -140,6 +140,13 @@
 "drive.downloading_from_drive" = "Drive에서 받는 중";
 "drive.downloading_notes" = "Drive에서 노트를 받는 중 (%@/%@)";
 "drive.downloading_notes_from_drive" = "Drive에서 노트를 받는 중";
+"drive.mark" = "Drive에만 두기";
+"drive.mark_by_folder" = "Drive에만 두기 (폴더 설정)";
+"drive.mark_on" = "이 Mac에서 비우고 Drive 백업에만 둬요. 누르면 다시 받아서 열어요.";
+"drive.marked" = "늘 Drive에만 두는 %@";
+"drive.marked_folders" = "폴더 %lld개";
+"drive.marked_notes" = "노트 %lld권";
+"drive.marked_desc" = "기간과 상관없이 비우고, 모두 받기에서도 빠져요. 폴더나 노트를 오른쪽 클릭해 바꿀 수 있어요.";
 "drive.keep_unused_notes_on_drive_only" = "오래 안 쓴 노트를 Drive에만 두기";
 "drive.months" = "%lld개월";
 "drive.notes" = "%lld권";
@@ -464,7 +471,7 @@
 "sync.downloaded_cannot_download_select_a_note_for_details" = "노트 %@권을 받았고, %@권은 받지 못했어요. 목록에서 눌러 보면 까닭을 알려 줘요.";
 "sync.downloaded_notes_to_this_mac" = "노트 %lld권을 이 맥으로 받았어요.";
 "sync.folder" = "폴더 %@";
-"sync.moved_unused_notes_to_drive_only_storage" = "오래 안 쓴 노트 %lld권을 Drive 백업에만 남겼어요.";
+"sync.moved_unused_notes_to_drive_only_storage" = "노트 %lld권을 Drive 백업에만 남겼어요.";
 "sync.sync_waiting_for_an_internet_connection" = "인터넷 연결 대기 중";
 "sync.sync_waiting_for_an_unmetered_connection" = "모바일·종량제 연결에서 동기화 대기 중";
 "text.align_center" = "텍스트 가운데 맞춤";

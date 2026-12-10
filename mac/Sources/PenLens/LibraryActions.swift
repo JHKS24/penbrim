@@ -15,13 +15,24 @@ extension AppModel {
 
     @discardableResult
     func addFolder(_ name: String, in parent: String) throws -> String { try write { try library.createFolder(name: name, in: parent) } }
-    func renameFolder(_ path: String, to name: String) throws { try write { try library.renameFolder(path, to: name) } }
-    func removeFolder(_ path: String) throws { try write { try library.deleteFolder(path) } }
+    func renameFolder(_ path: String, to name: String) throws {
+        try write { try library.renameFolder(path, to: name) }
+        setDriveMarks(driveMarks.renamingFolder(path, to: FolderPath.child(FolderPath.parent(path), name.trimmingCharacters(in: .whitespacesAndNewlines))))
+    }
+    func removeFolder(_ path: String) throws {
+        try write { try library.deleteFolder(path) }
+        setDriveMarks(driveMarks.forgettingFolder(path))
+    }
     func moveNotes(_ ids: [String], to folder: String) throws { try write { try library.moveNotes(ids: ids, to: folder) } }
     func renameNote(_ id: String, to title: String) throws { try library.renameNote(id: id, title: title) }
     func trashNotes(_ ids: [String]) throws { try write { for id in ids { try library.deleteNote(id: id) } } }
     func restoreNotes(_ ids: [String]) throws { try write { for id in ids { try library.restoreNote(id: id) } } }
-    func purgeNotes(_ ids: [String]) throws { try write { for id in ids { try library.permanentlyDeleteNote(id: id) } } }
+    func purgeNotes(_ ids: [String]) throws {
+        try write { for id in ids { try library.permanentlyDeleteNote(id: id) } }
+        var marks = driveMarks
+        marks.notes.subtract(ids)
+        setDriveMarks(marks)
+    }
     func newNote(title: String, in folder: String) throws -> LocalNote { try library.createNote(title: title, folder: folder) }
     func importPDF(_ file: URL, title: String, in folder: String) async throws -> LocalNote {
         let library = library
@@ -228,6 +239,28 @@ struct LibraryFlows {
         if total == 1 { toast(uiText("가져오지 못했어요. %@", named)) }
         else if made.isEmpty { toast(uiText("파일 %1$@개를 가져오지 못했어요. %2$@", "\(total)", named)) }
         else { toast(uiText("파일 %1$@개 중 %2$@개를 가져왔어요. 못 가져온 파일: %3$@", "\(total)", "\(made.count)", named)) }
+    }
+
+    func markDrive(_ notes: [LocalNote], on: Bool) {
+        var marks = model.driveMarks
+        let own = notes.filter { marks.folderMark($0.folder) == nil }.map(\.id)
+        if on { marks.notes.formUnion(own) } else { marks.notes.subtract(own) }
+        changeMarks(marks, on: on, touched: notes)
+    }
+
+    func markDrive(folder: String, on: Bool) {
+        guard !folder.isEmpty else { return }
+        var marks = model.driveMarks
+        if on { marks.folders.insert(folder) } else { marks.folders.remove(folder) }
+        changeMarks(marks, on: on, touched: model.notes.filter { FolderPath.within($0.folder, folder) })
+    }
+
+    private func changeMarks(_ marks: DriveOnlyMarks, on: Bool, touched: [LocalNote]) {
+        let before = model.driveMarks
+        model.setDriveMarks(marks)
+        if on { return toast(uiText("drive.mark_on")) }
+        let back = touched.filter { $0.driveOnly && before.covers($0) && !marks.covers($0) }
+        if !back.isEmpty { local(back) { _ in } }
     }
 
     private func local(_ notes: [LocalNote], then: @escaping ([LocalNote]) -> Void) {

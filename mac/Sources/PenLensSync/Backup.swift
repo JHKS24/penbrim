@@ -387,19 +387,28 @@ public actor BackupReader {
     }
 
     public struct LeavePolicy: Sendable {
-        public var months: Int
+        public var months: Int?
         public var keep: Set<String>
+        public var marks: DriveOnlyMarks
+        public var held: Set<String>
         public var now: Date
-        public init(months: Int, keep: Set<String>, now: Date = Date()) { self.months = months; self.keep = keep; self.now = now }
+        public init(months: Int?, keep: Set<String>, marks: DriveOnlyMarks = DriveOnlyMarks(), held: Set<String> = [],
+                    now: Date = Date()) {
+            self.months = months; self.keep = keep; self.marks = marks; self.held = held; self.now = now
+        }
     }
 
     public static let periods = [1, 3, 6]
     public static let defaultMonths = 6
 
     public static func idle(_ notes: [LocalNote], policy: LeavePolicy) -> [LocalNote] {
-        let cutoff = policy.now.addingTimeInterval(-Double(policy.months) * 30 * 24 * 60 * 60)
-        return notes.filter { !$0.driveOnly && !$0.edited && !policy.keep.contains($0.id) && $0.lastUsed <= cutoff }
-            .sorted { $0.lastUsed < $1.lastUsed }
+        let cutoff = policy.months.map { policy.now.addingTimeInterval(-Double($0) * 30 * 24 * 60 * 60) }
+        return notes.filter { note in
+            guard !note.driveOnly, !note.edited else { return false }
+            if let cutoff, !policy.keep.contains(note.id), note.lastUsed <= cutoff { return true }
+            return policy.marks.covers(note) && !policy.held.contains(note.id) && (note.opened ?? .distantPast) <= policy.now
+        }
+        .sorted { $0.lastUsed < $1.lastUsed }
     }
 
     func leaveIdle(_ policy: LeavePolicy) async throws -> Int {
@@ -470,8 +479,9 @@ public actor BackupReader {
         return back
     }
 
-    public func bringAllBack(step: @escaping @Sendable (Int, Int) -> Void) async -> (Int, Int) {
-        let away = library.notes().filter(\.driveOnly)
+    public func bringAllBack(staying marks: DriveOnlyMarks = DriveOnlyMarks(),
+                             step: @escaping @Sendable (Int, Int) -> Void) async -> (Int, Int) {
+        let away = library.notes().filter { $0.driveOnly && !marks.covers($0) }
         var brought = 0, missed = 0
         for (index, note) in away.enumerated() {
             step(index, away.count)
