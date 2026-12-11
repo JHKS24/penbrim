@@ -341,7 +341,7 @@ import ImageIO
         let before = content.note
         let latest = try library.editGeneration(id: before.id)
         guard let live = library.note(id: before.id), !live.driveOnly, live.received == before.received, live.pages == before.pages,
-              latest == generation || ChatConversations.changedOnlyChat(in: live.directory, from: generation, to: latest) else {
+              latest == generation || NoteFiles.changedOnlyAttachments(in: live.directory, from: generation, to: latest) else {
             throw NoteEditError("노트가 바뀌었어요. 다시 열어 주세요.")
         }
         generation = latest

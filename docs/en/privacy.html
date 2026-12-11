@@ -43,7 +43,7 @@
 
 <h2>What the apps use from Google and why</h2>
 <ul>
-<li>Note backups. When you turn on backup and sync, the tablet and Mac apps upload your notes to the hidden folder. Backups include PDFs, pen strokes, text boxes, photos, recordings, attachments, and AI conversations and memos linked to the note. Your other devices signed in to the same account download them to show the notes.</li>
+<li>Note backups. When you turn on backup and sync, the tablet and Mac apps upload your notes to the hidden folder. Backups include PDFs, pen strokes, text boxes, photos, recordings, attachments, AI conversations and memos linked to the note, and tutoring you chose to keep. Your other devices signed in to the same account download them to show the notes.</li>
 <li>Shared AI connections. A tablet and a Mac on the same account can share API keys, the ChatGPT sign-in and model settings. Penbrim keeps an encrypted connections file and the secret used for its encryption in the hidden folder. Conversations and memos are not in the connections file.</li>
 <li>Mac transcription. When you choose to transcribe a recording on your Mac, the request and the resulting transcript pass through the hidden folder.</li>
 <li>Account email address. Penbrim reads the address Drive returns to show which account is connected, and stores it only on the device.</li>
@@ -59,7 +59,8 @@
 <li>Earlier questions and answers in the same conversation and the memos you check. You can turn these off in the conversation and memos panel.</li>
 </ul>
 <p>If you choose AI for translated view, the page's text goes to the AI you picked. With on-device translation (Google ML Kit) the page is translated on the device, and only the language models are downloaded from Google once. If you choose an OCR model on your computer for reading text, the image of the area you picked goes to that model server.</p>
-<p>With question suggestions on, while the AI panel is open the app sends an image of the visible screen, with handwriting, and the note's text to the AI chosen for suggestions when you turn a page, quote text or get an answer, even if you send no question. With the tutor on, asking from [Tutor] sends the AI chosen for the tutor, once, an image of the current page with handwriting, the positions of its printed and handwritten lines, what you typed, and the memos that start with [공통] or [주제: ...]. Both start off.</p>
+<p>With question suggestions on, while the AI panel is open the app sends an image of the visible screen, with handwriting, and the note's text to the AI chosen for suggestions when you turn a page, quote text or get an answer, even if you send no question. With conversation names on, when a new conversation gets its first answer the app sends that question and answer to the AI chosen for naming to get a name for the conversation.</p>
+<p>With the tutor on, asking from [Tutor] continues the note's AI conversation as one turn: along with what is listed above (the question, what the chips turn on, earlier questions and answers, checked memos), it sends the AI chosen for the tutor an image of the current page with handwriting, the positions of its printed and handwritten lines, the memos that start with [공통] or [주제: ...], and the parts of lecture transcripts added to the note that match the page. With a pointing helper model chosen, the app sends that AI the page image and the step's explanation to narrow where the tutor points. Question suggestions, conversation names, the tutor and the pointing helper all start off.</p>
 
 <h2>Recording (optional)</h2>
 <ul>
@@ -70,9 +71,9 @@
 </ul>
 
 <h2>AI credentials and the services' own policies</h2>
-<p>API keys and sign-ins are stored encrypted on the device and, for sharing between your devices, encrypted in your hidden Drive folder as described above. With sync on, AI conversations and memos linked to a note travel with it through Drive. Conversations outside a note stay on the device. Nothing goes to the Penbrim developer.</p>
+<p>API keys and sign-ins are stored encrypted on the device and, for sharing between your devices, encrypted in your hidden Drive folder as described above. With sync on, AI conversations and memos linked to a note, and tutoring you chose to keep, travel with it through Drive. Conversations outside a note stay on the device. Nothing goes to the Penbrim developer.</p>
 <p>What you send is handled under that service's own policy. On the unpaid Gemini API tier, Google may use what is sent to improve its services; check the terms for your account.</p>
-<p>With Keep conversations on OpenAI and continue them turned on, OpenAI keeps the conversation for 30 days so the next question continues it. With it off, the default, the app asks OpenAI not to store requests. Deleting a conversation in the app also asks OpenAI to delete the copy kept there.</p>
+<p>With Keep conversations on OpenAI and continue them turned on, OpenAI keeps the conversation so the next question continues it. It is kept for 30 days; on the tablet you can instead keep it until you delete the conversation in the app. With it off, the default, the app asks OpenAI not to store requests. Deleting a conversation in the app also asks OpenAI to delete the copy kept there.</p>
 
 <h2>Optional backup encryption</h2>
 <p>With backup encryption on, note files and their names are encrypted with a key derived from your passphrase before upload. The passphrase is never sent to Google or stored. Drive holds only a wrapped key that cannot be opened without it.</p>

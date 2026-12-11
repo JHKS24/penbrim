@@ -11,7 +11,7 @@ import java.io.IOException
 
 internal class DeltaSync(private val context: Context, private val storage: LocalNotebooks,
                          val folder: RemoteFolder, val scope: String) {
-    val store = DeltaStore(context, storage, scope)
+    val store = DeltaStore(context, storage, scope, folder is EncryptedFolder)
     private val prefs = context.getSharedPreferences("cloud-notebooks-v1", Context.MODE_PRIVATE)
     private val away = DriveOnlyNotes(context)
     private val cache = store.directory.resolve("rows").apply { mkdirs() }
@@ -268,7 +268,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
             if (id in excluded) continue
             val expected = NotebookChanges.revision(context.filesDir, id)
             if (book != null && local.generation == expected && local.reference != null &&
-                current.singleOrNull()?.manifest == local.reference && importedLegacy == null) continue
+                current.singleOrNull()?.manifest == local.reference && importedLegacy == null && !store.needsTutor(id)) continue
             if (book != null) {
                 var newerV1: DeltaFormat.Manifest? = null
                 if (local.manifest == null && importedLegacy != null) {

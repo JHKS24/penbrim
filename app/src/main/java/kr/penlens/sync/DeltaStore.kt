@@ -14,7 +14,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
 import java.util.zip.ZipInputStream
 
-internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val scope: String) {
+internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val scope: String, private val sealed: Boolean = true) {
     val directory = context.filesDir.resolve("sync-v2/$scope").apply { mkdirs() }
     private val blobs = directory.resolve("blobs").apply { mkdirs() }
     private val states = directory.resolve("notes").apply { mkdirs() }
@@ -89,12 +89,15 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
     }
     fun manifest(ref: DeltaFormat.Ref, folder: RemoteFolder): DeltaFormat.Manifest = DeltaFormat.manifest(bytes(ref, folder))
     data class Capture(val raw: DeltaFormat.Manifest, val paths: Map<String, String>, val generation: String)
+    fun needsTutor(id: String): Boolean = storage.attachments(id).listFiles().orEmpty().any {
+        it.isFile && it.name == "penlens-tutor-v1.json" && local(id).manifest?.byPath?.containsKey("attach/${it.name}") != true
+    }
     fun capture(id: String, generation: Int): Capture {
         if (DriveOnlyNotes(context).has(id)) throw IOException("Drive에만 둔 노트는 먼저 받아 주세요.")
         synchronized(NotebookChanges.lock) { NoteRecordings(context).recover(id) }
         val previous = local(id)
         val currentGeneration = NotebookChanges.revision(context.filesDir, id)
-        if (previous.manifest != null && previous.generation == currentGeneration)
+        if (previous.manifest != null && previous.generation == currentGeneration && !needsTutor(id))
             return Capture(previous.manifest, previous.revisions, currentGeneration)
         var revision = ""
         return storage.stage(id, directory, captured = { revision = NotebookChanges.revision(context.filesDir, id) },
@@ -255,6 +258,10 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
             }
             val wasPublishing = publishing.get(); publishing.set(true)
             try { DocumentTextRevisions.publication(book.id) {
+                storage.attachments(book.id).listFiles().orEmpty().filter { it.name == "penlens-tutor-v1.json" && it.isFile }.forEach {
+                    val target = ready.resolve("attach/${it.name}")
+                    if (!target.exists()) { target.parentFile!!.mkdirs(); it.copyTo(target) }
+                }
                 swap("source.pdf", storage.pdf(book.id)); swap("attach", storage.attachments(book.id))
                 val audio = storage.recordings(book.id); val next = ready.resolve("audio")
                 if (!old.resolve("audio.started").exists()) next.mkdirs()

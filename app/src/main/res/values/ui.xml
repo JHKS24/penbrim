@@ -121,6 +121,8 @@
     <string name="jump_prev">"이전 쪽"</string>
     <string name="language_system">"시스템 언어 따르기"</string>
     <string name="library_add_folder">"폴더 추가"</string>
+    <string name="library_folder_expand">"%1$s 펼치기"</string>
+    <string name="library_folder_collapse">"%1$s 접기"</string>
     <string name="library_artifacts">"아티팩트"</string>
     <string name="library_back_named">"%1$s(으)로"</string>
     <string name="library_chats">"대화"</string>
@@ -276,7 +278,7 @@
     <string name="set_disconnect">"연결 해제"</string>
     <string name="set_drive">"Google Drive"</string>
     <string name="set_keep_openai">"대화를 OpenAI에 보관하고 이어 묻기"</string>
-    <string name="set_keep_openai_d">"켜면 새 질문만 보내고 대화는 OpenAI에 30일 보관돼요. 끄면 앞 차례를 이 기기에서 매번 보내요."</string>
+    <string name="set_keep_openai_d">"켜면 새 질문만 보내고 대화는 OpenAI에 보관돼요. 끄면 앞 차례를 이 기기에서 매번 보내요."</string>
     <string name="set_key_needed">"API 키를 입력하세요."</string>
     <string name="set_key_save">"키 저장"</string>
     <string name="set_key_saved">"API 키 저장됨"</string>
@@ -350,7 +352,7 @@
     <string name="ui_add_dictated_text_to_this_page_as_a_text_box">"받아쓴 글을 보이는 쪽에 글상자로 넣기"</string>
     <string name="ui_add_favorite_pen">"즐겨찾는 펜 추가"</string>
     <string name="ui_add_page">"새 쪽 추가"</string>
-    <string name="ui_add_to_note_as_a_memo">"노트에 메모로 넣기"</string>
+    <string name="ui_add_to_note_as_a_memo">"메모지로 넣기"</string>
     <string name="ui_add_to_toolbar">"툴바에 추가"</string>
     <string name="ui_added_to_favorite_pens">"즐겨찾는 펜에 추가했어요."</string>
     <string name="ui_advanced_settings">"세부 설정"</string>
@@ -587,7 +589,7 @@
     <string name="ui_insert_a_photo_camera_image_recording_text_box_or_page">"넣기 (사진, 카메라, 녹음, 글상자, 쪽)"</string>
     <string name="ui_insert_and_stop">"넣고 끄기"</string>
     <string name="ui_insert_on_this_page">"이 쪽에 넣기"</string>
-    <string name="ui_insert_the_lecture_recap_as_a_memo_on_this_page">"놓친 부분 요약을 지금 보이는 쪽에 메모로 넣기"</string>
+    <string name="ui_insert_the_lecture_recap_as_a_memo_on_this_page">"놓친 부분 요약을 지금 보이는 쪽에 메모지로 넣기"</string>
     <string name="ui_inserted_continue_dictating_to_add_more_text">"넣었어요. 이어서 말하면 여기에 보여요."</string>
     <string name="ui_inserting_images">"이미지를 넣는 중이에요."</string>
     <string name="ui_inserting_pdf_pages">"PDF 페이지를 넣는 중이에요."</string>
@@ -998,7 +1000,7 @@
     <plurals name="drive_marked_notes">
         <item quantity="other">노트 %1$d권</item>
     </plurals>
-    <string name="note_memo_page">"%1$d쪽에 메모로 넣었어요."</string>
+    <string name="note_memo_page">"%1$d쪽에 메모지로 넣었어요."</string>
     <string name="note_inserted_page">"%1$d쪽에 넣었어요."</string>
     <string name="pen_remote_instructions">"즐겨찾는 펜 %1$d개 (최대 %2$d개). 화면에서 떨어져 버튼으로 펜을 바꾸려면 S펜 설정의 에어 액션 → 앱별 액션에서 Penbrim을 켜세요."</string>
     <string name="note_missing_page">"%1$d쪽은 이 노트에 없어요."</string>

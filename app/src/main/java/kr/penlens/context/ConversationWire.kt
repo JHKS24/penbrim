@@ -30,7 +30,7 @@ internal object ConversationWire {
         val threads = JSONObject()
         val turns = JSONObject()
         for (chat in stable.conversations) {
-            threads.put(chat.id, JSONObject().put("name", chat.name).put("history", chat.includePriorTurns).put("order", chat.order))
+            threads.put(chat.id, JSONObject().put("name", chat.name).put("history", chat.includePriorTurns).put("order", chat.order).put("openaiConversation", chat.openaiConversation).put("openaiMaterial", chat.openaiMaterial))
             for (turn in chat.turns) {
                 turns.put(turn.id, metadata(JSONObject().put("thread", chat.id).put("order", turn.order)
                     .put("q", turn.question).put("a", turn.answer).put("c", turn.context).put("r", turn.chain)
@@ -43,6 +43,7 @@ internal object ConversationWire {
     }
 
     fun metadata(row: JSONObject, turn: Turn): JSONObject = row.put("pageSlot", turn.pageSlot)
+        .put("tutorKind", turn.tutorKind).put("tutorSessionId", turn.tutorSessionId)
         .put("createdAt", turn.createdAt).put("status", turn.status).put("error", turn.error)
         .put("replyTo", turn.replyTo).put("revisionOf", turn.revisionOf).put("sourceNoteId", turn.sourceNoteId).also { r ->
             turn.usage?.let { u ->
@@ -55,7 +56,7 @@ internal object ConversationWire {
         row.optString("c"), row.optString("r"), row.optString("p"), row.optString("m"), id, order,
         row.optInt("pageSlot").takeIf { row.has("pageSlot") }, row.optLong("createdAt").takeIf { row.has("createdAt") },
         row.opt("status") as? String, row.opt("error") as? String, row.opt("replyTo") as? String, row.opt("revisionOf") as? String, row.opt("sourceNoteId") as? String,
-        usage(row))
+        usage(row), row.opt("tutorKind") as? String, row.opt("tutorSessionId") as? String)
 
     private fun usage(row: JSONObject): kr.penlens.provider.TurnUsage? {
         if (!row.has("uIn") && !row.has("uOut")) return null
@@ -77,7 +78,7 @@ internal object ConversationWire {
         val chats = (threads.keys().asSequence().toSet() + turns.keys).map { id ->
             val row = threads.optJSONObject(id)
             Conversation(id, row?.getString("name") ?: "복구된 대화", row?.getBoolean("history") ?: false,
-                turns[id].orEmpty().sortedWith(compareBy<Turn> { it.order }.thenBy { it.id }), row?.getLong("order") ?: 0L)
+                turns[id].orEmpty().sortedWith(compareBy<Turn> { it.order }.thenBy { it.id }), row?.getLong("order") ?: 0L, row?.opt("openaiConversation") as? String, row?.opt("openaiMaterial") as? String)
         }.sortedWith(compareByDescending<Conversation> { it.order }.thenBy { it.id })
             .ifEmpty { listOf(Conversation("first", "기본 대화", true, emptyList(), 0)) }
         val notes = value.getJSONObject("memos")

@@ -15,9 +15,10 @@ internal data class Turn(
     val id: String = "", val order: Long? = null,
     val pageSlot: Int? = null, val createdAt: Long? = null, val status: String? = null,
     val error: String? = null, val replyTo: String? = null, val revisionOf: String? = null, val sourceNoteId: String? = null,
-    val usage: kr.penlens.provider.TurnUsage? = null
+    val usage: kr.penlens.provider.TurnUsage? = null,
+    val tutorKind: String? = null, val tutorSessionId: String? = null
 )
-internal data class Conversation(val id: String, val name: String, val includePriorTurns: Boolean, val turns: List<Turn>, val order: Long? = null) {
+internal data class Conversation(val id: String, val name: String, val includePriorTurns: Boolean, val turns: List<Turn>, val order: Long? = null, val openaiConversation: String? = null, val openaiMaterial: String? = null) {
     val title: String get() = name.takeUnless { it.isBlank() || it == "새 대화" || (id == "first" && it == "기본 대화") }
         ?: turns.firstOrNull()?.question?.let(Quotes::question)?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(80) ?: "새 대화"
 }
@@ -107,7 +108,7 @@ private fun ConversationSpace.merging(source: ConversationSpace, scope: String):
                     pageSlot = old.pageSlot ?: turn.pageSlot, createdAt = old.createdAt ?: turn.createdAt,
                     status = if (old.answer.isEmpty() && turn.answer.isNotEmpty()) turn.status else old.status ?: turn.status,
                     error = old.error ?: turn.error, replyTo = old.replyTo ?: turn.replyTo, revisionOf = old.revisionOf ?: turn.revisionOf,
-                    sourceNoteId = old.sourceNoteId ?: turn.sourceNoteId, usage = old.usage ?: turn.usage)
+                    sourceNoteId = old.sourceNoteId ?: turn.sourceNoteId, usage = old.usage ?: turn.usage, tutorKind = old.tutorKind ?: turn.tutorKind, tutorSessionId = old.tutorSessionId ?: turn.tutorSessionId)
                 cursor = match
             }
         }
@@ -130,7 +131,9 @@ internal class ConversationStore(context: Context) {
         val kept = turns.map { it.chain }.filter { it.isNotEmpty() }
         if (kept.isNotEmpty()) onForget?.invoke(kept)
     }
+    private data class HeldTutorTurn(val scope: String, val thread: String, val turn: Turn)
     companion object {
+        private val heldTutor = mutableMapOf<Pair<File, String>, MutableList<HeldTutorTurn>>()
         private val inspected = mutableSetOf<Pair<File, String>>()
         private val pending = mutableMapOf<String, Pair<File, String>>()
         const val NOTE_SESSION = "penlens-selected-note-session"
@@ -142,6 +145,7 @@ internal class ConversationStore(context: Context) {
         const val TRIM = 10
     }
     private val root = context.filesDir
+    private val openAIDeletions = OpenAIConversationDeletions(root)
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private class Archive(val scope: String, val raw: String, val space: ConversationSpace) {
         val rows by lazy { space.conversations.flatMap { chat ->
@@ -152,13 +156,64 @@ internal class ConversationStore(context: Context) {
     private val recordCache = mutableMapOf<String, Archive>()
     private fun default() = ConversationSpace("first", listOf(Conversation("first", "기본 대화", true, emptyList())), emptyList())
 
+    fun keepHeldTutorTurns(noteId: String) = synchronized(NotebookChanges.lock) {
+        val key = root to noteId
+        val held = heldTutor[key].orEmpty()
+        val snapshots = held.map { it.scope }.distinct().associateWith(::read)
+        heldTutor.remove(key)
+        try {
+            for ((scope, space) in snapshots) {
+                val threads = held.filter { it.scope == scope }.map { it.thread }.toSet()
+                openAIDeletions.enqueue(space.conversations.filter { it.id in threads }.mapNotNull { it.openaiConversation })
+                write(scope, space.copy(conversations = space.conversations.map { if (it.id in threads) it.copy(openaiConversation = null, openaiMaterial = null) else it }))
+            }
+        } catch (e: Exception) { heldTutor[key] = held.toMutableList(); throw e }
+    }
+    fun dropHeldTutorTurns(noteId: String) = synchronized(NotebookChanges.lock) {
+        val held = heldTutor[root to noteId].orEmpty()
+        for (scope in held.map { it.scope }.distinct()) {
+            val threads = held.filter { it.scope == scope }.map { it.thread }.toSet()
+            val space = readStored(scope)
+            val ids = space.conversations.filter { it.id in threads }.mapNotNull { it.openaiConversation }
+            if (ids.isNotEmpty()) {
+                openAIDeletions.enqueue(ids)
+                write(scope, space.copy(conversations = space.conversations.map { if (it.id in threads) it.copy(openaiConversation = null, openaiMaterial = null) else it }))
+            }
+            recordCache.remove(scope)
+        }
+        heldTutor.remove(root to noteId)
+        Unit
+    }
+    fun hasHeldTutorTurns(scope: String, thread: String): Boolean = synchronized(NotebookChanges.lock) {
+        heldTutor.filterKeys { it.first == root }.values.flatten().any { it.scope == scope && it.thread == thread }
+    }
+    private fun heldFor(scope: String) = synchronized(NotebookChanges.lock) { heldTutor.filterKeys { it.first == root }.values.flatten().filter { it.scope == scope } }
+    private fun persisted(scope: String, space: ConversationSpace): ConversationSpace {
+        val ids = heldTutor.filterKeys { it.first == root }.values.flatten().map { it.turn.id }.toSet()
+        return space.copy(conversations = space.conversations.map { it.copy(turns = it.turns.filterNot { t -> t.id in ids }) })
+    }
+    private fun updateHeld(scope: String, thread: String, turn: Turn): Boolean {
+        for ((key, entries) in heldTutor) if (key.first == root) {
+            val index = entries.indexOfFirst { it.scope == scope && it.thread == thread && it.turn.id == turn.id }
+            if (index >= 0) { entries[index] = entries[index].copy(turn = turn); recordCache.remove(scope); return true }
+        }
+        return false
+    }
     fun read(scope: String): ConversationSpace = synchronized(NotebookChanges.lock) {
+        val stored = readStored(scope)
+        val held = heldFor(scope)
+        stored.copy(conversations = stored.conversations.map { chat ->
+            val extra = held.filter { it.thread == chat.id && chat.turns.none { turn -> turn.id == it.turn.id } }.map { it.turn }
+            chat.copy(turns = (chat.turns + extra).sortedBy { it.order ?: 0L })
+        })
+    }
+    private fun readStored(scope: String): ConversationSpace {
         val raw = prefs.getString(scope, null) ?: return default()
         val value = runCatching { JSONObject(raw) }.getOrElse { return default() }
         val space = runCatching { decode(value) }.getOrElse { return default() }
         val recovered = recoverLocal(value, space)
         if (recovered !== space) write(scope, recovered)
-        recovered
+        return recovered
     }
 
     private fun recoverLocal(local: JSONObject?, space: ConversationSpace): ConversationSpace {
@@ -186,7 +241,7 @@ internal class ConversationStore(context: Context) {
     fun noteSession(currentNoteScope: String): ConversationSpace {
         if (!shareNoteSession) return read(currentNoteScope)
         val owner = noteOwner(currentNoteScope)
-        if (owner != currentNoteScope && !prefs.contains(owner)) {
+        if (owner != currentNoteScope && !prefs.contains(owner) && heldFor(owner).isEmpty()) {
             val fallback = read(currentNoteScope)
             selectNote(currentNoteScope, fallback.active)
             return fallback
@@ -205,10 +260,14 @@ internal class ConversationStore(context: Context) {
         if (shareNoteSession) selection.edit().putString("scope", scope).putString("thread", thread).apply()
     }
 
-    fun sessionScopes(): Set<String> = prefs.all.keys + "global"
+    fun sessionScopes(): Set<String> = synchronized(NotebookChanges.lock) { prefs.all.keys + "global" + heldTutor.filterKeys { it.first == root }.values.flatten().map { it.scope } }
 
     private fun archive(key: String): Archive? {
-        val raw = prefs.getString(key, null) ?: run { recordCache.remove(key); return null }
+        val raw = prefs.getString(key, null)
+        if (raw == null) {
+            recordCache.remove(key)
+            return if (heldFor(key).isNotEmpty()) Archive(key, "", read(key)) else null
+        }
         recordCache[key]?.takeIf { it.raw == raw }?.let { return it }
         val space = read(key)
         return Archive(key, prefs.getString(key, raw) ?: raw, space).also { recordCache[key] = it }
@@ -224,7 +283,7 @@ internal class ConversationStore(context: Context) {
     }
 
     fun records(scope: String?): List<AiRecord> = synchronized(NotebookChanges.lock) {
-        val keys = scope?.let(::listOf) ?: prefs.all.keys.also { recordCache.keys.retainAll(it) }
+        val keys = scope?.let(::listOf) ?: sessionScopes().also { recordCache.keys.retainAll(it) }
         keys.flatMap { key -> archive(key)?.rows.orEmpty() }
             .sortedWith(compareByDescending<AiRecord> { it.turn.createdAt }.thenByDescending { it.turn.order })
     }
@@ -236,7 +295,7 @@ internal class ConversationStore(context: Context) {
             Conversation(chat.getString("id"), chat.getString("name"), chat.optBoolean("context", true),
                 parse(chat.getJSONArray("turns")) {
                     ConversationWire.turn(it, it.optString("id"), it.optLong("o").takeIf { _ -> it.has("o") })
-                }, chat.optLong("o").takeIf { chat.has("o") })
+                }, chat.optLong("o").takeIf { chat.has("o") }, chat.opt("openaiConversation") as? String, chat.opt("openaiMaterial") as? String)
         }
         val active = value.optString("active").takeIf { id -> conversations.any { it.id == id } }
             ?: conversations.first().id
@@ -252,7 +311,7 @@ internal class ConversationStore(context: Context) {
 
     private fun write(scope: String, input: ConversationSpace, publish: Boolean = true) {
         val note = scope.takeIf { it.startsWith("note:") }?.removePrefix("note:")?.takeIf(DeltaFormat.idPattern::matches)
-        val value = ConversationWire.stable(input)
+        val value = ConversationWire.stable(persisted(scope, input))
         val chats = JSONArray()
         value.conversations.forEach { chat ->
             val rows = JSONArray()
@@ -266,7 +325,7 @@ internal class ConversationStore(context: Context) {
                 turn.order?.let { row.put("o", it) }
                 rows.put(ConversationWire.metadata(row, turn))
             }
-            chats.put(JSONObject().put("id",chat.id).put("name",chat.name).put("context",chat.includePriorTurns).put("turns",rows).put("o",chat.order))
+            chats.put(JSONObject().put("id",chat.id).put("name",chat.name).put("context",chat.includePriorTurns).put("turns",rows).put("o",chat.order).put("openaiConversation", chat.openaiConversation).put("openaiMaterial", chat.openaiMaterial))
         }
         val memos = JSONArray()
         value.memories.forEach { memos.put(JSONObject().put("id",it.id).put("text",it.text).put("on",it.included).put("o",it.order)) }
@@ -291,7 +350,7 @@ internal class ConversationStore(context: Context) {
     }
 
     fun exportNoteHistory(id: String): ByteArray? = synchronized(NotebookChanges.lock) {
-        if (prefs.contains("note:$id")) ConversationWire.encode(ConversationWire.stable(read("note:$id"))) else null
+        if (prefs.contains("note:$id")) ConversationWire.encode(ConversationWire.stable(persisted("note:$id", read("note:$id")))) else null
     }
 
     fun migrateHistories(noteIds: List<String>) = synchronized(NotebookChanges.lock) {
@@ -326,12 +385,16 @@ internal class ConversationStore(context: Context) {
         write(scope, merged, publish = migrate || incoming !== received)
     }
 
-    fun begin(scope: String, thread: String, turn: Turn) = synchronized(NotebookChanges.lock) {
+    fun begin(scope: String, thread: String, turn: Turn, holdFor: String? = null) = synchronized(NotebookChanges.lock) {
         val now = System.currentTimeMillis()
         val last = read(scope).conversations.firstOrNull { it.id == thread }?.turns?.maxOfOrNull { it.order ?: 0L } ?: 0L
         pending[turn.id] = root to scope
         try {
-            log(scope, thread, turn.copy(order = maxOf(now, last + 1), createdAt = now, status = "pending"))
+            val started = turn.copy(order = maxOf(now, last + 1), createdAt = now, status = "pending")
+            if (holdFor != null) {
+                heldTutor.getOrPut(root to holdFor) { mutableListOf() }.add(HeldTutorTurn(scope, thread, started))
+                recordCache.remove(scope)
+            } else log(scope, thread, started)
         } catch (e: IllegalStateException) {
             pending.remove(turn.id)
             throw e
@@ -356,9 +419,13 @@ internal class ConversationStore(context: Context) {
     }
 
     fun remove(scope: String): Unit = synchronized(NotebookChanges.lock) {
-        if (!prefs.contains(scope)) return
-        val gone = read(scope).conversations.flatMap { it.turns }
+        val space = read(scope)
+        openAIDeletions.enqueue(space.conversations.mapNotNull { it.openaiConversation })
+        if (scope.startsWith("note:")) write(scope, default())
+        val gone = space.conversations.flatMap { it.turns }
         check(prefs.edit().remove(scope).commit())
+        for ((key, entries) in heldTutor) if (key.first == root) entries.removeAll { it.scope == scope }
+        recordCache.remove(scope)
         forget(gone)
     }
 
@@ -374,9 +441,28 @@ internal class ConversationStore(context: Context) {
         id
     }
 
+    fun setOpenAIConversation(scope: String, thread: String, id: String?) = synchronized(NotebookChanges.lock) {
+        val space = read(scope)
+        if (space.conversations.none { it.id == thread }) {
+            if (id != null) openAIDeletions.enqueue(listOf(id))
+        } else write(scope, space.copy(conversations = space.conversations.map { if (it.id == thread) it.copy(openaiConversation = id, openaiMaterial = if (id == null) null else it.openaiMaterial) else it }))
+    }
+
+    fun setOpenAIMaterial(scope: String, thread: String, digest: String) = synchronized(NotebookChanges.lock) {
+        val space = read(scope)
+        if (space.conversations.any { it.id == thread && it.openaiConversation != null }) {
+            write(scope, space.copy(conversations = space.conversations.map { if (it.id == thread) it.copy(openaiMaterial = digest) else it }))
+        }
+    }
+
     fun rename(scope: String, name: String, thread: String = read(scope).active): Unit = synchronized(NotebookChanges.lock) {
         val d = read(scope)
         write(scope, d.copy(conversations = d.conversations.map { if (it.id == thread) it.copy(name = name.trim().take(80)) else it }))
+    }
+
+    fun renameStock(scope: String, thread: String, name: String): Unit = synchronized(NotebookChanges.lock) {
+        val chat = read(scope).conversations.firstOrNull { it.id == thread } ?: return
+        if (ConversationNames.stockName(chat.id, chat.name)) rename(scope, name, thread)
     }
 
     fun setIncludePriorTurns(scope: String, enabled: Boolean): Unit = synchronized(NotebookChanges.lock) {
@@ -401,14 +487,17 @@ internal class ConversationStore(context: Context) {
         val turns = chat.turns.toMutableList()
         turns[index] = turns[index].copy(answer = answer ?: turns[index].answer, chain = chain, pdf = pdf, status = status, error = error,
             usage = usage ?: turns[index].usage)
-        write(scope, space.copy(conversations = space.conversations.map { if (it.id == thread) it.copy(turns = turns) else it }))
+        if (!updateHeld(scope, thread, turns[index])) write(scope, space.copy(conversations = space.conversations.map { if (it.id == thread) it.copy(turns = turns) else it }))
     }
 
     fun removeRecord(record: AiRecord) = synchronized(NotebookChanges.lock) {
         val space = read(record.scope)
+        openAIDeletions.enqueue(space.conversations.filter { it.id == record.thread }.mapNotNull { it.openaiConversation })
         write(record.scope, space.copy(conversations = space.conversations.map { chat ->
-            if (chat.id == record.thread) chat.copy(turns = chat.turns.filterNot { it.id == record.turn.id }) else chat
+            if (chat.id == record.thread) chat.copy(turns = chat.turns.filterNot { it.id == record.turn.id }, openaiConversation = null, openaiMaterial = null) else chat
         }))
+        for ((key, entries) in heldTutor) if (key.first == root) entries.removeAll { it.scope == record.scope && it.thread == record.thread && it.turn.id == record.turn.id }
+        recordCache.remove(record.scope)
         forget(listOf(record.turn))
     }
 
@@ -416,8 +505,11 @@ internal class ConversationStore(context: Context) {
         val d = read(scope)
         val left = d.conversations.filter { it.id != id }
         if (left.size == d.conversations.size) return
+        openAIDeletions.enqueue(d.conversations.filter { it.id == id }.mapNotNull { it.openaiConversation })
         if (left.isEmpty()) write(scope, default().copy(memories = d.memories))
         else write(scope, d.copy(active = if (d.active == id) left.first().id else d.active, conversations = left))
+        for ((key, entries) in heldTutor) if (key.first == root) entries.removeAll { it.scope == scope && it.thread == id }
+        recordCache.remove(scope)
         forget(d.conversations.first { it.id == id }.turns)
     }
 

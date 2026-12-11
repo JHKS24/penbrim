@@ -45,6 +45,8 @@ internal interface TaskAccess {
     fun setSuggestOn(on: Boolean) {}
     fun tutorOn(): Boolean = false
     fun setTutorOn(on: Boolean) {}
+    fun nameOn(): Boolean = false
+    fun setNameOn(on: Boolean) {}
 }
 
 internal interface AdvancedAccess {
@@ -101,6 +103,7 @@ internal class ConnectionScreen(private val ui: Ui) {
         updater: kr.penlens.update.NextUpdater? = null,
         keptOnOpenAi: (() -> Boolean)? = null,
         keepOnOpenAi: ((Boolean) -> Unit)? = null,
+        openAiKeepLength: Pair<() -> String, (String) -> Unit>? = null,
         aiCache: Pair<() -> Boolean, (Boolean) -> Unit>? = null,
         driveOnly: DriveOnlyCard? = null,
         translation: (() -> kr.penlens.assist.DeviceTranslateEngine?)? = null,
@@ -624,6 +627,7 @@ internal class ConnectionScreen(private val ui: Ui) {
             fun describe(task: JobTask): String {
                 val choice = tasks.get(task)
                 val p = choice?.provider ?: return when {
+                    task == JobTask.TUTOR_POINT -> tx(R.string.set2_tutor_point_off)
                     choice != null || task == JobTask.OCR -> tx(R.string.set2_this_device_free)
                     task == JobTask.TRANSLATE -> tx(R.string.set2_choose_when_translating)
                     else -> tx(R.string.set2_same_as_chat)
@@ -633,8 +637,9 @@ internal class ConnectionScreen(private val ui: Ui) {
             fun pickAi(task: JobTask, after: () -> Unit) {
                 val options = mutableListOf<Pair<String, () -> Unit>>()
                 when (task) {
-                    JobTask.SUMMARY, JobTask.SUGGEST, JobTask.TUTOR -> options += tx(R.string.set2_same_as_chat) to { tasks.set(task, null); after() }
+                    JobTask.SUMMARY, JobTask.SUGGEST, JobTask.NAME, JobTask.TUTOR -> options += tx(R.string.set2_same_as_chat) to { tasks.set(task, null); after() }
                     JobTask.TRANSLATE -> options += tx(R.string.set2_on_device_free_mlkit) to { tasks.set(task, JobChoice(null)); after() }
+                    JobTask.TUTOR_POINT -> options += tx(R.string.set2_tutor_point_off) to { tasks.set(task, null); after() }
                     JobTask.OCR -> Unit
                 }
                 connectedNow().forEach { p ->
@@ -642,7 +647,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                     options += tx(R.string.set2_chat_model_of, name(p), chat.ifBlank { tx(R.string.set2_none_chosen) }) to { tasks.set(task, JobChoice(p)); after() }
                     options += tx(R.string.set2_choose_model_of, if (p == Provider.COMPATIBLE) tx(R.string.set2_other_api) else name(p)) to {
                         loadCatalog(p, false) { listed ->
-                            val catalog = if (task != JobTask.OCR) listed else listed.copy(models = listed.models.filter { it.imageInput != false })
+                            val catalog = if (task != JobTask.OCR && task != JobTask.TUTOR_POINT) listed else listed.copy(models = listed.models.filter { it.imageInput != false })
                             if (catalog.models.isEmpty()) { toast(catalog.message.ifBlank { tx(R.string.ui_could_not_load_models) }); return@loadCatalog }
                             val picked = tasks.get(task)?.takeIf { it.provider == p }?.model.orEmpty()
                             modelDialog(p, catalog, picked, tx(R.string.set2_for_task_named, ProviderLabels.task(context, task), name(p))) { id -> tasks.set(task, JobChoice(p, id)); after() }
@@ -661,7 +666,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                     null -> tx(R.string.set2_translate_d_ask)
                 }
                 JobTask.SUMMARY -> tx(R.string.set2_summary_d)
-                JobTask.OCR, JobTask.SUGGEST, JobTask.TUTOR -> ""
+                JobTask.OCR, JobTask.SUGGEST, JobTask.NAME, JobTask.TUTOR, JobTask.TUTOR_POINT -> ""
             }
             add(taskPage, secHead(tx(R.string.set2_task_models_title), tx(R.string.set2_task_models_d),
                 button(tx(R.string.set2_manage_ai), style = "outline", size = 13) { openSection(0) }), FILL, WRAP)
@@ -676,7 +681,9 @@ internal class ConnectionScreen(private val ui: Ui) {
             }
             add(taskPage, jobs, FILL, WRAP, top = 14)
 
-            fun switchedJob(task: JobTask, texts: IntArray, isOn: () -> Boolean, setOn: (Boolean) -> Unit) {
+            fun switchedJob(task: JobTask, texts: IntArray, isOn: () -> Boolean, setOn: (Boolean) -> Unit,
+                            followWords: Int = R.string.set2_effort_same,
+                            more: ((LinearLayout, () -> Unit) -> Unit)? = null) {
                 add(taskPage, secHead(tx(texts[0]), tx(texts[1])), FILL, WRAP, top = 26)
                 val box = groupBox()
                 fun paint() {
@@ -698,7 +705,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                     val levels = if (p == null || model.isBlank()) emptyList() else efforts(p, model).filter { it != "auto" }
                     val level = choice?.effort.orEmpty().ifBlank { "auto" }
                     val effortWords = when {
-                        p == null -> tx(R.string.set2_effort_same)
+                        p == null -> tx(followWords)
                         levels.isEmpty() -> effortName(context, level) + tx(R.string.ui_fixed)
                         else -> effortName(context, level)
                     }
@@ -709,6 +716,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                         }
                     }).apply { isEnabled = levels.isNotEmpty(); alpha = if (levels.isEmpty()) .5f else 1f }
                     add(box, listRow(tx(texts[7]), tx(if (p == null) texts[8] else texts[9]), effortButton, rightHeight = 36).view, FILL, WRAP)
+                    more?.invoke(box) { paint() }
                 }
                 paint()
                 add(taskPage, box, FILL, WRAP, top = 14)
@@ -718,10 +726,30 @@ internal class ConnectionScreen(private val ui: Ui) {
                 R.string.set2_suggest_d_on, R.string.set2_suggest_d_off, R.string.set2_suggest_model, R.string.set2_suggest_model_d,
                 R.string.set2_suggest_effort, R.string.set2_suggest_effort_chat, R.string.set2_suggest_effort_d),
                 tasks::suggestOn, tasks::setSuggestOn)
+            switchedJob(JobTask.NAME, intArrayOf(R.string.task_name, R.string.set2_name_head_d, R.string.set2_name_switch,
+                R.string.set2_name_d_on, R.string.set2_name_d_off, R.string.set2_name_model, R.string.set2_name_model_d,
+                R.string.set2_suggest_effort, R.string.set2_name_effort_chat, R.string.set2_suggest_effort_d),
+                tasks::nameOn, tasks::setNameOn, followWords = R.string.set2_effort_lowest)
             switchedJob(JobTask.TUTOR, intArrayOf(R.string.task_tutor, R.string.set2_tutor_head_d, R.string.set2_tutor_switch,
                 R.string.set2_tutor_d_on, R.string.set2_tutor_d_off, R.string.set2_tutor_model, R.string.set2_tutor_model_d,
                 R.string.set2_suggest_effort, R.string.set2_suggest_effort_chat, R.string.set2_tutor_effort_d),
-                tasks::tutorOn, tasks::setTutorOn)
+                tasks::tutorOn, tasks::setTutorOn) { box, repaint ->
+                val point = withChevron(button(describe(JobTask.TUTOR_POINT), style = "outline", size = 13,
+                    description = tx(R.string.set2_ai_for_task, ProviderLabels.task(context, JobTask.TUTOR_POINT))) {
+                    pickAi(JobTask.TUTOR_POINT) { repaint() }
+                }).apply { maxWidth = dp(320); ellipsize = android.text.TextUtils.TruncateAt.END }
+                add(box, listRow(tx(R.string.task_tutor_point), tx(R.string.set2_tutor_point_d), point, rightHeight = 36).view, FILL, WRAP)
+                val picture = withChevron(button(TutorChoices.pictureName(context, TutorChoices.picture(context)), style = "outline", size = 13,
+                    description = tx(R.string.tutor_picture_title)) {
+                    TutorChoices.askPicture(context) { repaint() }
+                })
+                add(box, listRow(tx(R.string.tutor_picture_title), tx(R.string.set2_tutor_picture_d), picture, rightHeight = 36).view, FILL, WRAP)
+                val look = withChevron(button(TutorChoices.pointerName(context, PointerStyle.load(context)), style = "outline", size = 13,
+                    description = tx(R.string.tutor_pointer_title)) {
+                    TutorChoices.pointerSheet(context) { repaint() }
+                })
+                add(box, listRow(tx(R.string.tutor_pointer_title), tx(R.string.set2_tutor_pointer_d), look, rightHeight = 36).view, FILL, WRAP)
+            }
 
             add(taskPage, secHead(tx(R.string.set_ocr_lang), tx(R.string.set2_ocr_d)), FILL, WRAP, top = 26)
             val ocr = groupBox()
@@ -1011,9 +1039,26 @@ internal class ConnectionScreen(private val ui: Ui) {
         val advPage = stack()
         add(advPage, secHead(tx(R.string.set2_advanced), tx(R.string.set2_advanced_d)), FILL, WRAP)
         val sending = groupBox()
-        if (keptOnOpenAi != null && keepOnOpenAi != null) add(sending, switchListRow(tx(R.string.set_keep_openai),
-            tx(R.string.set2_keep_openai_d),
-            keptOnOpenAi()) { keepOnOpenAi(it) }.first.view, FILL, WRAP)
+        if (keptOnOpenAi != null && keepOnOpenAi != null) {
+            val lengths = stack().apply { showDividers = LinearLayout.SHOW_DIVIDER_MIDDLE; dividerDrawable = hairline() }
+            fun fillLengths() {
+                lengths.removeAllViews()
+                val (now, set) = openAiKeepLength ?: return
+                val chosen = now()
+                listOf(Triple("days30", tx(R.string.set2_keep_30), tx(R.string.set2_keep_30_d)),
+                    Triple("untilDeleted", tx(R.string.set2_keep_until), tx(R.string.set2_keep_until_d))).forEach { (value, title, desc) ->
+                    add(lengths, radioRow(title, desc, value == chosen, spoken = tx(R.string.set2_keep_length_named, title)) {
+                        if (value != now()) { set(value); fillLengths() }
+                    }.view, FILL, WRAP)
+                }
+            }
+            fun showLengths(on: Boolean) { lengths.visibility = if (on && openAiKeepLength != null) View.VISIBLE else View.GONE }
+            add(sending, switchListRow(tx(R.string.set_keep_openai), tx(R.string.set2_keep_openai_d), keptOnOpenAi()) {
+                keepOnOpenAi(it); showLengths(it)
+            }.first.view, FILL, WRAP)
+            fillLengths(); showLengths(keptOnOpenAi())
+            add(sending, lengths, FILL, WRAP)
+        }
         aiCache?.let { (on, set) -> add(sending, switchListRow(tx(R.string.set2_ai_cache), tx(R.string.set2_ai_cache_d), on()) { set(it) }.first.view, FILL, WRAP) }
         if (advanced != null) add(sending, listRow(tx(R.string.set2_reset_consents), tx(R.string.set2_reset_consents_d),
             button(tx(R.string.set2_ask_again), style = "outline", size = 13) {

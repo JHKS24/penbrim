@@ -196,7 +196,7 @@
     <string name="set2_note_dark_d">"어두운 화면에서 손글씨 쪽과 PDF 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요."</string>
     <string name="set2_advanced">"고급 설정"</string>
     <string name="set2_advanced_d">"대화 보관, AI 전송 확인, 기기 번역 언어 모델, 앱 업데이트와 임시 파일을 다뤄요."</string>
-    <string name="set2_keep_openai_d">"OpenAI API에만 해당해요. 켜면 새 질문만 보내고 대화는 OpenAI에 30일 보관돼요. 끄면(기본) 앞 차례를 이 기기에서 매번 보내요."</string>
+    <string name="set2_keep_openai_d">"OpenAI API에만 해당해요. 켜면 새 질문만 보내고 대화는 OpenAI에 보관돼요. 끄면(기본) 앞 차례를 이 기기에서 매번 보내요."</string>
     <string name="set2_reset_consents">"AI로 보내기 전 확인 다시 보기"</string>
     <string name="set2_reset_consents_d">"처음 질문, 번역, API 전사 때 무엇을 보내는지 묻는 창을 다시 보여 줘요."</string>
     <string name="set2_ask_again">"다시 묻기"</string>
@@ -225,4 +225,9 @@
     <string name="set2_font_serif_latin">"명조 (영문만)"</string>
     <string name="set2_ai_mark">"AI 문양은 툴바에만"</string>
     <string name="set2_ai_mark_d">"켜면 반짝이 문양이 툴바의 AI 버튼에만 남아요. 위쪽 막대의 AI 버튼은 숨기고, 메뉴와 버튼에서는 문양을 빼요. 툴바에 AI 버튼이 없으면 위쪽 버튼은 그대로 둬요."</string>
+    <string name="set2_keep_30">"30일 보관"</string>
+    <string name="set2_keep_30_d">"OpenAI가 30일 뒤 지워요. 그 뒤에 이어 물으면 앞 차례를 이 기기에서 다시 보내요."</string>
+    <string name="set2_keep_until">"지울 때까지 보관"</string>
+    <string name="set2_keep_until_d">"이 앱에서 대화를 지울 때까지 OpenAI에 남아요. 대화를 지우면 OpenAI에서도 지워요. 그때 인터넷이 없으면 나중에 다시 지워요."</string>
+    <string name="set2_keep_length_named">"보관 기간: %1$s"</string>
 </resources>

@@ -256,7 +256,14 @@ actor NotePublisher {
         return row
     }
     func editedNotes(_ ids: Set<String>?) -> [LocalNote] {
-        (ids.map { $0.compactMap(library.note(id:)) } ?? library.allNotes()).filter(\.edited)
+        (ids.map { $0.compactMap(library.note(id:)) } ?? library.allNotes()).filter { note in
+            if note.edited { return true }
+            guard let data = note.attachment(TutorLogStore.name) else { return false }
+            let hash = DeltaFormat.hash(data)
+            if folder?.delta != nil { return library.deltaManifest(id: note.id)?.byPath[WireKey("attach/" + TutorLogStore.name)]?.sha256 != hash }
+            let stamp = store.root.appending(path: note.id + ".tutor")
+            return (try? String(contentsOf: stamp, encoding: .utf8)) != hash
+        }
     }
 
     func delta(ids: Set<String>?, reviewLibrary: Bool) async throws {

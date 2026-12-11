@@ -24,6 +24,7 @@ struct PagesView: NSViewRepresentable {
     var resume: ReadingSpot? = nil
     var bookmarks: Set<Int> = []
     var left: (ReadingSpot) -> Void = { _ in }
+    var tutor: TutorDriver? = nil
 
     static let minZoom: CGFloat = 0.25
     static let maxZoom: CGFloat = 16
@@ -57,6 +58,7 @@ struct PagesView: NSViewRepresentable {
             let editable = EditablePageStack(editor: editor, state: editState)
             editable.pagesChanged = pagesChanged
             bridge?.stack = editable
+            editable.tutor = tutor
             stack = editable
         } else {
             stack = PageStack(content: content)
@@ -85,6 +87,7 @@ struct PagesView: NSViewRepresentable {
         stack.quoteAI = quoteAI
         stack.editAsk = editAsk
         let editable = stack as? EditablePageStack
+        if let editable, editable.tutor !== tutor { editable.tutor = tutor }
         let newEditor = editable != nil && editor != nil && editable?.editor !== editor
         if newEditor || stack.content.note.sha != content.note.sha {
             let origin = scroll.contentView.bounds.origin

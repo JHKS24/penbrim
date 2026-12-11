@@ -82,8 +82,8 @@ extension BackupReader {
     }
     func deltaImage(_ manifest: DeltaFormat.Manifest, folder: Folder) async throws -> DeltaMerge.Image {
         var small: [WireKey: Data] = [:]
-        for file in manifest.files where [WireKey("notebook.json"), DeltaMerge.order, DeltaMerge.hidden, DeltaMerge.pdfPages, DeltaMerge.names, DeltaMerge.deleted, DeltaMerge.conversationFile].contains(file.path) {
-            if file.path == DeltaMerge.conversationFile { small[file.path] = try await Data(contentsOf: deltaFile(file.ref, folder: folder), options: .mappedIfSafe) }
+        for file in manifest.files where [WireKey("notebook.json"), DeltaMerge.order, DeltaMerge.hidden, DeltaMerge.pdfPages, DeltaMerge.names, DeltaMerge.deleted, DeltaMerge.conversationFile, DeltaMerge.tutorFile].contains(file.path) {
+            if file.path == DeltaMerge.conversationFile || file.path == DeltaMerge.tutorFile { small[file.path] = try await Data(contentsOf: deltaFile(file.ref, folder: folder), options: .mappedIfSafe) }
             else { small[file.path] = try await deltaData(file.ref, folder: folder) }
         }
         return try DeltaMerge.Image(manifest, small)

@@ -136,6 +136,8 @@ public struct NoteLibrary: Sendable {
         if fm.fileExists(atPath: folder.appending(path: "delta-manifest.json").path) {
             try fm.copyItem(at: folder.appending(path: "delta-manifest.json"), to: stage.appending(path: "delta-manifest.json"))
         }
+        try NoteFiles.atomic(Data("[]".utf8), to: stage.appending(path: "attach.json"))
+        try preserveAbsentTutor(id: id, in: stage)
         try cover.write(to: stage.appending(path: "cover.png"))
         meta["driveOnly"] = true
         meta["left"] = Self.millis(Date())
@@ -212,6 +214,7 @@ public struct NoteLibrary: Sendable {
         if try protectEdits(id: id, remote: sha) { return }
         let prior = self.meta(id: id)
         for key in ["opened", "editGeneration"] { if let value = prior?[key] { meta[key] = value } }
+        try preserveAbsentTutor(id: id, in: stage)
         try NoteFiles.atomic(JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys]), to: stage.appending(path: "meta.json"))
         if fm.fileExists(atPath: final.path) {
             _ = try fm.replaceItemAt(final, withItemAt: stage)
@@ -227,6 +230,7 @@ public struct NoteLibrary: Sendable {
         let fm = FileManager.default
         let folder = root.appending(path: id, directoryHint: .isDirectory)
         guard !LocalEdits.exists(in: folder) else { return }
+        do { try OpenAIConversationDeletions.library(root).enqueueAttachment(note(id: id)?.attachment(ConversationWire.name)) } catch { return }
         let gone = root.appending(path: ".removed-\(UUID().uuidString)", directoryHint: .isDirectory)
         if (try? fm.moveItem(at: folder, to: gone)) != nil { try? fm.removeItem(at: gone) }
     }
@@ -382,9 +386,22 @@ extension NoteLibrary {
         if try protectEdits(id: manifest.id, remote: sha) { return }
         let prior = meta(id: manifest.id)
         for key in ["opened", "editGeneration"] + (uploaded == nil ? ["uploaded"] : []) { if let value = prior?[key] { metadata[key] = value } }
+        try preserveAbsentTutor(id: manifest.id, in: stage)
         try NoteFiles.atomic(JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys]), to: stage.appending(path: "meta.json"))
         if fm.fileExists(atPath: target.path) { _ = try fm.replaceItemAt(target, withItemAt: stage) }
         else { try fm.moveItem(at: stage, to: target) }
         installed = true
+    }
+}
+
+extension NoteLibrary {
+    func preserveAbsentTutor(id: String, in stage: URL) throws {
+        guard let old = note(id: id) else { return }
+        let staged = LocalNote(id: old.id, sha: old.sha, name: old.name, kind: old.kind, folder: old.folder, pages: old.pages,
+            uploaded: old.uploaded, received: old.received, directory: stage, driveOnly: false, opened: old.opened,
+            size: old.size, edited: false, editedHere: nil)
+        let map = try NoteAttachments(staged)
+        let changes = old.attachmentNames().filter { $0 == TutorLogStore.name && staged.attachmentURL($0) == nil }
+        if !changes.isEmpty { try map.publish(changes.map { ($0, old.attachment($0)) }) }
     }
 }

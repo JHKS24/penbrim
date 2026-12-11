@@ -25,6 +25,12 @@ internal object AIConnections {
     fun prepare(config: ApiConfig): ApiConfig = current?.prepare(config) ?: config
     fun authorization(provider: Provider, fallback: String): String = current?.authorization(provider, fallback) ?: fallback
 
+    fun openAIKeepLength(credentials: Credentials): String = credentials.value("chain.OPENAI.keepLength", "days30")
+    fun setOpenAIKeepLength(credentials: Credentials, value: String) {
+        require(value in setOf("days30", "untilDeleted"))
+        credentials.setValue("chain.OPENAI.keepLength", value)
+    }
+
     private class Adapter(private val context: Context, private val credentials: Credentials) : AIShareLocal {
         private val lock = Any()
         private val executor = Executors.newSingleThreadExecutor { Thread(it, "penlens-ai-share").apply { isDaemon = true } }
@@ -35,7 +41,15 @@ internal object AIConnections {
         private var selected: String? = null
         private var applying = false
         @Volatile private var checked = 0L
-        init { AIShareHooks.register(context.filesDir) { folder, scope -> bind(folder, scope) } }
+        init {
+            AIShareHooks.register(context.filesDir) { folder, scope -> bind(folder, scope) }
+            kr.penlens.context.OpenAIConversationDeletions.register(context.filesDir) { retryDeletions() }
+            retryDeletions()
+        }
+        private fun retryDeletions() { executor.execute {
+            val key = credentials.secret("api.OPENAI") ?: return@execute
+            runCatching { kr.penlens.context.OpenAIConversationDeletions(context.filesDir).retry { ModelApi.deleteConversation(key, it) } }
+        } }
         override fun document() = synchronized(lock) { AIShareFormat.Document("태블릿", values) }
         override fun owned() = synchronized(lock) { mine }
         override fun secret() = synchronized(lock) { selected }
@@ -64,6 +78,7 @@ internal object AIConnections {
                 id == "api.GEMINI" -> "gemini"
                 id == "chatgpt.session" -> "chatgpt"
                 id == "chain.OPENAI" -> "openaiStore"
+                id == "chain.OPENAI.keepLength" -> "openaiKeepLength"
                 id.startsWith("model.") || id.startsWith("auto_model.") || id.startsWith("effort.") -> "models." + id.substringAfter('.').substringBefore('.')
                 else -> return
             }
@@ -90,6 +105,7 @@ internal object AIConnections {
             "gemini" -> credentials.secret("api.GEMINI")
             "chatgpt" -> credentials.secret("chatgpt.session")?.let(::JSONObject)
             "openaiStore" -> credentials.value("chain.OPENAI") == "server"
+            "openaiKeepLength" -> openAIKeepLength(credentials)
             else -> {
                 val provider = field.substringAfter('.')
                 val model = credentials.value("model.$provider")
@@ -108,6 +124,7 @@ internal object AIConnections {
                         if (value == null) credentials.forgetSecret(id) else credentials.setSecret(id, if (value is JSONObject) value.toString() else value as String)
                     }
                     "openaiStore" -> credentials.setValue("chain.OPENAI", if (value == true) "server" else "")
+                    "openaiKeepLength" -> credentials.setValue("chain.OPENAI.keepLength", value as? String ?: "days30")
                     else -> {
                         val provider = field.substringAfter('.'); val obj = value as? JSONObject
                         val model = obj?.getString("model") ?: ""
@@ -136,7 +153,7 @@ internal object AIConnections {
                     scope = id; load(id)
                     if (first) for (field in AIShareFormat.fields) if (field !in values) {
                         val value = snapshot(field) ?: continue
-                        if (field == "openaiStore" && value == false || field.startsWith("models.") && (value as JSONObject).getString("model").isEmpty()) continue
+                        if (field == "openaiKeepLength" && value == "days30" || field == "openaiStore" && value == false || field.startsWith("models.") && (value as JSONObject).getString("model").isEmpty()) continue
                         values = values + (field to AIShareFormat.Field(1, false, value)); mine = mine + field
                     }
                     values = AIShareFormat.merge(values, pending); mine = mine + pending.keys; states.remove("unbound")
@@ -168,6 +185,7 @@ internal object AIConnections {
         }
         fun prepare(config: ApiConfig): ApiConfig {
             refresh()
+            if (config.provider == Provider.OPENAI) retryDeletions()
             val provider = config.provider.name
             val model = if (config.pinned) config.model else credentials.value("model.$provider").ifBlank { config.model }
             if (config.provider == Provider.COMPATIBLE) {

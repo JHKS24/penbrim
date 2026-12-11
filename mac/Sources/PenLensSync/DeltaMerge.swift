@@ -14,12 +14,14 @@ enum DeltaMerge {
         let recordings: RecordingNames.Index
         let deleted: Set<String>
         let chat: [WireKey: ChatEntity]
+        let tutor: [WireKey: TutorEntity]
         let pdfSources: [Int: Int]
         var files: [WireKey: DeltaFormat.Ref] { manifest.byPath }
         init(_ m: DeltaFormat.Manifest, _ small: [WireKey: Data]) throws {
             manifest = m; self.small = small
             pdfSources = try small[DeltaMerge.pdfPages].map { try PDFPageSources.decode($0).sources } ?? [:]
             chat = try DeltaMerge.chatEntities(small[DeltaMerge.conversationFile])
+            tutor = try DeltaMerge.tutorEntities(small[DeltaMerge.tutorFile])
             guard let metadata = small[WireKey("notebook.json")] else { throw DeltaFormat.bad }
             meta = try DeltaJSON.parse(metadata, limit: 65536)
             let book = try NotebookInfo(metadata, id: m.id)
@@ -112,6 +114,14 @@ enum DeltaMerge {
         for (key, item) in image.chat {
             try put(key.text, item.value.bytes, [], m.revisions[key] ?? m.revisions[conversationRevision] ?? initial)
         }
+        if let data = image.small[tutorFile] {
+            let json = try DeltaJSON.parse(data, limit: Int64(data.count))
+            let keep = try json.fields[WireKey("keep")] ?? .null
+            try put(tutorKeep.text, keep.bytes, [], m.revisions[tutorKeep] ?? m.revisions[tutorRevision] ?? initial)
+            for (key, item) in image.tutor {
+                try put(key.text, item.value.bytes, [], m.revisions[key] ?? m.revisions[tutorRevision] ?? initial)
+            }
+        }
         let recordings = Set(image.recordings.recordings.map(\.file)).union(image.deleted)
             .union(files.keys.filter { $0.text.hasPrefix("audio/") }.map { String($0.text.dropFirst(6)) })
             .union(m.revisions.keys.filter { $0.text.hasPrefix("recording/") }.map { String($0.text.dropFirst(10)) })
@@ -127,6 +137,7 @@ enum DeltaMerge {
         }
         for path in Set(files.keys).subtracting(used) { try put("file/" + path.text, fingerprint(files, [path]), [path]) }
         for key in Set(m.revisions.keys).subtracting(result.keys) {
+            if isTutorKey(key), files[tutorFile] == nil { continue }
             var revision = m.revisions[key]
             if key.text.hasPrefix(entityPrefix), files[conversationFile] == nil, let container = m.revisions[conversationRevision] {
                 revision = try DeltaFormat.join([revision!, container])
@@ -176,6 +187,7 @@ enum DeltaMerge {
         var selected: [WireKey: Group] = [:]
         var alternateTurns: [(ChatEntity, DeltaClock)] = []
         for key in Set(all.flatMap { $0.keys }).sorted() {
+            if isTutorKey(key) { continue }
             let candidates = all.compactMap { $0[key] }
             if key == conversationRevision {
                 selected[key] = Group(version: try DeltaFormat.join(candidates.map(\.version)), value: Data(), paths: [], image: 0)
@@ -240,6 +252,8 @@ enum DeltaMerge {
             }
             try aggregate(conversationFile, chatBytes(chat), semantic: true)
         }
+        let (tutorData, tutorVersions) = try mergeTutor(images, all)
+        if let tutorData { try aggregate(tutorFile, tutorData, semantic: true) }
         if images.contains(where: { $0.files[order] != nil }) || layout.order != Array(slots.indices) {
             try aggregate(order, DeltaJSON.obj([("version", .number("1")), ("slots", .array(layout.order.map { .number(String($0)) }))]).bytes)
         }
@@ -272,7 +286,7 @@ enum DeltaMerge {
         }
         let result = DeltaFormat.Manifest(id: layout.manifest.id, clock: try DeltaFormat.join(images.map { $0.manifest.clock }),
             files: files.map { DeltaFormat.FileRef(path: $0.key, ref: $0.value) }.sorted { $0.path < $1.path }, slots: slots,
-            revisions: selected.filter { !$0.key.text.hasPrefix("slot/") }.mapValues(\.version))
+            revisions: selected.filter { !$0.key.text.hasPrefix("slot/") }.mapValues(\.version).merging(tutorVersions) { _, b in b })
         return Result(manifest: result, bytes: bytes)
     }
 }

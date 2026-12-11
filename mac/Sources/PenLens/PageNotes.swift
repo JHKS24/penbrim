@@ -42,18 +42,76 @@ final class PageNotesLayer: NSView {
     }
 
     func add(slot: Int) {
+        guard let note = put(slot: slot, title: "", body: "") else { return }
+        open(note.id, focus: true)
+    }
+
+    @discardableResult
+    func tuck(slot: Int, title: String, body: String) -> PageNote? {
+        guard let note = put(slot: slot, title: title, body: body) else { return nil }
+        fold(note)
+        return note
+    }
+
+    private func put(slot: Int, title: String, body: String) -> PageNote? {
         flush()
         let taken = notes.filter { $0.slot == slot }.map(\.y)
         var y = 0.06
         while taken.contains(where: { abs($0 - y) < 0.05 }) && y < 0.94 { y += 0.06 }
         let note = PageNote(id: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), slot: slot, y: y,
-                            title: "", body: "", color: PageNotes.colors[notes.count % PageNotes.colors.count],
+                            title: title, body: body, color: PageNotes.colors[notes.count % PageNotes.colors.count],
                             updatedAt: Int64(Date().timeIntervalSince1970 * 1000))
-        guard host?.saveNotes(notes + [note]) == true else { return }
+        guard host?.saveNotes(notes + [note]) == true else { return nil }
         notes.append(note)
         rebuildTabs()
         place()
-        open(note.id, focus: true)
+        return note
+    }
+
+    private func fold(_ note: PageNote) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let tab = tabs[note.id], !tab.isHidden else { return }
+        let renderer = ImageRenderer(content: FoldPaper(note: note))
+        renderer.scale = window?.backingScaleFactor ?? 2
+        guard let image = renderer.nsImage else { return }
+        let margin: CGFloat = 10
+        let w = image.size.width, h = min(image.size.height, bounds.height - 2 * margin)
+        let x = bounds.width - tab.frame.maxX >= w + margin ? tab.frame.maxX + 6 : max(margin, tab.frame.minX - w - 6)
+        let y = min(max(margin, tab.frame.minY - 8), max(margin, bounds.height - h - margin))
+        let paper = NSImageView(image: image)
+        paper.imageScaling = .scaleAxesIndependently
+        paper.wantsLayer = true
+        paper.shadow = {
+            let s = NSShadow(); s.shadowColor = NSColor.black.withAlphaComponent(0.18); s.shadowBlurRadius = 10
+            s.shadowOffset = NSSize(width: 0, height: -4); return s
+        }()
+        paper.setAccessibilityElement(false)
+        paper.frame = CGRect(x: x, y: y + 6, width: w, height: h)
+        paper.alphaValue = 0
+        addSubview(paper)
+        tab.alphaValue = 0
+        Task { @MainActor in
+            await NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1)
+                paper.animator().alphaValue = 1
+                paper.animator().frame.origin.y = y
+            }
+            try? await Task.sleep(nanoseconds: 520_000_000)
+            let start = paper.frame
+            let steps = 18
+            for i in 1...steps {
+                let t = CGFloat(i) / CGFloat(steps)
+                let e = 1 - pow(1 - t, 3)
+                let end = tab.frame
+                paper.frame = CGRect(x: start.minX + (end.minX - start.minX) * e, y: start.minY + (end.minY - start.minY) * e,
+                                     width: start.width + (end.width - start.width) * e, height: start.height + (end.height - start.height) * e)
+                paper.alphaValue = t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4
+                tab.alphaValue = t < 0.6 ? 0 : (t - 0.6) / 0.4
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+            paper.removeFromSuperview()
+            tab.alphaValue = 1
+        }
     }
 
     func open(_ id: String, focus: Bool = false) {
@@ -318,6 +376,26 @@ final class NoteCardModel {
         return NSColor(ink: 0xFF00_0000 | v)
     }
     static func swiftColor(_ hex: String) -> Color { Color(nsColor: nsColor(hex)) }
+}
+
+private struct FoldPaper: View {
+    let note: PageNote
+    private static let ink = Color(nsColor: NSColor(ink: 0xFF1F_2330))
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !note.title.isEmpty {
+                Text(note.title).font(Font(TextFace.typing(15, bold: true))).lineLimit(1)
+            }
+            Text(note.body.trimmingCharacters(in: .whitespacesAndNewlines)).font(Font(TextFace.typing(14, bold: false)))
+                .lineSpacing(2).lineLimit(6)
+        }
+        .foregroundStyle(Self.ink)
+        .padding(EdgeInsets(top: 12, leading: 14, bottom: 14, trailing: 14))
+        .frame(width: PageNotesLayer.cardWidth, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(NoteCardModel.swiftColor(note.color)))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.black.opacity(0.14), lineWidth: 1))
+    }
 }
 
 struct NoteCard: View {

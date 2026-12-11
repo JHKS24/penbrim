@@ -388,9 +388,27 @@ open class MainActivity : Activity() {
         }
     }
 
+    private var pendingOne: ((Uri?) -> Unit)? = null
+
+    @Suppress("DEPRECATION")
+    fun openOne(types: Array<String>, done: (Uri?) -> Unit) {
+        pendingOne = done
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (types.size == 1) types[0] else "*/*"
+            if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types)
+        }, PICK_ONE)
+    }
+
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_ONE) {
+            val done = pendingOne ?: return
+            pendingOne = null
+            done(data?.data?.takeIf { resultCode == RESULT_OK })
+            return
+        }
         if (requestCode == DRIVE_AUTH) {
             val status = driveStatus ?: ::toast
             driveStatus = null
@@ -912,6 +930,8 @@ open class MainActivity : Activity() {
                 driveAccount(), ::driveAction, cloudState(), driveCrypto(), nextUpdater,
                 keptOnOpenAi = ::keepOnOpenAi,
                 keepOnOpenAi = { on -> credentials.setValue("chain.${Provider.OPENAI.name}", if (on) "server" else "local") },
+                openAiKeepLength = { kr.penlens.provider.AIConnections.openAIKeepLength(credentials) } to
+                    { value: String -> kr.penlens.provider.AIConnections.setOpenAIKeepLength(credentials, value) },
                 aiCache = ::aiCache to ::setAiCache,
                 driveOnly = driveOnlyCard(),
                 translation = ::deviceTranslator,
@@ -1756,6 +1776,8 @@ open class MainActivity : Activity() {
         }
         override fun suggestOn() = kr.penlens.provider.TaskModels.suggestOn(credentials)
         override fun setSuggestOn(on: Boolean) = kr.penlens.provider.TaskModels.setSuggestOn(credentials, on)
+        override fun nameOn() = kr.penlens.provider.TaskModels.nameOn(credentials)
+        override fun setNameOn(on: Boolean) = kr.penlens.provider.TaskModels.setNameOn(credentials, on)
         override fun tutorOn() = kr.penlens.provider.TaskModels.tutorOn(credentials)
         override fun setTutorOn(on: Boolean) {
             kr.penlens.provider.TaskModels.setTutorOn(credentials, on)
@@ -1926,6 +1948,44 @@ open class MainActivity : Activity() {
         return true
     }
 
+    private fun nameAfterAnswer(scope: String, thread: String, completed: String, answered: ApiConfig?) {
+        val chat = conversation.read(scope).conversations.firstOrNull { it.id == thread } ?: return
+        val turn = kr.penlens.context.ConversationNames.firstAnswer(chat, completed,
+            kr.penlens.provider.TaskModels.nameOn(credentials)) ?: return
+        val language = resources.configuration.locales[0].getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { "Korean" }
+        val choice = kr.penlens.provider.TaskModels.get(credentials, kr.penlens.provider.TaskModels.Task.NAME)
+        calls.execute {
+            val name = runCatching {
+                if (kr.penlens.tutor.TutorFake.on) return@runCatching kr.penlens.tutor.TutorFake.name(turn.question,
+                    resources.configuration.locales[0].language == "ko")
+                val config = if (choice?.provider != null) {
+                    val model = choice.model.ifBlank { modelName(choice.provider) }
+                    ApiConfig(choice.provider, auth(choice.provider), model,
+                        kr.penlens.provider.ConversationNaming.effort(choice.effort.ifBlank { "auto" }, emptyList()), pinned = true)
+                } else answered?.copy(effort = kr.penlens.provider.ConversationNaming.effort(null,
+                    ModelApi.efforts(answered.provider, answered.model)), pinned = true) ?: return@runCatching null
+                ModelApi.nameConversation(config, turn.question, turn.answer, language)
+            }.getOrNull() ?: return@execute
+            runOnUiThread {
+                runCatching {
+                    conversation.renameStock(scope, thread, name)
+                    windows.forEach { screen ->
+                        screen.active?.reloadConversation()
+                        screen.contextChats.filterValues { it == scope }.keys.toList().forEach { it.reload() }
+                    }
+                }
+            }
+        }
+    }
+
+    private val tutorLogs by lazy { kr.penlens.tutor.TutorLogStore(java.io.File(filesDir, "documents")) { id, keep ->
+        if (keep) conversation.keepHeldTutorTurns(id) else conversation.dropHeldTutorTurns(id)
+    } }
+    private val lectureTexts by lazy { kr.penlens.tutor.LectureTextStore(java.io.File(filesDir, "documents")) }
+
+    private fun pointProvider(): Provider? =
+        kr.penlens.provider.TaskModels.get(credentials, kr.penlens.provider.TaskModels.Task.TUTOR_POINT)?.provider?.takeIf(::hasProvider)
+
     private fun tutorProvider(): Provider? {
         val panel = getSharedPreferences("penlens-ai-panel", MODE_PRIVATE).getString("provider", null)
         return kr.penlens.provider.TaskModels.get(credentials, kr.penlens.provider.TaskModels.Task.TUTOR)?.provider?.takeIf(::hasProvider)
@@ -1950,23 +2010,39 @@ open class MainActivity : Activity() {
             if (!fake && provider == null) { fail(getString(R.string.tutor_no_ai)); return }
             val config = if (provider == null) null else runCatching { configFor(kr.penlens.provider.TaskModels.Task.TUTOR, provider) }
                 .getOrElse { fail(apiStatus(it)); return }
-            val by = if (provider == null || config == null) getString(R.string.tutor_fake_by)
-                else if (provider == Provider.COMPATIBLE) config.model else "${NoteChatPanel.shortName(provider)}: ${config.model}"
             val trashed = storage.trashed()
-            val memory = kr.penlens.tutor.TutorMemory.gather(conversation.noteMemos { it !in trashed }, ask.folder)
+            val ids = storage.notebooks().map { it.id }.filterNot { it in trashed }
+            val memory = kr.penlens.tutor.TutorMemory.gather(conversation.noteMemos { it !in trashed }, ask.folder,
+                memory = tutorLogs.memoryEverywhere(ids))
+            val note = book()
+            val selected = conversation.noteSession("note:${note.id}")
+            val scope = conversation.noteOwner("note:${note.id}")
+            val thread = selected.active
+            val kept = tutorLogs.read(note.id).keep == true
             val main = android.os.Handler(android.os.Looper.getMainLooper())
             var whole = ""
-            sendWithContext(conversation.noteOwner("note:${book().id}"), provider ?: Provider.CHATGPT, ask.question,
+            sendWithContext(scope, provider ?: Provider.CHATGPT, ask.question,
                 ask.picture.takeIf { ask.sees }, ask.anchors.describe(picture = ask.sees), webSearch = false,
-                pageSlot = ask.slot, sourceNoteId = book().id, stop = ask.stop, byLabel = by,
+                chatId = thread, pdfOf = note.takeIf { provider != Provider.COMPATIBLE && getSharedPreferences("penlens-ai-panel", MODE_PRIVATE).getBoolean("share-pdf", true) },
+                turnId = ask.sessionId, pageSlot = ask.slot, sourceNoteId = note.id, stop = ask.stop,
+                tutorKind = ask.kind, tutorSessionId = ask.sessionId, holdTutorFor = note.id.takeUnless { kept },
+                namingSource = config,
+                byLabel = if (config == null) getString(R.string.tutor_fake_by) else if (provider == Provider.COMPATIBLE) config.model else "${NoteChatPanel.shortName(config.provider)}: ${config.model}",
                 ask = { request ->
-                    val tutorRequest = request.copy(instruction = ModelApi.TUTOR_INSTRUCTION,
+                    val log = tutorLogs.read(note.id)
+                    val earlier = if (log.keep == true) kr.penlens.tutor.TutorLogStore.contextFor(log, ask.slot,
+                        excludingSessionIds = request.history.mapNotNull { it.tutorSessionId }.toSet()) else ""
+                    val tutorRequest = request.copy(tutorDirections = ModelApi.TUTOR_INSTRUCTION,
+                        allowServerStore = kept && request.allowServerStore,
+                        context = listOfNotNull(request.context, ask.extra.takeIf { it.isNotBlank() },
+                            earlier.takeIf { it.isNotBlank() }?.let { "Earlier tutoring on this note:\n$it" }).joinToString("\n\n"),
                         memos = listOf(request.memos, memory).filter { it.isNotBlank() }.joinToString("\n\n"),
                         onPartial = { text ->
                             main.post { raw(text) }
                             request.onPartial?.invoke(kr.penlens.tutor.TutorScript.plain(text, finished = false))
                         })
-                    val answer = if (config == null) fakeTutorAnswer(ask, tutorRequest) else ModelApi.converse(config, tutorRequest)
+                    val answer = if (config == null) fakeTutorAnswer(ask, tutorRequest) else
+                        kr.penlens.provider.OpenAIChatThreads.converse(config, tutorRequest, credentials, conversation, scope, thread)
                     whole = answer.paragraphs.joinToString("\n\n")
                     answer.copy(paragraphs = listOf(kr.penlens.tutor.TutorScript.plain(whole)))
                 }) { result ->
@@ -1974,6 +2050,28 @@ open class MainActivity : Activity() {
                 done(result.fold({ Result.success(whole) }, { Result.failure(it) }))
             }
         }
+
+        override fun by(): String {
+            val provider = tutorProvider() ?: return getString(R.string.tutor_fake_by)
+            val config = runCatching { configFor(kr.penlens.provider.TaskModels.Task.TUTOR, provider) }.getOrNull() ?: return ""
+            return if (provider == Provider.COMPATIBLE) config.model else "${NoteChatPanel.shortName(provider)}: ${config.model}"
+        }
+
+        override fun locates(): Boolean = pointProvider() != null
+
+        override fun locate(pictureJpeg: String, area: String, said: String, done: (String?) -> Unit) {
+            val provider = pointProvider() ?: run { done(null); return }
+            val config = runCatching { configFor(kr.penlens.provider.TaskModels.Task.TUTOR_POINT, provider) }.getOrNull() ?: run { done(null); return }
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            calls.execute {
+                val answer = runCatching { ModelApi.locate(config, pictureJpeg, area, said) }.getOrNull()
+                main.post { done(answer) }
+            }
+        }
+
+        override fun sealed(): Boolean? = kr.penlens.sync.SyncConnection(this@MainActivity).driveSealed()
+        override fun logs() = tutorLogs
+        override fun lectures() = lectureTexts
     }
 
     private fun fakeTutorAnswer(ask: TutorAsk, request: ChatRequest): ChatAnswer {
@@ -2055,8 +2153,10 @@ open class MainActivity : Activity() {
                                 pageSlot: Int? = null, replyTo: String? = null, revisionOf: String? = null, sourceNoteId: String? = null,
                                 stop: java.util.concurrent.CompletableFuture<Unit>? = null,
                                 attachments: List<ChatAttachment> = emptyList(),
-                                ask: (ChatRequest) -> ChatAnswer = { ModelApi.converse(apiConfig(provider), it) },
+                                ask: ((ChatRequest) -> ChatAnswer)? = null,
                                 byLabel: String? = null,
+                                tutorKind: String? = null, tutorSessionId: String? = null, holdTutorFor: String? = null,
+                                namingSource: ApiConfig? = null,
                                 done: (Result<List<String>>) -> Unit) {
         if (prompt.length > ConversationStore.QUESTION_LIMIT) {
             done(Result.failure(ApiProblem(this@MainActivity.getString(R.string.label_questions_can_contain_up_to_5_000_characters), code = "question_too_long")))
@@ -2065,7 +2165,7 @@ open class MainActivity : Activity() {
         if (provider == Provider.COMPATIBLE && !askedLocalNetwork && !localNetworkAllowed() && onLocalNetwork(modelName(provider))) {
             withLocalNetwork(true) {
                 sendWithContext(scope, provider, prompt, snapshot, recognized, webSearch, includeReferences, chatId, pdfOf, again,
-                    turnId, pageSlot, replyTo, revisionOf, sourceNoteId, stop, attachments, ask, byLabel, done)
+                    turnId, pageSlot, replyTo, revisionOf, sourceNoteId, stop, attachments, ask, byLabel, tutorKind, tutorSessionId, holdTutorFor, namingSource, done)
             }
             return
         }
@@ -2098,13 +2198,14 @@ open class MainActivity : Activity() {
         }
         val keptContext = listOfNotNull(attachedNote, context).joinToString("\n\n").take(ConversationStore.CONTEXT_LIMIT)
         try {
-            conversation.begin(scope, thread, Turn(prompt, "", keptContext, by = by, id = turnId,
-                pageSlot = pageSlot ?: original?.pageSlot, sourceNoteId = sourceNoteId ?: original?.sourceNoteId, replyTo = replyTo ?: history.lastOrNull()?.id, revisionOf = original?.id))
+            conversation.begin(scope, thread, Turn(prompt, "", if (tutorKind == null) keptContext else "", by = by, id = turnId,
+                pageSlot = pageSlot ?: original?.pageSlot, sourceNoteId = sourceNoteId ?: original?.sourceNoteId, replyTo = replyTo ?: history.lastOrNull()?.id, revisionOf = original?.id, tutorKind = tutorKind, tutorSessionId = tutorSessionId), holdFor = holdTutorFor)
         } catch (e: IllegalStateException) {
             done(Result.failure(e))
             return
         }
         calls.execute {
+            var answeredConfig = namingSource
             var receivedPartial = false
             val result = runCatching {
                 val pdf = pdfOf?.let { notePdf(it, provider, cacheKey(scope, thread).takeIf { cache }, history.isNotEmpty()) }
@@ -2112,13 +2213,19 @@ open class MainActivity : Activity() {
                 if (stop?.isDone == true) throw java.util.concurrent.CancellationException()
                 val last = history.lastOrNull()
                 val previous = last?.chain?.takeIf { keep && chat.includePriorTurns && it.isNotEmpty() && last.pdf == pdf?.chat?.digest.orEmpty() }
-                val answer = ask(ChatRequest(
+                val send = ask ?: { request: ChatRequest ->
+                    val config = apiConfig(provider)
+                    answeredConfig = config
+                    kr.penlens.provider.OpenAIChatThreads.converse(config, request, credentials, conversation, scope, thread)
+                }
+                val answer = send(ChatRequest(
                     question = prompt, context = keptContext.ifEmpty { null }, memos = memos,
                     imageJpeg = snapshot?.let(ModelApi::jpeg),
-                    history = history.map { ChatTurn(it.question, it.context, it.answer) },
+                    history = history.map { ChatTurn(it.question, it.context, it.answer, it.tutorSessionId) },
                     pdf = pdf?.chat, pictures = attached.pictures, files = attached.files, texts = attached.texts,
                     webSearch = webSearch, cacheKey = cacheKey(scope, thread), promptCache = cache,
-                    keepOnServer = keep, previous = previous, stop = stop, onPartial = { partial ->
+                    keepOnServer = keep, previous = previous, stop = stop,
+                    allowServerStore = holdTutorFor == null && !conversation.hasHeldTutorTurns(scope, thread), onPartial = { partial ->
                         receivedPartial = true
                         conversation.answer(scope, thread, turnId, partial, "", "", status = "pending")
                     }))
@@ -2129,8 +2236,10 @@ open class MainActivity : Activity() {
                 fun saveResult() {
                     result.fold({ (answer, pdf) ->
                         conversation.answer(scope, thread, turnId, answer.paragraphs.joinToString("\n\n"),
-                            answer.responseId.orEmpty(), if (answer.responseId != null) pdf?.chat?.digest.orEmpty() else "",
+                            answer.responseId.orEmpty(), answer.materialDigest ?: if (answer.responseId != null) pdf?.chat?.digest.orEmpty() else "",
                             status = if (answer.truncated) "interrupted" else "complete", usage = answer.usage)
+                        val named = answeredConfig?.let { it.copy(model = answer.model ?: it.model) }
+                        if (named != null || kr.penlens.tutor.TutorFake.on) runCatching { nameAfterAnswer(scope, thread, turnId, named) }
                     }, { cause ->
                         val interrupted = stop?.isDone == true ||
                             if (cause is ApiProblem) cause.code in setOf("stream_interrupted", "response.incomplete")
@@ -2238,6 +2347,8 @@ open class MainActivity : Activity() {
     private fun artifactChat(item: Artifact, capture: () -> Bitmap?, close: () -> Unit): android.view.View =
         contextChat("artifact:${item.id}", close, capture).make()
 
+    private val contextChats = java.util.WeakHashMap<NoteChatPanel, String>()
+
     private fun contextChat(scope: String, close: () -> Unit, capture: (() -> Bitmap?)? = null): NoteChatPanel =
         NoteChatPanel(ui, ::hasProvider, { ModelApi.supportsWebSearch(it, modelName(it)) },
             { conversation.read(scope) }, { getString(R.string.chat_visible_screen) }, { false },
@@ -2256,14 +2367,15 @@ open class MainActivity : Activity() {
             }, close, { close(); openSettings() }, { selected -> showSessions(scope, selected) }, { scope },
             { newSession(scope) }, allowRegion = false,
             offerScreen = capture != null, openOrigin = ::openChatOrigin, models = modelChoice, threads = chatThreads { scope },
-            ai = chatTools { scope })
+            ai = chatTools { scope }).also { contextChats[it] = scope }
 
     internal fun chatTools(scope: () -> String) = NoteChatPanel.Tools(
         attach = ::pickAttachments,
         compact = { provider, thread, done -> compactConversation(scope(), provider, thread, done) },
         contextWindow = { provider -> ModelApi.contextWindow(provider, modelName(provider)) },
         suggest = ::suggestQuestions,
-        suggestOn = { kr.penlens.provider.TaskModels.suggestOn(credentials) })
+        suggestOn = { kr.penlens.provider.TaskModels.suggestOn(credentials) },
+        setSuggestOn = { kr.penlens.provider.TaskModels.setSuggestOn(credentials, it) })
 
     private fun chatThreads(scope: () -> String) = NoteChatPanel.Threads(
         add = { name -> conversation.addThread(scope(), name) },
@@ -2734,6 +2846,7 @@ open class MainActivity : Activity() {
 
     override fun onDestroy() {
         val closing = windowNote
+        closing?.let { conversation.dropHeldTutorTurns(it) }
         if (recordingOn) finishRecording()
         afterMicrophone = null
         if (RecordingService.onStopRequest === stopFromNotification) RecordingService.onStopRequest = null
@@ -2830,6 +2943,7 @@ open class MainActivity : Activity() {
     }
 
     private fun openEditor(notebook: Notebook) {
+        active?.editor?.notebook?.id?.takeIf { it != notebook.id }?.let { conversation.dropHeldTutorTurns(it) }
         openingNote = null
         if (documentWindow) setTaskDescription(android.app.ActivityManager.TaskDescription.Builder().setLabel(notebook.name).build())
         val session = library.open(notebook)
@@ -3053,6 +3167,7 @@ open class MainActivity : Activity() {
 
     private fun closeEditor() {
         val closing = windowNote
+        closing?.let { conversation.dropHeldTutorTurns(it) }
         openingNote = null
         afterMicrophone = null
         noteArtifacts?.close()
@@ -3600,6 +3715,7 @@ open class MainActivity : Activity() {
         private const val IMPORT_FOLDER = 29
         private const val AI_PICTURES = 30
         private const val AI_FILES = 31
+        private const val PICK_ONE = 32
         private val ARTIFACT_TYPES = setOf("text/html", "image/svg+xml", "application/zip", "application/x-zip-compressed")
         private const val IMPORT_SAMSUNG = 26
         private val SAMSUNG_TYPES = setOf("application/sdoc", "application/sdocx", "application/vnd.samsung.sdocx")

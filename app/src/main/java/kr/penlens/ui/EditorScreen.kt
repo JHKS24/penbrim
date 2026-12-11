@@ -254,6 +254,8 @@ internal class EditorScreen(
             val moved = slot != visibleSlot
             visibleSlot = slot; updatePill()
             if (moved && chatOpen) chatPanel.pageChanged()
+            if (moved && translationOpen) paintTranslationCard()
+            if (moved && tutorLazy.isInitialized()) tutorLayer.pagesInView(paper.visibleSlots())
         }
         override fun pageFocused(slot: Int) = focused(slot)
         override fun zoomChanged(zoom: Float) = flashZoom(zoom)
@@ -517,7 +519,7 @@ internal class EditorScreen(
         } else null
         if (side != null) tools = side
         if (dock == Dock.LEFT && side != null) add(left, side, WRAP, FILL)
-        val frame = FrameLayout(context).apply { setBackgroundColor(Palette.canvas) }
+        val frame = WritingFrame(context).apply { setBackgroundColor(Palette.canvas) }
         noteFrame = frame
         frame.addView(canvas(), FrameLayout.LayoutParams(FILL, FILL))
         (textLayer.parent as? ViewGroup)?.removeView(textLayer)
@@ -549,17 +551,7 @@ internal class EditorScreen(
         }
         frame.addView(noticeBar, FrameLayout.LayoutParams(WRAP, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(80) })
         dictation?.let { live ->
-            val widest = dp(DICTATION_WIDTH)
-            val capped = object : FrameLayout(frame.context) {
-                override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-                    val width = View.MeasureSpec.getSize(widthSpec)
-                    super.onMeasure(if (width > widest) View.MeasureSpec.makeMeasureSpec(widest, View.MeasureSpec.EXACTLY) else widthSpec, heightSpec)
-                }
-            }
-            capped.addView(dictationStrip(), FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, WRAP))
-            frame.addView(capped, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = dp(60); leftMargin = dp(16); rightMargin = dp(16)
-            })
+            frame.addView(dictationStrip(), FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
             live.onChange = { if (!isDisposed) paintDictation() }
             live.hints = { hintWords }
             paintDictation()
@@ -576,8 +568,17 @@ internal class EditorScreen(
         if (fullScreen && (readMode || editor.tool == Tool.TEXT || ToolItem.FULLSCREEN !in toolbarPrefs.items)) frame.addView(icon(R.drawable.ic_minimize_2, context.getString(R.string.editor_fullscreen_exit)) { fullScreen = false; redraw() }.apply {
             background = shape(Palette.glass(0xF2), 22, Palette.border); elevation = dp(4).toFloat()
         }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { topMargin = dp(12); rightMargin = dp(12) })
+        (translationCard.parent as? ViewGroup)?.removeView(translationCard)
+        if (translationOpen && translateMode) {
+            frame.addView(translationCard, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
+            translationCard.paint()
+            paintTranslationCard()
+        }
         if (tutorLazy.isInitialized()) (tutorLayer.parent as? ViewGroup)?.removeView(tutorLayer)
-        if (tutor?.on() == true) frame.addView(tutorLayer, FrameLayout.LayoutParams(FILL, FILL))
+        if (tutor?.on() == true) {
+            frame.addView(tutorLayer, FrameLayout.LayoutParams(FILL, FILL))
+            tutorLog().let { if (it.sessions.any { s -> s.pinned }) tutorLayer.post { if (!isDisposed) tutorLayer.pagesInView(paper.visibleSlots()) } }
+        }
         if (dock == Dock.FLOAT) {
             val floating = floatingBar(frame)
             frame.addView(floating, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
@@ -874,7 +875,6 @@ internal class EditorScreen(
 
     private fun recordingMemo() {
         if (isDisposed || typing) return
-        if (readMode) { toast(context.getString(R.string.ui_turn_off_read_mode_to_add_a_memo)); return }
         val since = recordingSince() ?: return
         val at = SystemClock.elapsedRealtime() - since
         val stamp = kr.penlens.assist.CatchUp.clock(at)
@@ -902,7 +902,7 @@ internal class EditorScreen(
         }
         ui.add(form, entry, FILL, WRAP)
         val dialog = PenDialog.Builder(context).setTitle(context.getString(R.string.rec_memo_title)).setView(form)
-            .setNegativeButton(context.getString(R.string.c_cancel), null).setPositiveButton(context.getString(R.string.rec_memo_put), null).create()
+            .setNegativeButton(context.getString(R.string.c_cancel), null).setPositiveButton(context.getString(R.string.memo2_put), null).create()
         dialog.setOnDismissListener { typing = false }
         typing = true
         dialog.show()
@@ -911,16 +911,14 @@ internal class EditorScreen(
         dialog.getButton(PenDialog.BUTTON_POSITIVE).setOnClickListener {
             val body = entry.text.toString().replace("\r\n", "\n").replace('\r', '\n').trim()
             if (body.isEmpty() && label == null) { entry.error = context.getString(R.string.label_enter_a_memo_or_choose_a_tag); return@setOnClickListener }
-            val head = "[$stamp" + (label?.let { " $it" } ?: "") + "]"
-            putMemo(slot, if (body.isEmpty()) head else "$head\n$body", width = .45f) { placed ->
-                dialog.dismiss()
-                markRecording(slot, Point(placed.left, placed.top))
-            }
+            val note = notesLayer.tuck(slot, stamp + (label?.let { " $it" } ?: ""), body) ?: return@setOnClickListener
+            dialog.dismiss()
+            markRecording(slot, tabPoint(note))
         }
     }
 
     private fun missedMemo(answer: String, question: String) {
-        if (readMode || isDisposed) { if (readMode) toast(context.getString(R.string.ui_turn_off_read_mode_to_insert_this)); return }
+        if (isDisposed) return
         val body = kr.penlens.assist.CatchUp.missed(answer)
         if (body.isBlank()) { toast(context.getString(R.string.ui_could_not_find_content_to_insert_from_the_reply)); return }
         val from = Regex("필기가 멈춘 ([0-9:]+)").find(question)?.groupValues?.get(1)
@@ -931,8 +929,12 @@ internal class EditorScreen(
             else -> ""
         }
         val slot = slotInView()
-        putMemo(slot, "[AI 놓친 부분$span]\n$body", width = .6f) { toast(context.getString(R.string.note_memo_page, displayNumber(slot))) }
+        if (notesLayer.tuck(slot, "AI 놓친 부분$span", body) != null) toast(context.getString(R.string.note_memo_page, displayNumber(slot)))
     }
+
+    private fun tabPoint(note: kr.penlens.storage.PageNote): Point =
+        notesLayer.tabCenters(note.slot).firstOrNull { it.first == note.id }?.second
+            ?.let { Point(it.x.coerceIn(0f, 1f), it.y) } ?: Point(1f, note.y)
 
     private fun putMemo(slot: Int, value: String, width: Float, done: (Region) -> Unit) {
         val text = value.take(TypedBlock.MAX_TEXT_POINTS)
@@ -979,47 +981,56 @@ internal class EditorScreen(
     private fun Region.overlaps(other: Region) =
         left < other.right && other.left < right && top < other.bottom && other.top < bottom
 
-    private var dictationBox: LinearLayout? = null
+    private var dictationBox: FloatCard? = null
     private var dictationDot: View? = null
     private var dictationStatus: TextView? = null
     private var dictationLanguage: android.widget.Button? = null
     private var dictationPut: android.widget.Button? = null
+    private var dictationPin: View? = null
     private var dictationScroll: android.widget.ScrollView? = null
     private var dictationText: TextView? = null
     private var hintWords: List<String> = emptyList()
 
     private fun dictationStrip(): View = with(ui) {
-        val box = stack().apply {
-            background = shape(Palette.glass(0xFA), 16, Palette.border); elevation = dp(6).toFloat()
-            pad(this, 14, 2, 2, 8); visibility = View.GONE
-        }
-        val top = row().apply { gravity = Gravity.CENTER_VERTICAL }
+        val card = FloatCard(ui, "dictation", startWidth = DICTATION_WIDTH, minWidth = 300, maxShare = .45f).apply { visibility = View.GONE }
         val dot = View(context).apply { background = shape(Palette.danger, 4) }
-        add(top, dot, 8, 8, right = 8)
-        val status = text(context.getString(R.string.dict_listening), 13, Palette.ink, true).apply { gravity = Gravity.CENTER_VERTICAL }
-        add(top, status, WRAP, 40)
+        card.header.addView(dot, 0, LinearLayout.LayoutParams(dp(8), dp(8)).apply { rightMargin = dp(8) })
+        card.title.text = context.getString(R.string.dict_listening)
+        card.title.setTextColor(Palette.ink)
         val language = button("", R.drawable.ic_languages, "plain", 13) {}.apply {
             setTextColor(Palette.muted); compoundDrawablesRelative[0]?.setTint(Palette.muted)
         }
         language.setOnClickListener { dictationMenu(language) }
-        add(top, language, WRAP, 40, left = 6)
-        add(top, View(context), 0, 1, 1f)
+        add(card.actions, language, WRAP, 40, right = 2)
         val put = button(context.getString(R.string.rec_memo_put), R.drawable.ic_text_box, "active", 13,
             description = context.getString(R.string.ui_add_dictated_text_to_this_page_as_a_text_box)) { insertDictation() }
-        add(top, put, WRAP, 40)
-        add(top, icon(R.drawable.ic_x, context.getString(R.string.dict_off)) { closeDictation() }, 48, 48)
-        add(box, top, FILL, WRAP)
+        add(card.actions, put, WRAP, 36, right = 2)
+        val pin = icon(R.drawable.ic_sticky_note, context.getString(R.string.float_pin_dictation), tint = Palette.muted) { pinDictation() }
+        add(card.actions, pin, 40, 40)
+        card.closable(context.getString(R.string.dict_off)) { closeDictation() }
         val body = TextView(context).apply {
             textSize = 16f; setTextColor(Palette.ink); setLineSpacing(dp(3).toFloat(), 1f)
             lineBreakWordStyle = android.graphics.text.LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE
             setTextIsSelectable(false)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            minHeight = dp(DICTATION_LINES_DP)
         }
         val scroll = android.widget.ScrollView(context).apply { isVerticalScrollBarEnabled = false; addView(body) }
-        add(box, scroll, FILL, DICTATION_LINES_DP, right = 12)
-        dictationBox = box; dictationDot = dot; dictationStatus = status; dictationLanguage = language
-        dictationPut = put; dictationScroll = scroll; dictationText = body
-        box
+        pad(scroll, 16, 2, 16, 12)
+        card.body.addView(scroll, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        dictationBox = card; dictationDot = dot; dictationStatus = card.title; dictationLanguage = language
+        dictationPut = put; dictationPin = pin; dictationScroll = scroll; dictationText = body
+        card
+    }
+
+    private fun pinDictation() {
+        val live = dictation ?: return
+        val words = (live.unkept().trim() + " " + live.partial.trim()).trim()
+        if (words.isEmpty()) { toast(context.getString(R.string.dict_empty)); return }
+        val slot = if (visibleSlot >= 0) visibleSlot else notebook.page
+        val stamp = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+        if (notesLayer.tuck(slot, context.getString(R.string.float_pin_dictation_title, stamp), words) != null)
+            toast(context.getString(R.string.float_pinned, displayNumber(slot)))
     }
 
     private fun paintDictation() {
@@ -1028,7 +1039,7 @@ internal class EditorScreen(
         val on = live.running(LiveListening.Use.DICTATION)
         box.visibility = if (on) View.VISIBLE else View.GONE
         (noticeBar?.layoutParams as? FrameLayout.LayoutParams)?.let { params ->
-            val lift = if (on) ui.dp(60 + 12) + box.height.coerceAtLeast(ui.dp(120)) else ui.dp(80)
+            val lift = if (on && !box.placed) ui.dp(60 + 12) + box.height.coerceAtLeast(ui.dp(120)) else ui.dp(80)
             if (params.bottomMargin != lift) { params.bottomMargin = lift; noticeBar?.layoutParams = params }
         }
         if (!on) return
@@ -1050,6 +1061,9 @@ internal class EditorScreen(
         val canPut = waiting.isNotBlank() && !readMode
         dictationPut?.isEnabled = canPut
         dictationPut?.alpha = if (canPut) 1f else .45f
+        val canPin = waiting.isNotBlank() || live.partial.isNotBlank()
+        dictationPin?.isEnabled = canPin
+        dictationPin?.alpha = if (canPin) 1f else .45f
         dictationPut?.contentDescription = if (readMode) context.getString(R.string.ui_turn_off_read_mode_to_insert_text) else context.getString(R.string.ui_add_dictated_text_to_this_page_as_a_text_box)
         val shown = android.text.SpannableStringBuilder()
         if (waiting.isNotBlank()) shown.append(waiting)
@@ -2592,8 +2606,47 @@ internal class EditorScreen(
                 if (shared || notebook.folder.isBlank()) kr.penlens.tutor.TutorMemory.Tag.Shared
                 else kr.penlens.tutor.TutorMemory.Tag.Topic(notebook.folder), text))
             override fun topic(): String = notebook.folder
+            override fun darkPage(): Boolean = kr.penlens.render.NoteColors.screen
+            override fun keeps(): Boolean? = tutorLog().keep
+            override fun setKeeps(keep: Boolean) {
+                runCatching { tutor?.logs()?.choose(notebook.id, keep) }.onFailure { toast(it.message.orEmpty()) }
+                tutorLogCache = null
+            }
+            override fun sealed(): Boolean? = tutor?.sealed()
+            override fun finished(record: TutorRecord, pin: Boolean) {
+                val logs = tutor?.logs() ?: return
+                if (tutorLog().keep != true) return
+                val session = kr.penlens.tutor.TutorSession(record.id, record.at, record.slot, displayNumber(record.slot),
+                    record.kind.name.lowercase(), record.question, tutor?.by().orEmpty(), record.raw,
+                    record.steps.map { (region, mark) -> kr.penlens.tutor.TutorLogStep(region, mark?.name?.lowercase() ?: "none") }, pin)
+                runCatching { logs.append(notebook.id, session) }.onFailure { toast(it.message.orEmpty()) }
+                tutorLogCache = null
+            }
+            override fun pinned(slot: Int): List<TutorRecord> = tutorLog().sessions.filter { it.pinned && it.slot == slot }.map { s ->
+                TutorRecord(s.id, s.at, s.slot, TutorLayer.Kind.entries.firstOrNull { it.name.lowercase() == s.kind } ?: TutorLayer.Kind.EXPLAIN,
+                    s.question, s.raw, s.steps.map { st -> st.region to TutorPointer.Mark.entries.firstOrNull { it.name.lowercase() == st.mark } }, true)
+            }
+            override fun unpin(record: TutorRecord) {
+                runCatching { tutor?.logs()?.pin(notebook.id, record.id, false) }
+                tutorLogCache = null
+            }
+            override fun locate(slot: Int, area: Region, from: String, to: String, said: String, found: (Region) -> Unit) {
+                val input = tutorLocateInput?.takeIf { it.slot == slot } ?: return
+                tutor?.locate(input.jpeg, if (from == to) "G:$from" else "G:$from-$to", said) { answer ->
+                    if (answer == null || isDisposed) return@locate
+                    kr.penlens.tutor.TutorLocate.box(answer, input.picture, input.band, input.page, input.grid, from, to)?.let(found)
+                }
+            }
         })
     }
+
+    private var tutorLogCache: kr.penlens.tutor.TutorLog? = null
+    private fun tutorLog(): kr.penlens.tutor.TutorLog = tutorLogCache
+        ?: (runCatching { tutor?.logs()?.read(notebook.id) }.getOrNull() ?: kr.penlens.tutor.TutorLog()).also { tutorLogCache = it }
+
+    private class LocateInput(val slot: Int, val jpeg: String, val picture: kr.penlens.tutor.Size, val band: Int,
+                              val page: kr.penlens.tutor.Size, val grid: kr.penlens.tutor.Grid)
+    private var tutorLocateInput: LocateInput? = null
     private val tutorLayer by tutorLazy
     private var tutorStop: java.util.concurrent.CompletableFuture<Unit>? = null
     private var tutorToken: Any? = null
@@ -2625,7 +2678,11 @@ internal class EditorScreen(
                 val anchors = kr.penlens.tutor.PageAnchors(number, kr.penlens.tutor.TutorAnchors.printed(lines), written,
                     kr.penlens.tutor.Grid.forAspect(aspect))
                 val crop = paper.crop(wholePage, slot = slot)
+                val band = kr.penlens.tutor.TutorPicture.band(crop)
+                val pageSize = kr.penlens.tutor.Size(crop.width, crop.height)
                 val picture = try { kr.penlens.tutor.TutorPicture.mark(crop, anchors) } finally { crop.recycle() }
+                tutorLocateInput = if (sees && host.locates()) LocateInput(slot, kr.penlens.provider.ModelApi.jpeg(picture),
+                    kr.penlens.tutor.Size(picture.width, picture.height), band, pageSize, anchors.grid) else null
                 val question = when (kind) {
                     TutorLayer.Kind.EXPLAIN -> context.getString(R.string.tutor_q_explain, number)
                     TutorLayer.Kind.CHECK -> context.getString(R.string.tutor_q_check, number)
@@ -2637,8 +2694,8 @@ internal class EditorScreen(
                     context.getString(R.string.tutor_grid_only).takeIf { book.kind == Kind.PDF && anchors.printed.isEmpty() },
                     context.getString(R.string.tutor_no_picture).takeIf { !sees },
                 ).joinToString("\n").ifEmpty { null }
-                tutorLayer.begin(slot, anchors, notice)
-                host.ask(TutorAsk(question, picture, anchors, slot, book.folder, sees, stop),
+                tutorLayer.begin(slot, anchors, notice, kind, question)
+                host.ask(TutorAsk(question, picture, anchors, slot, book.folder, sees, stop, tutorExtra(slot, lines), kind.name.lowercase(), tutorLayer.sessionId),
                     { raw -> if (alive()) tutorLayer.receive(raw) }) { result ->
                     if (tutorStop === stop) tutorStop = null
                     if (!alive()) return@ask
@@ -2648,6 +2705,17 @@ internal class EditorScreen(
             }
             if (ok && book.kind == Kind.PDF) pdf.textLines(book.id, slot) { lines -> go(lines) } else go(emptyList())
         }
+    }
+
+    private fun tutorExtra(slot: Int, lines: List<Pair<String, Region>>): String {
+        val host = tutor ?: return ""
+        val pageText = (lines.map { it.first } + textOnPage(slot).getOrDefault(emptyList()).map { it.text }).joinToString("\n")
+        val lectures = runCatching { host.lectures().list(notebook.id) }.getOrDefault(emptyList())
+        val passages = if (lectures.isEmpty()) "" else kr.penlens.tutor.LectureText.passagesFor(pageText, lectures)
+        return listOf(
+            kr.penlens.tutor.TutorPrefs.pictureLine(TutorChoices.picture(context)),
+            passages.takeIf { it.isNotBlank() }?.let { "Lecture transcript passages for this page:\n$it" }.orEmpty(),
+        ).filter { it.isNotBlank() }.joinToString("\n\n")
     }
 
     private fun findTutorQuote(slot: Int, line: Region, quote: String, found: (Region?) -> Unit) {
@@ -2912,10 +2980,9 @@ internal class EditorScreen(
             listOfNotNull(
                 MenuEntry(context.getString(R.string.ai_menu_translate), R.drawable.ic_languages, checked = translateMode) { toggleTranslate() },
                 if (translateMode) MenuEntry(context.getString(R.string.ai_menu_translation_text), R.drawable.ic_file_text) {
-                    translated[notebook.page]?.takeIf { it.isNotEmpty() }?.let {
-                        showOverlayText(it, context.getString(R.string.label_translation_of_page, displayNumber(notebook.page)), google = notebook.page in googleTranslated)
-                    }
-                        ?: toast(context.getString(R.string.ui_no_translation_for_this_page_yet))
+                    val slot = if (visibleSlot >= 0) visibleSlot else notebook.page
+                    if (translated[slot].isNullOrEmpty()) toast(context.getString(R.string.ui_no_translation_for_this_page_yet))
+                    else { translationOpen = true; paintTranslationCard() }
                 } else null,
             ),
             listOf(
@@ -2923,7 +2990,63 @@ internal class EditorScreen(
                 MenuEntry(context.getString(R.string.ai_menu_ocr), R.drawable.ic_scan_line, enabled = !ocrBusy) { recognizeRegion(wholePage) },
                 MenuEntry(context.getString(R.string.ai_menu_assist), if (AiMark.toolbarOnly) 0 else R.drawable.ic_wand_sparkles) { openNoteAssist() },
             ),
+            listOf(MenuEntry(context.getString(R.string.lecture_text_menu), R.drawable.ic_captions) { lectureTexts() }),
         ), width = 288)
+    }
+
+    private fun lectureTexts() {
+        val store = tutor?.lectures() ?: return
+        val files = runCatching { store.list(notebook.id) }.getOrDefault(emptyList())
+        val box = ui.stack()
+        lateinit var dialog: PenDialog
+        if (files.isEmpty()) ui.add(box, ui.text(context.getString(R.string.lecture_text_empty), 14, Palette.muted).apply {
+            setLineSpacing(ui.dp(2).toFloat(), 1f)
+        }, FILL, WRAP)
+        files.sortedBy { it.importedAt }.forEach { file ->
+            val line = ui.row()
+            val words = ui.stack()
+            ui.add(words, ui.text(file.name, 15, Palette.ink).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }, FILL, WRAP)
+            val timed = file.lines.any { it.startMs != null }
+            ui.add(words, ui.text(context.getString(if (timed) R.string.lecture_text_lines_timed else R.string.lecture_text_lines, file.lines.size), 12, Palette.muted), FILL, WRAP, top = 2)
+            ui.add(line, words, 0, WRAP, 1f)
+            ui.add(line, ui.icon(R.drawable.ic_trash_2, context.getString(R.string.lecture_text_remove, file.name), tint = Palette.muted) {
+                runCatching { store.remove(notebook.id, file.id) }.onFailure { toast(it.message.orEmpty()) }
+                dialog.dismiss(); lectureTexts()
+            }, 40, 40)
+            ui.add(box, line, FILL, WRAP, bottom = 6)
+        }
+        dialog = PenDialog.Builder(context).setTitle(context.getString(R.string.lecture_text_title))
+            .setMessage(context.getString(R.string.lecture_text_about)).setView(box).setWidth(440)
+            .setPositiveButton(context.getString(R.string.lecture_text_add)) { _, _ -> addLectureText() }
+            .setNegativeButton(context.getString(R.string.c_close), null).show()
+    }
+
+    private fun addLectureText() {
+        val activity = context as? MainActivity ?: return
+        activity.openOne(arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream")) { uri ->
+            if (uri == null || isDisposed) return@openOne
+            val store = tutor?.lectures() ?: return@openOne
+            val book = notebook.id
+            val resolver = context.contentResolver
+            Thread {
+                val result = runCatching {
+                    val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "lecture.txt"
+                    val bytes = resolver.openInputStream(uri)?.use { input -> input.readNBytes(LECTURE_TEXT_MAX + 1) } ?: ByteArray(0)
+                    require(bytes.size <= LECTURE_TEXT_MAX) { context.getString(R.string.lecture_text_too_big) }
+                    store.add(book, name, bytes)
+                }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (isDisposed) return@post
+                    result.fold({ file ->
+                        if (file.lines.isEmpty()) toast(context.getString(R.string.lecture_text_nothing))
+                        else toast(context.getString(R.string.lecture_text_added, file.name, file.lines.size))
+                        lectureTexts()
+                    }, { toast(it.message ?: context.getString(R.string.lecture_text_nothing)) })
+                }
+            }.start()
+        }
     }
 
     private fun pageSettings() = with(ui) {
@@ -4101,10 +4224,12 @@ internal class EditorScreen(
         chatPanel.showSession(turn)
     }
 
-    private fun answerMemo(text: String) {
-        if (readMode || isDisposed) { if (readMode) toast(context.getString(R.string.ui_turn_off_read_mode_to_insert_this)); return }
+    private fun answerMemo(text: String, question: String) {
+        if (isDisposed) return
         val slot = slotInView()
-        putMemo(slot, text, width = .6f) { toast(context.getString(R.string.note_memo_page, displayNumber(slot))) }
+        val title = kr.penlens.context.Quotes.question(question).lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().take(60)
+        if (notesLayer.tuck(slot, title.ifEmpty { context.getString(R.string.memo2_ai_answer) }, text) != null)
+            toast(context.getString(R.string.note_memo_page, displayNumber(slot)))
     }
 
     fun attachVisual(title: String, image: Bitmap) {
@@ -4299,6 +4424,8 @@ internal class EditorScreen(
         Unit
     }
 
+    @androidx.annotation.VisibleForTesting internal fun showTranslationText() { translationOpen = true; paintTranslationCard() }
+
     @androidx.annotation.VisibleForTesting internal fun translateWith(page: Int, stub: (List<String>) -> List<String>) {
         val slot = slotOrder.getOrNull(page) ?: return
         goToSlot(slot)
@@ -4386,6 +4513,7 @@ internal class EditorScreen(
                     if (translateMode && !isDisposed) {
                         val all = shown()
                         translated[slot] = all
+                        if (translationOpen && slot == visibleSlot) paintTranslationCard()
                         if (google) googleTranslated += slot
                         if (slot == notebook.page) { paper.translations = all; paintTranslateCredit() }
                         nextTranslation()
@@ -4487,16 +4615,50 @@ internal class EditorScreen(
         else z.postDelayed(zoomHide, 400)
     }
 
-    private fun showOverlayText(translations: List<TranslationOverlay.Item>, title: String = context.getString(R.string.ui_full_translation), google: Boolean = false) {
-        val full = translations.joinToString("\n\n") { it.text }
-        val box = ui.stack().apply { ui.pad(this, 18, 12) }
-        ui.add(box, ui.text(full, 15).apply { setTextIsSelectable(true) }, FILL, WRAP)
-        if (google) ui.add(box, translateCreditBadge(), WRAP, WRAP, top = 12)
-        val scroll = ScrollView(context).apply { addView(box) }
-        PenDialog.Builder(context).setTitle(title).setView(scroll)
-            .setNeutralButton(context.getString(R.string.tool_copy)) { _, _ ->
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(context.getString(R.string.label_penlens_translation), full))
-            }.setPositiveButton(context.getString(R.string.c_close), null).show()
+    private var translationOpen = false
+    private var translationWords: TextView? = null
+    private var translationShown = -1
+
+    private val translationCard: FloatCard by lazy {
+        with(ui) {
+            val card = FloatCard(ui, "translation", startWidth = 460, maxShare = .6f)
+            card.autoPlacer = { pw, _, w, _ -> android.graphics.PointF((pw - w - dp(24)).toFloat(), dp(120).toFloat()) }
+            add(card.actions, icon(R.drawable.ic_copy, context.getString(R.string.tool_copy), tint = Palette.muted) {
+                val text = translationWords?.text?.toString().orEmpty()
+                if (text.isNotBlank()) context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText(context.getString(R.string.label_penlens_translation), text))
+            }, 40, 40)
+            add(card.actions, icon(R.drawable.ic_sticky_note, context.getString(R.string.float_pin_translation), tint = Palette.muted) {
+                val slot = translationShown
+                val text = translationWords?.text?.toString().orEmpty()
+                if (slot >= 0 && text.isNotBlank() &&
+                    notesLayer.add(slot, context.getString(R.string.float_pin_translation_title, displayNumber(slot)), text))
+                    toast(context.getString(R.string.float_pinned, displayNumber(slot)))
+            }, 40, 40)
+            card.closable(context.getString(R.string.c_close)) {
+                translationOpen = false
+                (card.parent as? ViewGroup)?.removeView(card)
+            }
+            val box = stack().apply { pad(this, 16, 2, 16, 14) }
+            val words = text("", 15).apply { setTextIsSelectable(true); gravity = Gravity.START; setLineSpacing(dp(3).toFloat(), 1f) }
+            add(box, words, FILL, WRAP)
+            translationWords = words
+            card.body.addView(ScrollView(context).apply { addView(box) }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+            card
+        }
+    }
+
+    private fun paintTranslationCard() {
+        if (!translationOpen || isDisposed) return
+        if (translationCard.parent == null) { redraw(); return }
+        val slot = if (visibleSlot >= 0) visibleSlot else notebook.page
+        translationShown = slot
+        val items = translated[slot].orEmpty()
+        translationCard.title.text = context.getString(R.string.label_translation_of_page, displayNumber(slot))
+        translationWords?.text = if (items.isEmpty()) context.getString(R.string.ui_no_translation_for_this_page_yet)
+            else items.joinToString("\n\n") { it.text }
+        translationWords?.setTextColor(if (items.isEmpty()) Palette.muted else Palette.ink)
+        translationCard.requestLayout()
     }
 
     private fun recognizeInk() {
@@ -4729,6 +4891,7 @@ internal class EditorScreen(
         private const val SPLITTER = 12
         private val MEMO_LABELS = listOf("시험 중요" to R.string.memo_exam, "다시 듣기" to R.string.memo_review, "질문할 것" to R.string.memo_question, "과제" to R.string.memo_assignment)
         private const val DICTATION_WIDTH = 720
+        private const val LECTURE_TEXT_MAX = 8 * 1024 * 1024
         private const val DICTATION_LINES_DP = 78
         private val SWITCHES = setOf(ToolItem.SHAPE, ToolItem.CANVAS_LOCK, ToolItem.FINGER)
     }

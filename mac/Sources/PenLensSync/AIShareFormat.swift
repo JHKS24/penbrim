@@ -36,7 +36,7 @@ enum AIShareFormat {
     static let connectionsName = "penlens-ai-connections.json"
     static let names = Set([secretName, connectionsName])
     static let limit = 262144
-    static let fields = Set(["openai", "claude", "chatgpt", "models.OPENAI", "models.CHATGPT", "models.CLAUDE", "openaiStore"])
+    static let fields = Set(["openai", "claude", "chatgpt", "models.OPENAI", "models.CHATGPT", "models.CLAUDE", "openaiStore", "openaiKeepLength"])
     static var bad: ChatProblem { ChatProblem("AI 연결 정보를 읽지 못했어요.") }
     static func bytes<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
@@ -105,6 +105,7 @@ enum AIShareFormat {
             guard let key = value.string, (8...600).contains(key.utf16.count), !key.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0) }) else { throw bad }
         case "chatgpt": _ = try ChatGPTTokens.shared(value)
         case "openaiStore": guard value.bool != nil else { throw bad }
+        case "openaiKeepLength": guard let text = value.string, OpenAIKeepLength(rawValue: text) != nil else { throw bad }
         default:
             guard let model = value["model"]?.string, model.isEmpty || ChatCapabilities.validID(model),
                   let effort = value["effort"]?.string, ["auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"].contains(effort) else { throw bad }

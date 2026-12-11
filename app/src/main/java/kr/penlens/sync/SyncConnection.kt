@@ -11,6 +11,9 @@ internal class SyncConnection(context: Context) {
     val connected: Boolean get() = MainActivity.testDrive != null || credentials.value("drive.id").isNotBlank() ||
         (credentials.value("webdav.url").isNotBlank() && credentials.value("webdav.user").isNotBlank())
 
+    fun driveSealed(): Boolean? = if (credentials.value("drive.id").isBlank() && MainActivity.testDrive == null) null
+        else DriveSeal.decode(credentials.secret("drive.seal")) != null
+
     val lastSuccess: Long? get() = credentials.value(if (MainActivity.testDrive != null ||
         credentials.value("drive.id").isNotBlank()) "drive.last" else "webdav.last").toLongOrNull()
 

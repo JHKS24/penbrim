@@ -68,6 +68,12 @@ public struct ChatAsk: Sendable {
     public var revisionOf: String?
     public var recordedContext: String?
     public var attachments: [ChatAttachment] = []
+    public var tutorDirections: String? = nil
+    public var tutorKind: String? = nil
+    public var tutorSessionID: String? = nil
+    public var tutorLog: TutorLog? = nil
+    public var tutorMemory: String = ""
+    var isTutor: Bool { tutorDirections != nil }
 
     var sentContext: String {
         let base = recordedContext ?? ChatContext.assembled(noteText: noteText, imageLabel: image?.label)

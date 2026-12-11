@@ -86,6 +86,7 @@ struct ChatPanel: View {
     @Bindable var chat: ChatPanelModel
     @Binding var panelOnLeft: Bool
     let openRecordNote: (LocalNote) -> Void
+    let pin: (_ title: String, _ body: String) -> Int?
     let close: () -> Void
     @Environment(Overlays.self) private var overlays
     @Environment(AIModel.self) private var ai
@@ -102,6 +103,10 @@ struct ChatPanel: View {
     @State private var listHeight: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @State private var stickToEnd = true
+    @State private var place = ReadingPlace()
+    @State private var jumpsAwake = false
+    @State private var overJumps = false
+    @State private var jumpsSleep: Task<Void, Never>?
     @State private var drawer: DrawerTab?
     @State private var againTurn: String?
     @State private var panelHeight: CGFloat = 0
@@ -229,7 +234,7 @@ struct ChatPanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 1).id("top")
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("answers")).minY } action: { topY = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("answers")).minY } action: { topY = $0; place.scrolled(to: -$0) }
                     if needsSignIn { signInBanner.padding(.bottom, 10) }
                     if earlier > 0 {
                         PenButton(label: uiText("chat.show_earlier_messages", "\(earlier)"), style: .outline, size: 13, height: 36) {
@@ -286,6 +291,9 @@ struct ChatPanel: View {
                             }
                         }
                         .id(Self.rowID(turn, index))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("list")) } action: { [place] frame in
+                            place.moved(Self.rowID(turn, index), to: frame)
+                        }
                     }
                     if let failure = chat.failure {
                         Text(failure).font(.pen(13)).foregroundStyle(Pal.danger)
@@ -295,6 +303,8 @@ struct ChatPanel: View {
                     Color.clear.frame(height: 1).id("end")
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("answers")).maxY } action: { endY = $0 }
                 }
+                .coordinateSpace(name: "list")
+                .background(ScrollViewFinder { [place] in place.scrollView = $0 })
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
@@ -303,10 +313,12 @@ struct ChatPanel: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             .overlay(alignment: .bottomTrailing) {
                 let overflows = !empty && endY - topY > listHeight + 8
-                let showTop = overflows && (topY < -24 || earlier > 0)
-                let showEnd = overflows && endY > listHeight + 24
+                let awake = jumpsAwake || overJumps
+                let showTop = awake && overflows && (topY < -24 || earlier > 0)
+                let showEnd = awake && overflows && endY > listHeight + 24
                 VStack(spacing: 8) {
-                    JumpButton(icon: "ic_arrow_up_to_line", help: uiText("chat.to_top"), shown: showTop) {
+                    JumpButton(icon: "ic_arrow_up_to_line", help: uiText("chat.to_top"), shown: showTop, hover: hoverJumps) {
+                        overJumps = false; wakeJumps()
                         stickToEnd = false
                         if earlier > 0 {
                             chat.shownTurns = all.count
@@ -315,13 +327,14 @@ struct ChatPanel: View {
                             withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("top", anchor: .top) }
                         }
                     }
-                    JumpButton(icon: "ic_arrow_down_to_line", help: uiText("chat.to_end"), shown: showEnd) {
+                    JumpButton(icon: "ic_arrow_down_to_line", help: uiText("chat.to_end"), shown: showEnd, hover: hoverJumps) {
+                        overJumps = false; wakeJumps()
                         stickToEnd = true
                         withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
                     }
                 }
-                .animation(.easeOut(duration: 0.15), value: showTop)
-                .animation(.easeOut(duration: 0.15), value: showEnd)
+                .animation(.easeOut(duration: showTop ? 0.15 : 0.3), value: showTop)
+                .animation(.easeOut(duration: showEnd ? 0.15 : 0.3), value: showEnd)
                 .padding(10)
             }
             .onAppear {
@@ -330,12 +343,15 @@ struct ChatPanel: View {
                 else { stickToEnd = true; proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: contentHeight) { _, _ in if stickToEnd && !empty { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: stickToEnd, initial: true) { _, stick in place.holding = !stick }
             .onChange(of: chat.thread) { _, _ in
+                place.forget()
                 if empty { stickToEnd = false; proxy.scrollTo("top", anchor: .top) }
                 else if chat.focusTurn == nil { stickToEnd = true; proxy.scrollTo("end", anchor: .bottom) }
             }
             .onChange(of: topY) { _, top in
                 if contentHeight > listHeight { stickToEnd = top + contentHeight <= listHeight + 24 }
+                if !stickToEnd { wakeJumps() }
             }
             .onChange(of: chat.focusTurn, initial: true) { _, id in
                 guard let id, let index = all.firstIndex(where: { $0.id == id }) else { return }
@@ -354,6 +370,21 @@ struct ChatPanel: View {
     }
 
     private static func rowID(_ turn: ChatTurn, _ index: Int) -> String { "turn#" + (turn.id ?? "\(index)") }
+
+    private func wakeJumps() {
+        jumpsAwake = true
+        jumpsSleep?.cancel()
+        jumpsSleep = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            jumpsAwake = false
+        }
+    }
+
+    private func hoverJumps(_ on: Bool) {
+        overJumps = on
+        if !on { wakeJumps() }
+    }
 
     private func question(_ text: String, pending: Bool) -> some View {
         let parts = Quotes.split(text)
@@ -483,40 +514,9 @@ struct ChatPanel: View {
                          focusTick: chat.focusTick, height: $composeHeight) { submit() }
                 .frame(height: composeHeight)
                 .padding(.top, 4)
-            HStack(spacing: 2) {
-                tool(chat.attachments.isEmpty ? "" : "\(chat.attachments.count)", icon: "ic_paperclip", on: !chat.attachments.isEmpty,
-                     help: uiText("사진이나 파일(PDF, 텍스트)을 이 질문에 붙이기"),
-                     spoken: chat.attachments.isEmpty ? uiText("첨부") : uiText("첨부 %@개", "\(chat.attachments.count)")) { pickAttachments() }
-                tool(uiText("질문"), icon: "ic_message_square", on: card == .quick,
-                     help: uiText("질문") + ": " + ChatPanelModel.quick.map(\.label).joined(separator: ", ")) {
-                    if card == .quick { card = nil } else { openCard(.quick) }
-                }
-                tool(uiText("웹"), icon: "ic_globe", on: chat.web && searchable, enabled: searchable,
-                     help: searchable ? uiText("답할 때 웹 검색 켜고 끄기") : uiText("이 모델은 웹 검색을 하지 않아요")) { chat.web.toggle() }
-                Spacer(minLength: 6)
-                modelChip.padding(.trailing, 4)
-                if chat.busy {
-                    Button { chat.task?.cancel() } label: {
-                        RoundedRectangle(cornerRadius: 2.5).fill(Pal.paper).frame(width: 10, height: 10)
-                            .frame(width: 30, height: 30)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(Pal.ink))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressStyle(radius: 9))
-                    .keyboardShortcut(".", modifiers: .command)
-                    .help(uiText("답 멈추기 (⌘.)"))
-                    .accessibilityLabel(uiText("chat.stop"))
-                } else {
-                    Button { submit() } label: {
-                        Icon(name: "ic_arrow_up", size: 18, tint: ready ? Pal.paper : Pal.quiet)
-                            .frame(width: 30, height: 30)
-                            .background(RoundedRectangle(cornerRadius: 9).fill(ready ? Pal.accent : Pal.neutral))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PressStyle(radius: 9))
-                    .help(uiText("chat.send"))
-                    .accessibilityLabel(uiText("chat.send.chat"))
-                }
+            ViewThatFits(in: .horizontal) {
+                composeBar(labels: true, searchable: searchable, ready: ready)
+                composeBar(labels: false, searchable: searchable, ready: ready)
             }
             .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 8)
         }
@@ -525,6 +525,54 @@ struct ChatPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Pal.border, lineWidth: 1))
         .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
+    }
+
+    private func composeBar(labels: Bool, searchable: Bool, ready: Bool) -> some View {
+        HStack(spacing: 2) {
+            tool(chat.attachments.isEmpty ? "" : "\(chat.attachments.count)", icon: "ic_paperclip", on: !chat.attachments.isEmpty,
+                 help: uiText("사진이나 파일(PDF, 텍스트)을 이 질문에 붙이기"),
+                 spoken: chat.attachments.isEmpty ? uiText("첨부") : uiText("첨부 %@개", "\(chat.attachments.count)")) { pickAttachments() }
+            tool(labels ? uiText("질문") : "", icon: "ic_message_square", on: card == .quick,
+                 help: uiText("질문") + ": " + ChatPanelModel.quick.map(\.label).joined(separator: ", "), spoken: uiText("질문")) {
+                if card == .quick { card = nil } else { openCard(.quick) }
+            }
+            tool(labels ? uiText("웹") : "", icon: "ic_globe", on: chat.web && searchable, enabled: searchable,
+                 help: searchable ? uiText("답할 때 웹 검색 켜고 끄기") : uiText("이 모델은 웹 검색을 하지 않아요"), spoken: uiText("웹")) {
+                chat.web.toggle()
+            }
+            tool(labels ? uiText("추천") : "", icon: "ic_wand_sparkles", on: ai.suggestOn,
+                 help: ai.suggestOn ? uiText("질문 추천 끄기") : uiText("질문 추천 켜기: 쪽을 넘기면 화면을 AI에 보내 물어볼 만한 질문을 띄워요"),
+                 spoken: uiText("질문 추천")) { turnSuggest() }
+            Spacer(minLength: 6)
+            modelChip.padding(.trailing, 4)
+            if chat.busy {
+                Button { chat.task?.cancel() } label: {
+                    RoundedRectangle(cornerRadius: 2.5).fill(Pal.paper).frame(width: 10, height: 10)
+                        .frame(width: 30, height: 30)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Pal.ink))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(radius: 9))
+                .keyboardShortcut(".", modifiers: .command)
+                .help(uiText("답 멈추기 (⌘.)"))
+                .accessibilityLabel(uiText("chat.stop"))
+            } else {
+                Button { submit() } label: {
+                    Icon(name: "ic_arrow_up", size: 18, tint: ready ? Pal.paper : Pal.quiet)
+                        .frame(width: 30, height: 30)
+                        .background(RoundedRectangle(cornerRadius: 9).fill(ready ? Pal.accent : Pal.neutral))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(radius: 9))
+                .help(uiText("chat.send"))
+                .accessibilityLabel(uiText("chat.send.chat"))
+            }
+        }
+    }
+
+    private func turnSuggest() {
+        ai.suggestOn.toggle()
+        if ai.suggestOn { Task { await suggest(force: false) } }
     }
 
     private func quoteStrip(_ quote: String) -> some View {
@@ -881,7 +929,7 @@ struct ChatPanel: View {
         return HStack(spacing: 0) {
             IconButton(icon: "ic_copy", help: uiText("chat.copy"), tint: Pal.muted, box: 30, size: 16) { copy(turn.answer) }
                 .disabled(turn.answer.isEmpty)
-            IconButton(icon: "ic_sticky_note", help: uiText("chat.memo"), tint: Pal.muted, box: 30, size: 16) { memo(from: turn.answer) }
+            IconButton(icon: "ic_sticky_note", help: uiText("chat.memo"), tint: Pal.muted, box: 30, size: 16) { memo(from: turn.answer, question: turn.question) }
                 .disabled(turn.answer.isEmpty)
             IconButton(icon: "ic_refresh_cw", help: uiText("다시 묻기"), selected: againTurn == rowID, tint: Pal.muted, box: 30, size: 16) {
                 guard !chat.busy, !chat.asking else { overlays.notify(uiText("앞 질문의 답을 기다리는 중이에요.")); return }
@@ -924,11 +972,14 @@ struct ChatPanel: View {
         overlays.notify(uiText("답을 복사했어요."))
     }
 
-    private func memo(from markdown: String) {
+    private func memo(from markdown: String, question: String) {
         let box = TextBox(text: Self.plain(markdown))
         let space = chat.space
-        overlays.show(DialogSpec(title: uiText("chat.memo"), message: uiText("넣지 않을 부분은 지우고 넣어요. 체크한 메모는 다음 질문에 참고 자료로 함께 가요."),
-                                 width: 520, content: AnyView(TextBoxField(box: box, lines: 4...14)), buttons: [
+        let title = String(Quotes.question(question).split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }?.prefix(60) ?? "")
+        overlays.show(DialogSpec(title: uiText("chat.memo"),
+                                 message: uiText("넣지 않을 부분은 지우고 넣어요. 메모지는 보고 있는 쪽 가장자리에 접혀 붙고, 대화 메모는 다음 질문에 참고 자료로 함께 가요."),
+                                 width: 600, content: AnyView(TextBoxField(box: box, lines: 4...14)), buttons: [
             DialogButton(label: uiText("c.cancel")) {},
             DialogButton(label: uiText("대화 메모로 저장"), keepOpen: true) {
                 let text = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -939,6 +990,16 @@ struct ChatPanel: View {
                     overlays.notify(uiText("대화 메모에 넣었어요."))
                 } catch {
                     overlays.notify(AIModel.message(error, fallback: uiText("chat.cannot_save")))
+                }
+            },
+            DialogButton(label: uiText("이 쪽에 메모지로 넣기"), keepOpen: true) {
+                let text = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { box.error = uiText("넣을 글이 없어요."); return }
+                overlays.dialog = nil
+                if let page = pin(title.isEmpty ? uiText("AI 답") : title, text) {
+                    overlays.notify(uiText("%@쪽에 메모지로 넣었어요.", "\(page)"))
+                } else {
+                    overlays.notify(uiText("메모지를 넣지 못했어요."))
                 }
             },
         ]))
@@ -1570,6 +1631,7 @@ private struct JumpButton: View {
     let icon: String
     let help: String
     let shown: Bool
+    var hover: (Bool) -> Void = { _ in }
     let action: () -> Void
     @State private var hovering = false
 
@@ -1583,7 +1645,7 @@ private struct JumpButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(PressStyle(radius: 20))
-        .onHover { hovering = $0 }
+        .onHover { hovering = $0; hover($0) }
         .help(help)
         .accessibilityLabel(help)
         .opacity(shown ? 1 : 0)
@@ -1740,5 +1802,54 @@ final class QuoteTextView: NSTextView {
         guard let picked = sender.representedObject as? String else { return }
         setSelectedRange(NSRange(location: selectedRange().location, length: 0))
         quote?(picked)
+    }
+}
+
+@MainActor final class ReadingPlace {
+    weak var scrollView: NSScrollView?
+    var holding = false
+    private var rows: [String: CGRect] = [:]
+    private var row: String?
+    private var into: CGFloat = 0
+    private var top: CGFloat = 0
+
+    func scrolled(to visibleTop: CGFloat) {
+        top = visibleTop
+        guard let hit = rows.first(where: { $0.value.minY <= visibleTop && $0.value.maxY > visibleTop }) else { return }
+        row = hit.key
+        into = hit.value.height > 0 ? (visibleTop - hit.value.minY) / hit.value.height : 0
+    }
+
+    func moved(_ id: String, to frame: CGRect) {
+        rows[id] = frame
+        guard holding, id == row, frame.height > 0, let view = scrollView, let document = view.documentView else { return }
+        let delta = frame.minY + into * frame.height - top
+        guard abs(delta) > 0.5 else { return }
+        let clip = view.contentView
+        var origin = clip.bounds.origin
+        let room = max(0, document.frame.height - clip.bounds.height)
+        origin.y = min(max(origin.y + (document.isFlipped ? delta : -delta), 0), room)
+        clip.scroll(to: origin)
+        view.reflectScrolledClipView(clip)
+        top += delta
+    }
+
+    func forget() { rows = [:]; row = nil }
+}
+
+private struct ScrollViewFinder: NSViewRepresentable {
+    let found: (NSScrollView) -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe(found) }
+    func updateNSView(_ view: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        let found: (NSScrollView) -> Void
+        init(_ found: @escaping (NSScrollView) -> Void) { self.found = found; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let view = enclosingScrollView { found(view) }
+        }
     }
 }

@@ -39,6 +39,9 @@ extension IconData {
             .init(d: "M 5 3 L 19 3", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 18 13 L 12 7 L 6 13", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 12 7 L 12 21", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_blend": .init(viewport: 24, shapes: [
+            .init(d: "M 9 2 C 5.134 2 2 5.134 2 9 C 2 12.866 5.134 16 9 16 C 12.866 16 16 12.866 16 9 C 16 5.134 12.866 2 9 2 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 15 8 C 11.134 8 8 11.134 8 15 C 8 18.866 11.134 22 15 22 C 18.866 22 22 18.866 22 15 C 22 11.134 18.866 8 15 8 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_bold": .init(viewport: 24, shapes: [
             .init(d: "M 6 12 L 15 12 C 17.209 12 19 13.791 19 16 C 19 18.209 17.209 20 15 20 L 7 20 C 6.448 20 6 19.552 6 19 L 6 5 C 6 4.448 6.448 4 7 4 L 14 4 C 16.209 4 18 5.791 18 8 C 18 10.209 16.209 12 14 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_book_open": .init(viewport: 24, shapes: [
@@ -373,6 +376,9 @@ extension IconData {
         "ic_paperclip": .init(viewport: 24, shapes: [
             .init(d: "M 13.234 20.252 L 21 12.3", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 16 6 L 7.586 14.586 C 6.805 15.367 6.805 16.633 7.586 17.414 C 8.367 18.195 9.633 18.195 10.414 17.414 L 18.828 8.828 C 20.39 7.266 20.39 4.734 18.828 3.172 C 17.266 1.61 14.734 1.61 13.172 3.172 L 4.757 11.757 C 2.414 14.1 2.414 17.9 4.757 20.243 C 7.1 22.586 10.9 22.586 13.243 20.243", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_pause": .init(viewport: 24, shapes: [
+            .init(d: "M 7 4 L 10 4 C 10.552 4 11 4.448 11 5 L 11 19 C 11 19.552 10.552 20 10 20 L 7 20 C 6.448 20 6 19.552 6 19 L 6 5 C 6 4.448 6.448 4 7 4 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 15 4 L 18 4 C 18.552 4 19 4.448 19 5 L 19 19 C 19 19.552 18.552 20 18 20 L 15 20 C 14.448 20 14 19.552 14 19 L 14 5 C 14 4.448 14.448 4 15 4 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_pen_line": .init(viewport: 24, shapes: [
             .init(d: "M 13 21 L 21 21", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 21.174 6.812 C 22.275 5.711 22.275 3.926 21.174 2.826 C 20.074 1.725 18.289 1.724 17.188 2.825 L 3.842 16.174 C 3.61 16.406 3.438 16.691 3.342 17.004 L 2.021 21.356 C 1.968 21.532 2.017 21.723 2.147 21.853 C 2.277 21.983 2.468 22.031 2.644 21.978 L 6.997 20.658 C 7.31 20.563 7.595 20.392 7.827 20.161 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
@@ -398,6 +404,8 @@ extension IconData {
             .init(d: "M 12 9 L 3.586 17.414 C 3.211 17.789 3 18.298 3 18.828 L 3 20.172 C 3 20.702 2.789 21.211 2.414 21.586 C 2.789 21.211 3.298 21 3.828 21 L 5.172 21 C 5.702 21 6.211 20.789 6.586 20.414 L 15 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 18 9 L 18.4 9.4 C 19.228 10.228 19.228 11.572 18.4 12.4 C 17.572 13.228 16.228 13.228 15.4 12.4 L 11.6 8.6 C 10.772 7.772 10.772 6.428 11.6 5.6 C 12.428 4.772 13.772 4.772 14.6 5.6 L 15 6 L 18.4 2.6 C 19.228 1.772 20.572 1.772 21.4 2.6 C 22.228 3.428 22.228 4.772 21.4 5.6 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 2 22 L 2.414 21.586", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_play": .init(viewport: 24, shapes: [
+            .init(d: "M 6 3 L 20 12 L 6 21 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_plus": .init(viewport: 24, shapes: [
             .init(d: "M 5 12 L 19 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 12 5 L 12 19", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),

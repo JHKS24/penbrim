@@ -140,4 +140,7 @@
     <string name="chat2_context_icon">"Show context"</string>
     <string name="chat2_cost_icon">"Show cost"</string>
     <string name="chat2_model_chip_desc">"Model %1$s. Tap to change the AI, model and effort"</string>
+    <string name="memo2_put">"Add sticky note"</string>
+    <string name="memo2_put_on_page">"Put on this page as a sticky note"</string>
+    <string name="memo2_ai_answer">"AI answer"</string>
 </resources>

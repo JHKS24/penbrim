@@ -578,6 +578,8 @@ struct Rail: View {
     @Binding var shelf: String
     let onPick: () -> Void
     let hide: () -> Void
+    @State private var open = Set(UserDefaults.standard.stringArray(forKey: "library-folders-open") ?? [])
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -605,10 +607,13 @@ struct Rail: View {
                     }
                     .frame(height: 40)
                     let counts = FolderPath.counts(model.notes.map(\.folder))
-                    ForEach(model.folderTree, id: \.self) { folder in
+                    let tree = model.folderTree
+                    let parents = Set(tree.map(FolderPath.parent).filter { !$0.isEmpty })
+                    ForEach(tree.filter(shown), id: \.self) { folder in
                         entry(folder, icon: "ic_folder", title: FolderPath.name(folder), count: counts[folder] ?? 0,
                               tint: Color(argb: Pal.folders[0]), indent: min(FolderPath.depth(folder), 4),
-                              cloud: model.driveMarks.folders.contains(folder))
+                              cloud: model.driveMarks.folders.contains(folder),
+                              fold: parents.isEmpty ? nil : .some(parents.contains(folder) ? open.contains(folder) : nil))
                             .contextMenu { FolderMenu(path: folder) }
                             .dropNotes(into: folder)
                     }
@@ -626,11 +631,44 @@ struct Rail: View {
         .padding(.top, 16 + titleInset)
         .padding(.bottom, 12)
         .background(Pal.rail)
+        .onAppear { reveal(shelf) }
+        .onChange(of: shelf) { _, now in reveal(now) }
+    }
+
+    private func shown(_ folder: String) -> Bool {
+        var above = FolderPath.parent(folder)
+        while !above.isEmpty {
+            if !open.contains(above) { return false }
+            above = FolderPath.parent(above)
+        }
+        return true
+    }
+
+    private func reveal(_ folder: String) {
+        guard !Shelf.reserved.contains(folder) else { return }
+        var above = FolderPath.parent(folder), more = open
+        while !above.isEmpty { more.insert(above); above = FolderPath.parent(above) }
+        if more != open { open = more; save() }
+    }
+
+    private func toggle(_ folder: String) {
+        let opening = !open.contains(folder)
+        var next = open
+        let inside = NSEvent.modifierFlags.contains(.option) ? model.folderTree.filter { $0.hasPrefix(folder + "/") } : []
+        for f in [folder] + inside { if opening { next.insert(f) } else { next.remove(f) } }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { open = next }
+        save()
+    }
+
+    private func save() {
+        let tree = Set(model.folderTree)
+        UserDefaults.standard.set(open.filter(tree.contains).sorted(), forKey: "library-folders-open")
     }
 
     private func entry(_ label: String, icon: String, title: String, count: Int?, tint: Color? = nil, indent: Int = 0,
-                       cloud: Bool = false) -> some View {
+                       cloud: Bool = false, fold: Bool?? = nil) -> some View {
         let active = shelf == label
+        let lead: CGFloat = (fold == nil ? 14 : 26) + 16 * CGFloat(indent)
         return Button {
             shelf = label
             onPick()
@@ -642,13 +680,27 @@ struct Rail: View {
                 if cloud { Icon(name: "ic_cloud", size: 16, tint: Pal.quiet).padding(.trailing, 6) }
                 if let count { Text("\(count)").font(.pen(13)).foregroundStyle(Pal.quiet) }
             }
-            .padding(.leading, 14 + 16 * CGFloat(indent)).padding(.trailing, 12)
+            .padding(.leading, lead).padding(.trailing, 12)
             .frame(height: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowStyle(radius: 6, selected: active, marked: true))
         .accessibilityLabel(title + (count.map { ", \($0)" } ?? "") + (cloud ? ", " + uiText("drive.mark") : ""))
         .accessibilityAddTraits(active ? .isSelected : [])
+        .overlay(alignment: .leading) {
+            if case .some(.some(let isOpen)) = fold {
+                Button { toggle(label) } label: {
+                    Icon(name: "ic_chevron_right", size: 14, tint: Pal.quiet)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .frame(width: 22, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, lead - 24)
+                .help(isOpen ? uiText("접기 (Option: 안쪽 폴더까지)") : uiText("펼치기 (Option: 안쪽 폴더까지)"))
+                .accessibilityLabel(uiText(isOpen ? "%@ 접기" : "%@ 펼치기", title))
+            }
+        }
     }
 }
 

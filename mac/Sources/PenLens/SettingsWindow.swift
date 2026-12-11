@@ -183,6 +183,8 @@ private struct RolesPage: View {
             }
         }
         SuggestSettings()
+        NameSettings()
+        TutorSettings()
         VStack(alignment: .leading, spacing: 14) {
             SetHead(title: uiText("녹음 전사"))
             SetGroup {
@@ -283,6 +285,79 @@ private struct SuggestSettings: View {
             }
         } else {
             Text(uiText("대화와 같게")).font(.system(size: 13)).foregroundStyle(Pal.quiet)
+        }
+    }
+}
+
+private struct NameSettings: View {
+    @Environment(AIModel.self) private var ai
+    @State private var catalogs: [String: [AIModelRow]] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SetHead(title: uiText("이름 추천"),
+                    sub: uiText("새 대화가 첫 답을 받으면 AI가 대화 이름을 지어요. 이름을 직접 바꾼 대화는 그대로 둬요."))
+            SetGroup {
+                SetSwitchRow(title: uiText("이름 추천 켜기"),
+                             desc: ai.nameOn
+                                ? uiText("첫 답을 받은 뒤 첫 질문과 답 앞부분을 이 모델에 보내 짧은 이름을 받아요.")
+                                : uiText("꺼져 있어요. 대화 목록에는 첫 질문이 이름 대신 보여요."),
+                             isOn: Binding(get: { ai.nameOn }, set: { ai.nameOn = $0 }))
+                if ai.nameOn {
+                    SetHairline()
+                    SetRow(title: uiText("이름 모델"), desc: uiText("짧은 이름만 짓는 일이라 싼 모델로 충분해요.")) { modelPicker }
+                    SetHairline()
+                    SetRow(title: uiText("추론"),
+                           desc: ai.nameChoice == nil ? uiText("대화 모델의 가장 낮은 추론 단계로 지어요. 모델을 따로 고르면 바꿀 수 있어요.")
+                                                      : uiText("낮을수록 빠르고 싸요.")) { effortPicker }
+                }
+            }
+        }
+        .task(id: ai.nameOn) {
+            guard ai.nameOn else { return }
+            for p in ai.providers where ai.ready(p) && catalogs[p] == nil {
+                catalogs[p] = await ai.catalog(p, refresh: false).models
+            }
+        }
+    }
+
+    private var modelPicker: some View {
+        let choice = ai.nameChoice
+        let current = choice.map { $0.provider + "|" + $0.model } ?? ""
+        let listed = ai.providers.filter { ai.ready($0) && !(catalogs[$0] ?? []).isEmpty }
+        return Picker(uiText("이름 모델"), selection: Binding(get: { current }, set: { picked in
+            guard picked != current else { return }
+            let parts = picked.split(separator: "|", maxSplits: 1).map(String.init)
+            ai.nameChoice = parts.count == 2 ? ChatSuggestChoice(provider: parts[0], model: parts[1]) : nil
+        })) {
+            Text(uiText("대화와 같게")).tag("")
+            if let choice, !listed.contains(where: { p in p == choice.provider && (catalogs[p] ?? []).contains { $0.id == choice.model } }) {
+                Text(ai.nameLabel(choice)).tag(current)
+            }
+            ForEach(listed, id: \.self) { p in
+                Section(ai.shortName(p)) {
+                    ForEach(catalogs[p] ?? []) { entry in Text(entry.label).tag(p + "|" + entry.id) }
+                }
+            }
+        }
+        .labelsHidden().pickerStyle(.menu).fixedSize()
+    }
+
+    @ViewBuilder private var effortPicker: some View {
+        if let choice = ai.nameChoice {
+            let levels = ai.nameEfforts(choice)
+            if levels.contains(where: { $0 != "auto" }) {
+                Picker(uiText("추론"), selection: Binding(get: { choice.effort ?? "auto" }, set: { level in
+                    ai.nameChoice = ChatSuggestChoice(provider: choice.provider, model: choice.model, effort: level == "auto" ? nil : level)
+                })) {
+                    ForEach(levels, id: \.self) { Text(AIModel.effortName($0)).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.menu).fixedSize()
+            } else {
+                Text(uiText("자동 (조절 안 됨)")).font(.system(size: 13)).foregroundStyle(Pal.quiet)
+            }
+        } else {
+            Text(uiText("가장 낮게")).font(.system(size: 13)).foregroundStyle(Pal.quiet)
         }
     }
 }
@@ -651,9 +726,21 @@ private struct AdvancedPage: View {
                 let openAI = ChatProvider.openAI.rawValue
                 if ai.keepsConversations(openAI) != nil && ai.ready(openAI) {
                     SetSwitchRow(title: uiText("대화를 OpenAI에 보관하고 이어 묻기"),
-                                 desc: uiText("OpenAI API에만 해당해요. 켜면 새 질문만 보내고 대화는 OpenAI에 30일 보관돼요. 끄면(기본) 앞 차례를 이 기기에서 매번 보내요."),
+                                 desc: uiText("OpenAI API에만 해당해요. 켜면 새 질문만 보내고 대화는 OpenAI에 보관돼요. 끄면(기본) 앞 차례를 이 기기에서 매번 보내요."),
                                  isOn: Binding(get: { ai.keepsConversations(openAI) ?? false }, set: { ai.setKeepsConversations(openAI, $0) }))
                     SetHairline()
+                    if ai.keepsConversations(openAI) == true {
+                        SetRow(title: uiText("보관 기간"), desc: ai.openAIKeepLength == .days30
+                               ? uiText("OpenAI가 30일 뒤 지워요. 그 뒤에 이어 물으면 앞 차례를 이 기기에서 다시 보내요.")
+                               : uiText("이 앱에서 대화를 지울 때까지 OpenAI에 남아요. 대화를 지우면 OpenAI에서도 지워요. 그때 인터넷이 없으면 나중에 다시 지워요.")) {
+                            Picker(uiText("보관 기간"), selection: Binding(get: { ai.openAIKeepLength }, set: { ai.openAIKeepLength = $0 })) {
+                                Text(uiText("30일")).tag(OpenAIKeepLength.days30)
+                                Text(uiText("지울 때까지")).tag(OpenAIKeepLength.untilDeleted)
+                            }
+                            .labelsHidden().pickerStyle(.menu).fixedSize()
+                        }
+                        SetHairline()
+                    }
                 }
                 SetSwitchRow(title: uiText("AI 캐시"),
                              desc: uiText("켜면 한 대화에서는 첫 질문 때 만든 노트 PDF를 그대로 다시 보내서, AI 회사가 앞부분을 캐시에서 읽고 값이 줄어요. 지금 보는 쪽은 화면 이미지로 따로 가요. 끄면 질문마다 지금 노트로 PDF를 새로 만들고 캐시를 요청하지 않아요."),

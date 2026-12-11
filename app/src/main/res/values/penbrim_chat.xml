@@ -135,4 +135,7 @@
     <string name="chat2_context_icon">"맥락 보기"</string>
     <string name="chat2_cost_icon">"비용 보기"</string>
     <string name="chat2_model_chip_desc">"모델 %1$s. 눌러서 AI와 모델, 추론 바꾸기"</string>
+    <string name="memo2_put">"메모지로 붙이기"</string>
+    <string name="memo2_put_on_page">"이 쪽에 메모지로 넣기"</string>
+    <string name="memo2_ai_answer">"AI 답"</string>
 </resources>

@@ -97,6 +97,7 @@ extension NoteLibrary {
             }
             state.trash.remove(id)
             try saveManagement(state)
+            try OpenAIConversationDeletions.library(root).enqueueAttachment(note.attachment(ConversationWire.name))
             try NoteFiles.remove(note.directory)
             edited(id: id)
         }

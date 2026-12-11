@@ -27,8 +27,13 @@ internal object TutorMemory {
         Tag.Shared -> "[공통]"
     } + "\n" + body.trim()
 
-    fun gather(memos: List<String>, folder: String, budget: Int = BUDGET): String {
-        val entries = memos.map(::read).filter { it.tag != null && it.body.isNotBlank() }.distinct()
+    fun gather(memos: List<String>, folder: String, budget: Int = BUDGET, memory: List<TutorMemoryEntry> = emptyList()): String {
+        val saved = memory.map { Entry(when {
+            it.tag == "shared" -> Tag.Shared
+            it.tag.startsWith("topic:") -> Tag.Topic(it.tag.removePrefix("topic:"))
+            else -> null
+        }, it.text) }
+        val entries = (saved + memos.map(::read)).filter { it.tag != null && it.body.isNotBlank() }.distinctBy { it.body }
         val shared = entries.filter { it.tag == Tag.Shared }
         val topic = if (folder.isBlank()) emptyList() else entries.filter { (it.tag as? Tag.Topic)?.name == folder }
         val others = entries.mapNotNull { e -> (e.tag as? Tag.Topic)?.takeIf { it.name != folder }?.let { it.name to e.body } }

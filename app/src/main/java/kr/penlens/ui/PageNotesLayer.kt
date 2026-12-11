@@ -87,18 +87,71 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
     }
     private var picked: Set<String> = emptySet()
 
-    fun add(slot: Int) {
+    fun add(slot: Int, title: String = "", body: String = ""): Boolean {
+        val note = put(slot, title, body) ?: return false
+        open(note.id, focusBody = body.isEmpty())
+        return true
+    }
+
+    fun tuck(slot: Int, title: String, body: String): PageNote? {
+        val note = put(slot, title, body) ?: return null
+        fold(note)
+        return note
+    }
+
+    private fun put(slot: Int, title: String, body: String): PageNote? {
         flush()
         val taken = notesOn(slot).map { it.y }
         var y = .06f
         while (taken.any { abs(it - y) < .05f } && y < .94f) y += .06f
         val color = PageNotes.COLORS[notes.size % PageNotes.COLORS.size]
-        val note = PageNote(java.util.UUID.randomUUID().toString().replace("-", ""), slot, y, "", "", color, System.currentTimeMillis())
-        if (!host.save(notes + note)) return
+        val note = PageNote(java.util.UUID.randomUUID().toString().replace("-", ""), slot, y, title, body, color, System.currentTimeMillis())
+        if (!host.save(notes + note)) return null
         notes = notes + note
         rebuildTabs()
         place()
-        open(note.id, focusBody = true)
+        return note
+    }
+
+    private fun fold(n: PageNote) {
+        if (Motion.ms(1) == 0L) return
+        if (width == 0) { post { fold(n) }; return }
+        val tab = tabs[n.id]?.takeIf { it.visibility == View.VISIBLE } ?: return
+        val fill = parse(n.color)
+        val paper = ui.stack().apply {
+            background = ui.shape(fill, 12, darker(fill, .8f))
+            elevation = ui.dp(10).toFloat()
+            ui.pad(this, 14, 12, 14, 14)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        if (n.title.isNotBlank()) ui.add(paper, TextView(context).apply {
+            text = n.title; textSize = 15f; setTextColor(INK); isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
+            typeface = android.graphics.Typeface.create(kr.penlens.render.TextFace.base, android.graphics.Typeface.BOLD)
+        }, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT, bottom = 6)
+        ui.add(paper, TextView(context).apply {
+            text = n.body.trim(); textSize = 14f; setTextColor(INK); maxLines = 6; ellipsize = TextUtils.TruncateAt.END
+            typeface = kr.penlens.render.TextFace.base; setLineSpacing(0f, 1.15f)
+        }, LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        val w = ui.dp(CARD_W)
+        addView(paper, LayoutParams(w, LayoutParams.WRAP_CONTENT))
+        paper.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
+        val h = paper.measuredHeight.coerceAtLeast(1)
+        val margin = ui.dp(10).toFloat()
+        val tabRight = tab.x + tab.measuredWidth
+        val x = if (width - tabRight >= w + margin) tabRight + ui.dp(6) else (tab.x - w - ui.dp(6)).coerceAtLeast(margin)
+        val y = (tab.y - ui.dp(8)).coerceIn(margin, (height - h - margin).coerceAtLeast(margin))
+        paper.pivotX = 0f; paper.pivotY = 0f
+        paper.x = x; paper.y = y + ui.dp(6); paper.alpha = 0f
+        tab.alpha = 0f
+        paper.animate().alpha(1f).y(y).setDuration(Motion.ms(160)).setInterpolator(ease).withEndAction {
+            paper.animate().setStartDelay(Motion.ms(520)).x(tab.x).y(tab.y)
+                .scaleX(tab.measuredWidth.toFloat() / w).scaleY(tab.measuredHeight.toFloat() / h)
+                .alpha(0f).setDuration(Motion.ms(300)).setInterpolator(Motion.settle).withEndAction { removeView(paper) }.start()
+            tab.animate().setStartDelay(Motion.ms(700)).alpha(1f).setDuration(Motion.ms(160)).withEndAction {
+                tab.scaleX = 1.08f; tab.scaleY = 1.08f
+                tab.animate().scaleX(1f).scaleY(1f).setDuration(Motion.ms(220)).setInterpolator(Motion.settle).start()
+            }.start()
+        }.start()
     }
 
     fun open(id: String, focusBody: Boolean = false) {

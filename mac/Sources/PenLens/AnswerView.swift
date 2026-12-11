@@ -206,7 +206,8 @@ final class AnswerScheme: NSObject, WKURLSchemeHandler, @unchecked Sendable {
         func hex(_ light: UInt32, _ night: UInt32) -> String { String(format: "#%06X", (dark ? night : light) & 0xFF_FFFF) }
         return "<style>:root{--ink:\(hex(0xFF20_2431, 0xFFE3_E6EC));--muted:\(hex(0xFF51_596A, 0xFFA7_AFBD));"
             + "--accent:\(hex(0xFF36_4D9B, 0xFF93_A8F2));--neutral:\(hex(0xFFF4_F5F8, 0xFF27_2B32));"
-            + "--border:\(hex(0xFFD9_DDE5, 0xFF37_3C46))}</style>"
+            + "--border:\(hex(0xFFD9_DDE5, 0xFF37_3C46))}"
+            + "pre,.table,.katex-display{color-scheme:\(dark ? "dark" : "light")}</style>"
     }
 
     static func page(_ markdown: String, dark: Bool) -> String? {

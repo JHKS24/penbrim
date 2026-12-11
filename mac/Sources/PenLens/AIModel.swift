@@ -48,6 +48,10 @@ final class AIModel {
         models = ChatModels(credentials: credentials)
         conversations = ChatConversations.forLibrary(libraryRoot)
         service = ChatService(credentials: credentials, models: models, conversations: conversations)
+        service.nameLanguage = {
+            let code = InterfaceLanguage.shared.locale.language.languageCode?.identifier ?? "ko"
+            return Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "Korean"
+        }
     }
 
     private func provider(_ p: String) -> ChatProvider { ChatProvider(rawValue: p) ?? .openAI }
@@ -129,6 +133,11 @@ final class AIModel {
         guard provider(p) == .openAI else { return }
         service.keepOnOpenAI = on
         tick += 1
+    }
+
+    var openAIKeepLength: OpenAIKeepLength {
+        get { _ = tick; return service.openAIKeepLength }
+        set { service.openAIKeepLength = newValue; tick += 1 }
     }
 
     var aiCache: Bool {
@@ -238,6 +247,20 @@ final class AIModel {
         let listed = catalogs[choice.provider]?.first { $0.id == choice.model }?.label ?? choice.model
         return provider(choice.provider) == .compatible ? listed : "\(shortName(choice.provider)): \(listed)"
     }
+
+    var nameOn: Bool {
+        get { _ = tick; return ChatNameSettings.on }
+        set { ChatNameSettings.on = newValue; tick += 1 }
+    }
+
+    var nameChoice: ChatSuggestChoice? {
+        get { _ = tick; return ChatNameSettings.choice }
+        set { ChatNameSettings.choice = newValue; tick += 1 }
+    }
+
+    func nameEfforts(_ choice: ChatSuggestChoice) -> [String] { suggestEfforts(choice) }
+
+    func nameLabel(_ choice: ChatSuggestChoice) -> String { suggestLabel(choice) }
 
     func suggest(panelProvider: String?, picture: CGImage?, text: String?, quote: String?, recent: [String]) async throws -> [String] {
         let p: String, model: String, effort: String?

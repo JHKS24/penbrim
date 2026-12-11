@@ -115,3 +115,7 @@ public struct KeychainError: Error, CustomStringConvertible {
         return "이 맥에 저장하지 못했어요. \(why)"
     }
 }
+
+extension Keychain {
+    public func driveSealed() -> Bool? { refreshToken() == nil ? nil : driveKey() != nil }
+}

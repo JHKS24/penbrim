@@ -8,6 +8,9 @@
     <string name="suggest_again">"추천 다시 받기"</string>
     <string name="suggest_failed">"추천 질문을 받지 못했어요: %1$s"</string>
     <string name="suggest_send_desc">"%1$s 바로 묻기"</string>
+    <string name="chat2_suggest">"추천"</string>
+    <string name="chat2_suggest_on">"질문 추천 켜기: 쪽을 넘기면 화면을 AI에 보내 물어볼 만한 질문을 띄워요"</string>
+    <string name="chat2_suggest_off">"질문 추천 끄기"</string>
     <string name="task_suggest">"질문 추천"</string>
     <string name="set2_suggest_d_off">"꺼져 있어요. 켜면 보고 있는 화면에 맞는 질문 몇 개를 AI 창에 띄워요."</string>
     <string name="set2_suggest_d_on">"AI 창을 열어 둔 동안 쪽을 넘기거나, 글을 인용하거나, 답을 받으면 화면 그림과 노트 글을 이 모델에 보내 질문을 새로 골라요."</string>
@@ -22,4 +25,13 @@
     <string name="set2_suggest_effort_d">"낮을수록 빠르고 싸요."</string>
     <string name="set2_suggest_effort_chat">"대화 모델의 추론 단계를 따라요. 모델을 따로 고르면 바꿀 수 있어요."</string>
     <string name="set2_effort_same">"대화와 같게"</string>
+    <string name="task_name">"이름 추천"</string>
+    <string name="set2_name_head_d">"새 대화가 첫 답을 받으면 AI가 대화 이름을 지어요. 이름을 직접 바꾼 대화는 그대로 둬요."</string>
+    <string name="set2_name_switch">"이름 추천 켜기"</string>
+    <string name="set2_name_d_on">"첫 답을 받은 뒤 첫 질문과 답 앞부분을 이 모델에 보내 짧은 이름을 받아요."</string>
+    <string name="set2_name_d_off">"꺼져 있어요. 대화 목록에는 첫 질문이 이름 대신 보여요."</string>
+    <string name="set2_name_model">"이름 모델"</string>
+    <string name="set2_name_model_d">"짧은 이름만 짓는 일이라 싼 모델로 충분해요."</string>
+    <string name="set2_name_effort_chat">"대화 모델의 가장 낮은 추론 단계로 지어요. 모델을 따로 고르면 바꿀 수 있어요."</string>
+    <string name="set2_effort_lowest">"가장 낮게"</string>
 </resources>

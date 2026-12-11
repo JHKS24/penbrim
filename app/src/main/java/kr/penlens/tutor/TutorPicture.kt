@@ -14,9 +14,12 @@ internal object TutorPicture {
     private const val GRID_TEXT = 0xFF1F4FA6.toInt()
     private const val INK_BOX = 0xFFC8286E.toInt()
 
+    fun band(page: Bitmap): Int = band(page.width, page.height)
+    fun band(width: Int, height: Int): Int = (min(width, height) * .032f).toInt().coerceIn(22, 44)
+
     fun mark(page: Bitmap, anchors: PageAnchors): Bitmap {
         val w = page.width; val h = page.height
-        val band = (min(w, h) * .032f).toInt().coerceIn(22, 44)
+        val band = band(w, h)
         val out = Bitmap.createBitmap(w + 2 * band, h + 2 * band, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
         c.drawColor(Color.WHITE)

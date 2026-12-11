@@ -19,6 +19,7 @@ struct NoteScreen: View {
     @State private var content: NoteContent?
     @Environment(AIModel.self) private var ai
     @State private var capture = PageCapture()
+    @State private var tutor: TutorDriver?
     @State private var editor: NoteEditor?
     @State private var editState = EditState()
     @State private var bridge = EditBridge()
@@ -71,7 +72,8 @@ struct NoteScreen: View {
                     if ai.panel(note.id).open {
                         PanelEdge(width: $panelWidth, range: panelRange, onLeft: panelOnLeft).zIndex(1)
                         ChatPanel(note: note, content: content, position: position, capture: capture, chat: ai.panel(note.id),
-                                  panelOnLeft: $panelOnLeft, openRecordNote: openRecordNote) { ai.panel(note.id).open = false }
+                                  panelOnLeft: $panelOnLeft, openRecordNote: openRecordNote,
+                                  pin: { title, body in bridge.stack?.tuckPageNote(title: title, body: body) }) { ai.panel(note.id).open = false }
                             .id(ObjectIdentifier(ai.panel(note.id)))
                             .environment(\.layoutDirection, readingDirection)
                             .frame(width: min(max(CGFloat(panelWidth), panelRange.lowerBound), panelRange.upperBound))
@@ -116,7 +118,9 @@ struct NoteScreen: View {
                 return true
             }
         }
-        .onDisappear { BackRouter.shared.remove("note"); audio.stop() }
+        .onDisappear { BackRouter.shared.remove("note"); audio.stop(); tutor?.detach(); tutor = nil }
+        .onChange(of: editor.map(ObjectIdentifier.init)) { syncTutor() }
+        .onReceive(NotificationCenter.default.publisher(for: TutorChoices.changed)) { _ in syncTutor() }
         .onChange(of: scrollTick) { _, _ in flashPill() }
         .background {
             Group {
@@ -168,6 +172,17 @@ struct NoteScreen: View {
                                  width: 460, content: AnyView(TextBoxField(box: box, lines: 3...8)), buttons: buttons))
     }
 
+    private func syncTutor() {
+        if TutorChoices.on, editor != nil {
+            guard tutor == nil else { return }
+            tutor = TutorDriver(ai: ai, root: model.library.root, noteID: note.id, folder: note.folder,
+                                allNoteIDs: { [weak model] in model?.notes.map(\.id) ?? [] },
+                                sealed: { [weak model] in model?.keychain.driveSealed() })
+        } else {
+            tutor?.detach(); tutor = nil
+        }
+    }
+
     private var canvas: some View {
         ZStack {
             let _ = pageTick
@@ -191,7 +206,8 @@ struct NoteScreen: View {
                               withAnimation(.easeOut(duration: 0.2)) { panel.open = true }
                           },
                           editAsk: { editPDFAsk() },
-                          audio: audio, resume: resume, bookmarks: bookmarks, left: { [id = note.id] in $0.save(id) })
+                          audio: audio, resume: resume, bookmarks: bookmarks, left: { [id = note.id] in $0.save(id) },
+                          tutor: editState.reading ? nil : tutor)
             } else {
                 ProgressView()
             }
@@ -347,7 +363,8 @@ struct NoteScreen: View {
              MenuEntry(label: uiText("이 쪽에 메모지 붙이기"), icon: "ic_sticky_note", enabled: editor != nil && !editState.reading) {
                  bridge.stack?.addPageNote()
              },
-             MenuEntry(label: uiText("menu.ask_ai"), icon: "ic_sparkles") { if !ai.panel(note.id).open { toggleChat() } }],
+             MenuEntry(label: uiText("menu.ask_ai"), icon: "ic_sparkles") { if !ai.panel(note.id).open { toggleChat() } }]
+            + (tutor != nil ? [MenuEntry(label: uiText("강의 자막 넣기"), icon: "ic_captions") { showLectures() }] : []),
             [MenuEntry(label: uiText("menu.fullscreen"), icon: "ic_maximize") { (NSApp.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil) },
              MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { railOpen.toggle() }]
             + (scheme == .dark ? [MenuEntry(label: uiText("menu.note_invert"), icon: "ic_contrast", checked: noteDark) { NoteDark.set(!noteDark) }] : [])
@@ -364,6 +381,15 @@ struct NoteScreen: View {
             MenuEntry(label: uiText("menu.print"), icon: "ic_printer") { PDFSaver.print(content?.note ?? note) { overlays.notify($0) } },
             MenuEntry(label: uiText("set.title"), icon: "ic_settings") { openSettings() },
         ])
+    }
+
+    private func showLectures() {
+        guard let tutor else { return }
+        let list = LectureListModel(store: tutor.lectures, noteID: note.id)
+        list.notify = { overlays.notify($0) }
+        overlays.show(DialogSpec(title: uiText("강의 자막"), width: 480, content: AnyView(LectureList(model: list)),
+                                 buttons: [DialogButton(label: uiText("닫기")) {},
+                                           DialogButton(label: uiText("파일 넣기"), keepOpen: true) { list.add() }]))
     }
 
     private var slotInView: Int? {

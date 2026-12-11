@@ -30,11 +30,16 @@ enum ConversationWire {
     static func encode(_ value: ChatSpace) -> Data {
         var threads = [WireKey: DeltaJSON](), turns = [WireKey: DeltaJSON](), memos = [WireKey: DeltaJSON]()
         for chat in value.conversations {
-            threads[WireKey(chat.id)] = .obj([("name", .string(chat.name)), ("history", .bool(chat.history)), ("order", .number(String(chat.order!)))])
+            var thread: [(String, DeltaJSON)] = [("name", .string(chat.name)), ("history", .bool(chat.history)), ("order", .number(String(chat.order!)))]
+            if let id = chat.openaiConversation { thread.append(("openaiConversation", .string(id))) }
+            if let digest = chat.openaiMaterial { thread.append(("openaiMaterial", .string(digest))) }
+            threads[WireKey(chat.id)] = .obj(thread)
             for turn in chat.turns {
                 var fields: [(String, DeltaJSON)] = [("thread", .string(chat.id)), ("order", .number(String(turn.order!))),
                     ("q", .string(turn.question)), ("a", .string(turn.answer)), ("c", .string(turn.context)),
                     ("r", .string(turn.chain)), ("p", .string(turn.pdf)), ("m", .string(turn.by ?? ""))]
+                if let kind = turn.tutorKind { fields.append(("tutorKind", .string(kind))) }
+                if let id = turn.tutorSessionID { fields.append(("tutorSessionId", .string(id))) }
                 if let note = turn.sourceNoteID { fields.append(("sourceNoteId", .string(note))) }
                 if let slot = turn.pageSlot { fields.append(("pageSlot", .number(String(slot)))) }
                 if let time = turn.createdAt { fields.append(("createdAt", .number(String(time)))) }
@@ -57,9 +62,10 @@ enum ConversationWire {
     }
 
     static func decode(_ data: Data, active: String?) throws -> ChatSpace {
-        struct ThreadRow: Decodable { let name: String; let history: Bool; let order: Int64 }
+        struct ThreadRow: Decodable { let name: String; let history: Bool; let order: Int64; let openaiConversation: String?; let openaiMaterial: String? }
         struct TurnRow: Decodable { let thread: String; let order: Int64; let q, a: String; let c, r, p, m: String?
             let pageSlot: Int?; let createdAt: Int64?; let status, error, replyTo, revisionOf, sourceNoteId: String?
+            let tutorKind, tutorSessionId: String?
             let uModel: String?; let uIn, uCached, uOut: Int64?; let uPlan: Bool?
             var usage: ChatUsage? {
                 guard uIn != nil || uOut != nil else { return nil }
@@ -77,7 +83,7 @@ enum ConversationWire {
             turns[row.thread, default: []].append(ChatTurn(question: row.q, answer: row.a, context: row.c ?? "",
                 chain: row.r ?? "", pdf: row.p ?? "", id: id, by: row.m, order: row.order, pageSlot: row.pageSlot, createdAt: row.createdAt,
                 status: row.status.flatMap(ChatTurnStatus.init(rawValue:)), error: row.error, replyTo: row.replyTo, revisionOf: row.revisionOf, sourceNoteID: row.sourceNoteId,
-                usage: row.usage))
+                usage: row.usage, tutorKind: row.tutorKind, tutorSessionID: row.tutorSessionId))
         }
         var chats: [ChatConversation] = []
         for id in Set(wire.threads.keys).union(turns.keys) {
@@ -86,7 +92,7 @@ enum ConversationWire {
                 if left.order == right.order { return WireKey(left.id!) < WireKey(right.id!) }
                 return left.order! < right.order!
             }
-            chats.append(ChatConversation(id: id, name: row?.name ?? "복구된 대화", history: row?.history ?? false, turns: ordered, order: row?.order ?? 0))
+            chats.append(ChatConversation(id: id, name: row?.name ?? "복구된 대화", history: row?.history ?? false, turns: ordered, order: row?.order ?? 0, openaiConversation: row?.openaiConversation, openaiMaterial: row?.openaiMaterial))
         }
         chats.sort { $0.order == $1.order ? WireKey($0.id) < WireKey($1.id) : $0.order! > $1.order! }
         if chats.isEmpty { chats = ChatSpace.empty.conversations }

@@ -23,15 +23,17 @@ public struct ChatTurn: Codable, Sendable, Equatable {
     public var replyTo: String?
     public var revisionOf: String?
     public var usage: ChatUsage?
+    public var tutorKind: String?
+    public var tutorSessionID: String?
     var locallyPending: Bool?
     public init(question: String, answer: String, context: String = "", chain: String = "", pdf: String = "",
                 id: String? = nil, by: String? = nil, order: Int64? = nil, pageSlot: Int? = nil, createdAt: Int64? = nil,
                 status: ChatTurnStatus? = nil, error: String? = nil, replyTo: String? = nil, revisionOf: String? = nil, sourceNoteID: String? = nil,
-                usage: ChatUsage? = nil) {
+                usage: ChatUsage? = nil, tutorKind: String? = nil, tutorSessionID: String? = nil) {
         self.question = question; self.answer = answer; self.context = context; self.chain = chain; self.pdf = pdf
         self.id = id; self.by = by; self.order = order
         self.sourceNoteID = sourceNoteID; self.pageSlot = pageSlot; self.createdAt = createdAt; self.status = status
-        self.error = error; self.replyTo = replyTo; self.revisionOf = revisionOf; self.usage = usage
+        self.error = error; self.replyTo = replyTo; self.revisionOf = revisionOf; self.usage = usage; self.tutorKind = tutorKind; self.tutorSessionID = tutorSessionID
     }
 
     fileprivate func matches(_ other: Self) -> Bool {
@@ -72,6 +74,8 @@ public struct ChatConversation: Identifiable, Codable, Sendable, Equatable {
         return name
     }
     public var order: Int64? = nil
+    public var openaiConversation: String? = nil
+    public var openaiMaterial: String? = nil
 }
 public struct ChatMemory: Identifiable, Codable, Sendable, Equatable {
     public var id: String
@@ -95,7 +99,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         let excess = max(0, answered.count - 30)
         return answered.dropFirst((excess + trim - 1) / trim * trim).map {
             ChatTurn(question: $0.question.chatPrefix(ChatAsk.questionLimit), answer: $0.answer.chatPrefix(11000),
-                     context: $0.context.chatPrefix(4500), chain: $0.chain, pdf: $0.pdf, id: $0.id, by: $0.by)
+                     context: $0.context.chatPrefix(4500), chain: $0.chain, pdf: $0.pdf, id: $0.id, by: $0.by, tutorKind: $0.tutorKind, tutorSessionID: $0.tutorSessionID)
         }
     }
     mutating func merge(_ source: ChatSpace, from scope: String) {
@@ -130,6 +134,8 @@ public struct ChatSpace: Codable, Sendable, Equatable {
                         if chat.turns[i].error == nil { chat.turns[i].error = turn.error }
                         if chat.turns[i].replyTo == nil { chat.turns[i].replyTo = turn.replyTo }
                         if chat.turns[i].revisionOf == nil { chat.turns[i].revisionOf = turn.revisionOf }
+                        if chat.turns[i].tutorKind == nil { chat.turns[i].tutorKind = turn.tutorKind }
+                        if chat.turns[i].tutorSessionID == nil { chat.turns[i].tutorSessionID = turn.tutorSessionID }
                         if chat.turns[i].usage == nil { chat.turns[i].usage = turn.usage }
                         cursor = i
                     } else { chat.turns.insert(turn, at: cursor) }
@@ -174,7 +180,10 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     public private(set) var perNote = false
     @ObservationIgnored public var onForget: (@MainActor ([String]) -> Void)?
     private var spaces: [String: ChatSpace] = [:]
+    private struct HeldTutorTurn { let space: String, thread: String; var turn: ChatTurn }
+    @ObservationIgnored private var heldTutor: [String: [HeldTutorTurn]] = [:]
     public private(set) var recordsRevision = 0
+    public private(set) var transientRevision = 0
     @ObservationIgnored private var changedRecordSpaces = Set<String>()
     @ObservationIgnored private var searchIndex: (notes: [LocalNote], rows: [ChatRecord], sessions: [ChatSessionRecord], titles: [String: String])?
     @ObservationIgnored private var damaged = Set<String>()
@@ -182,11 +191,6 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     @ObservationIgnored private var library: NoteLibrary?
     @ObservationIgnored var pending = Set<String>()
     @ObservationIgnored private var inspected = Set<String>()
-    private static var chatEdits: [URL: ClosedRange<Int64>] = [:]
-    static func changedOnlyChat(in folder: URL, from: Int64, to: Int64) -> Bool {
-        guard let range = chatEdits[folder] else { return false }
-        return range.contains(from) && range.upperBound == to
-    }
     private static var libraries: [String: ChatConversations] = [:]
 
     public static func forLibrary(_ root: URL) -> ChatConversations {
@@ -231,7 +235,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         guard FileManager.default.fileExists(atPath: file(id).path) else { return nil }
         let value = read(id)
         guard !damaged.contains(id) else { throw ChatProblem("대화 파일을 읽지 못했어요.") }
-        return ConversationWire.encode(ConversationWire.stable(value))
+        return ConversationWire.encode(ConversationWire.stable(persisted(id, value)))
     }
 
     public func importNoteHistory(id: String, data: Data?) throws {
@@ -306,7 +310,60 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         selection = choice
         selectionDefaults.set([choice.owner, choice.thread], forKey: selectionKey)
     }
+    public func keepHeldTutorTurns(_ noteID: String) throws {
+        let pending = heldTutor[noteID] ?? []
+        let snapshots = Dictionary(uniqueKeysWithValues: Set(pending.map(\.space)).map { ($0, read($0)) })
+        heldTutor[noteID] = nil
+        do {
+            for (space, var value) in snapshots {
+                for thread in Set(pending.filter { $0.space == space }.map(\.thread)) {
+                    if let i = value.conversations.firstIndex(where: { $0.id == thread }) {
+                        try openAIDeletions.enqueue(value.conversations[i].openaiConversation.map { [$0] } ?? [])
+                        value.conversations[i].openaiConversation = nil; value.conversations[i].openaiMaterial = nil
+                    }
+                }
+                try write(space, value)
+            }
+        } catch { heldTutor[noteID] = pending; throw error }
+    }
+    public func dropHeldTutorTurns(_ noteID: String) throws {
+        let pending = heldTutor[noteID] ?? []
+        for space in Set(pending.map(\.space)) {
+            var value = readStored(space), changed = false
+            for thread in Set(pending.filter { $0.space == space }.map(\.thread)) {
+                if let i = value.conversations.firstIndex(where: { $0.id == thread }), let id = value.conversations[i].openaiConversation {
+                    try openAIDeletions.enqueue([id])
+                    value.conversations[i].openaiConversation = nil; value.conversations[i].openaiMaterial = nil; changed = true
+                }
+            }
+            if changed { try write(space, value) }
+            invalidateRecords(in: space)
+        }
+        heldTutor[noteID] = nil
+    }
+    public func hasHeldTutorTurns(in space: String, thread: String) -> Bool {
+        heldTutor.values.joined().contains { $0.space == space && $0.thread == thread }
+    }
+    func isHeldTutorTurn(_ id: String?) -> Bool { heldTutor.values.joined().contains { $0.turn.id == id } }
+    func tutorLog(_ noteID: String) -> TutorLog { library.map { TutorLogStore(documents: $0.root).read(noteID) } ?? TutorLog() }
+    private func persisted(_ space: String, _ value: ChatSpace) -> ChatSpace {
+        let ids = Set(heldTutor.values.joined().compactMap { $0.turn.id })
+        var result = value
+        for i in result.conversations.indices { result.conversations[i].turns.removeAll { $0.id.map(ids.contains) == true } }
+        return result
+    }
     public func read(_ space: String) -> ChatSpace {
+        _ = transientRevision
+        var value = readStored(space)
+        for item in heldTutor.values.joined() where item.space == space {
+            if let i = value.conversations.firstIndex(where: { $0.id == item.thread }), !value.conversations[i].turns.contains(where: { $0.id == item.turn.id }) {
+                value.conversations[i].turns.append(item.turn)
+                value.conversations[i].turns.sort { ($0.order ?? 0) < ($1.order ?? 0) }
+            }
+        }
+        return value
+    }
+    private func readStored(_ space: String) -> ChatSpace {
         if let cached = spaces[space] { return cached }
         let url = file(space)
         guard FileManager.default.fileExists(atPath: url.path) else { spaces[space] = .empty; return .empty }
@@ -372,14 +429,35 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         return value.portable == true ? value.conversations : ConversationWire.stable(value).conversations
     }
     private func invalidateRecords(in space: String) {
+        transientRevision &+= 1
         if searchIndex != nil, changedRecordSpaces.insert(space).inserted { recordsRevision &+= 1 }
+    }
+    var openAIDeletions: OpenAIConversationDeletions {
+        if let library { return .library(library.root) }
+        return OpenAIConversationDeletions(file: directory.appending(path: "openai-conversation-deletions.json"))
+    }
+    public func setOpenAIConversation(_ conversation: String?, for thread: String, in space: String) throws {
+        let value = read(space)
+        guard value.conversations.contains(where: { $0.id == thread }) else {
+            if let conversation { try openAIDeletions.enqueue([conversation]) }; return
+        }
+        try update(thread, in: space) { $0.openaiConversation = conversation; if conversation == nil { $0.openaiMaterial = nil } }
+    }
+    func setOpenAIMaterial(_ digest: String, for thread: String, in space: String) throws {
+        guard read(space).conversations.contains(where: { $0.id == thread && $0.openaiConversation != nil }) else { return }
+        try update(thread, in: space) { $0.openaiMaterial = digest }
     }
     public func removeTurn(_ id: String, in space: String, thread: String) throws {
         var value = ConversationWire.stable(read(space))
         guard let i = value.conversations.firstIndex(where: { $0.id == thread }),
               let j = value.conversations[i].turns.firstIndex(where: { $0.id == id }) else { return }
+        try openAIDeletions.enqueue(value.conversations[i].openaiConversation.map { [$0] } ?? [])
+        value.conversations[i].openaiConversation = nil
+        value.conversations[i].openaiMaterial = nil
         let turn = value.conversations[i].turns.remove(at: j)
         try write(space, value)
+        for note in Array(heldTutor.keys) { heldTutor[note]?.removeAll { $0.space == space && $0.thread == thread && $0.turn.id == id } }
+        invalidateRecords(in: space)
         forget([turn])
     }
     public func select(_ id: String, in space: String) throws {
@@ -397,12 +475,19 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     public func rename(_ id: String, in space: String, name: String) throws {
         try update(id, in: space) { $0.name = name.trimmingCharacters(in: .whitespacesAndNewlines).chatPrefix(80) }
     }
+    func renameStock(_ id: String, in space: String, name: String) throws {
+        guard let chat = read(space).conversations.first(where: { $0.id == id }),
+              ChatNaming.stockName(id: id, name: chat.name) else { return }
+        try rename(id, in: space, name: name)
+    }
     public func setHistory(_ enabled: Bool, for id: String, in space: String) throws {
         try update(id, in: space) { $0.history = enabled }
     }
     public func delete(_ id: String, in space: String) throws {
         var value = read(space)
+        try openAIDeletions.enqueue(value.conversations.filter { $0.id == id }.compactMap(\.openaiConversation))
         let gone = value.conversations.filter { $0.id == id }.flatMap(\.turns)
+        for note in Array(heldTutor.keys) { heldTutor[note]?.removeAll { $0.space == space && $0.thread == id } }
         value.conversations.removeAll { $0.id == id }
         if value.conversations.isEmpty { value.conversations = ChatSpace.empty.conversations }
         if !value.conversations.contains(where: { $0.id == value.active }) { value.active = value.conversations[0].id }
@@ -414,8 +499,11 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     }
     public func remove(_ space: String) throws {
         let value = read(space)
+        try openAIDeletions.enqueue(value.conversations.compactMap(\.openaiConversation))
+        if let library, library.note(id: space) != nil { try write(space, .empty) }
         do { if FileManager.default.fileExists(atPath: file(space).path) { try FileManager.default.removeItem(at: file(space)) } }
         catch { throw ChatProblem("대화를 지우지 못했어요.") }
+        for note in Array(heldTutor.keys) { heldTutor[note]?.removeAll { $0.space == space } }
         spaces.removeValue(forKey: space); damaged.remove(space); invalidateRecords(in: space); forget(value.conversations.flatMap(\.turns))
     }
     @discardableResult public func addMemory(_ text: String, in space: String) throws -> String {
@@ -441,7 +529,16 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         }
         try write(space, value)
     }
-    public func append(_ turn: ChatTurn, to id: String, in space: String) throws {
+    public func append(_ turn: ChatTurn, to id: String, in space: String, holdFor noteID: String? = nil) throws {
+        if let noteID {
+            guard let chat = read(space).conversations.first(where: { $0.id == id }) else { throw ChatProblem("대화를 찾지 못했어요.") }
+            var kept = Self.kept(turn)
+            if kept.id == nil { kept.id = UUID().uuidString }
+            kept.order = max(kept.order ?? Int64(Date().timeIntervalSince1970 * 1000), (chat.turns.compactMap(\.order).max() ?? 0) + 1)
+            heldTutor[noteID, default: []].append(HeldTutorTurn(space: space, thread: id, turn: kept))
+            invalidateRecords(in: space)
+            return
+        }
         try update(id, in: space) { chat in
             var kept = Self.kept(turn)
             if let order = kept.order, let last = chat.turns.compactMap(\.order).max(), order <= last { kept.order = last + 1 }
@@ -449,6 +546,14 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         }
     }
     func save(_ turn: ChatTurn, in space: String, thread: String, publish: Bool = true) throws {
+        for note in Array(heldTutor.keys) {
+            if let i = heldTutor[note]!.firstIndex(where: { $0.space == space && $0.thread == thread && $0.turn.id == turn.id }) {
+                var kept = Self.kept(turn); kept.order = heldTutor[note]![i].turn.order
+                heldTutor[note]![i].turn = kept
+                invalidateRecords(in: space)
+                return
+            }
+        }
         var value = read(space)
         guard let i = value.conversations.firstIndex(where: { $0.id == thread }),
               let j = value.conversations[i].turns.firstIndex(where: { $0.id == turn.id }) else { return }
@@ -464,6 +569,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
                             revisionOf: turn.revisionOf, sourceNoteID: turn.sourceNoteID)
         kept.locallyPending = turn.locallyPending
         kept.usage = turn.usage
+        kept.tutorKind = turn.tutorKind; kept.tutorSessionID = turn.tutorSessionID
         return kept
     }
     private func update(_ id: String, in space: String, change: (inout ChatConversation) -> Void) throws {
@@ -476,7 +582,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         return directory.appendingPathComponent(name + ".json")
     }
     private func write(_ space: String, _ input: ChatSpace, publish: Bool = true) throws {
-        var value = input
+        var value = persisted(space, input)
         guard !damaged.contains(space) else { throw ChatProblem("대화 파일을 읽지 못했어요. 원본을 확인해 주세요.") }
         do {
             if publish, let library, Catalog.isNoteId(space), let note = library.note(id: space), !note.driveOnly {
@@ -490,8 +596,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
                     edits.generation += 1
                     try edits.write(in: note.directory)
                     try NoteAttachments(note).publish([(ConversationWire.name, bytes)])
-                    let prior = Self.chatEdits[note.directory]
-                    Self.chatEdits[note.directory] = (prior?.upperBound == previous ? prior!.lowerBound : previous)...edits.generation
+                    NoteFiles.attachmentChanged(in: note.directory, from: previous, to: edits.generation)
                     library.edited(id: space)
                 }
                 value.portable = true

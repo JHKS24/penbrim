@@ -121,6 +121,8 @@
     <string name="jump_prev">"Previous page"</string>
     <string name="language_system">"System language"</string>
     <string name="library_add_folder">"Add folder"</string>
+    <string name="library_folder_expand">"Expand %1$s"</string>
+    <string name="library_folder_collapse">"Collapse %1$s"</string>
     <string name="library_artifacts">"Artifacts"</string>
     <string name="library_back_named">"Back to %1$s"</string>
     <string name="library_chats">"Conversations"</string>
@@ -276,7 +278,7 @@
     <string name="set_disconnect">"Disconnect"</string>
     <string name="set_drive">"Google Drive"</string>
     <string name="set_keep_openai">"Keep conversations on OpenAI and continue them"</string>
-    <string name="set_keep_openai_d">"When on, only the new question is sent and the conversation is kept on OpenAI for 30 days. When off, earlier turns are sent from this device each time."</string>
+    <string name="set_keep_openai_d">"When on, only the new question is sent and the conversation is kept on OpenAI. When off, earlier turns are sent from this device each time."</string>
     <string name="set_key_needed">"Enter an API key."</string>
     <string name="set_key_save">"Save key"</string>
     <string name="set_key_saved">"API key saved"</string>
@@ -350,7 +352,7 @@
     <string name="ui_add_dictated_text_to_this_page_as_a_text_box">"Add dictated text to this page as a text box"</string>
     <string name="ui_add_favorite_pen">"Add favorite pen"</string>
     <string name="ui_add_page">"Add page"</string>
-    <string name="ui_add_to_note_as_a_memo">"Add to note as a memo"</string>
+    <string name="ui_add_to_note_as_a_memo">"Add as a sticky note"</string>
     <string name="ui_add_to_toolbar">"Add to toolbar"</string>
     <string name="ui_added_to_favorite_pens">"Added to favorite pens."</string>
     <string name="ui_advanced_settings">"Advanced settings"</string>
@@ -587,7 +589,7 @@
     <string name="ui_insert_a_photo_camera_image_recording_text_box_or_page">"Insert a photo, camera image, recording, text box or page"</string>
     <string name="ui_insert_and_stop">"Insert and stop"</string>
     <string name="ui_insert_on_this_page">"Insert on this page"</string>
-    <string name="ui_insert_the_lecture_recap_as_a_memo_on_this_page">"Insert the lecture recap as a memo on this page"</string>
+    <string name="ui_insert_the_lecture_recap_as_a_memo_on_this_page">"Put the lecture recap on this page as a sticky note"</string>
     <string name="ui_inserted_continue_dictating_to_add_more_text">"Inserted. Continue dictating to add more text."</string>
     <string name="ui_inserting_images">"Inserting images…"</string>
     <string name="ui_inserting_pdf_pages">"Inserting PDF pages…"</string>
@@ -1008,7 +1010,7 @@
         <item quantity="one">%1$d note</item>
         <item quantity="other">%1$d notes</item>
     </plurals>
-    <string name="note_memo_page">"Added a memo to page %1$d."</string>
+    <string name="note_memo_page">"Put a sticky note on page %1$d."</string>
     <string name="note_inserted_page">"Inserted on page %1$d."</string>
     <string name="pen_remote_instructions">"Favorite pens: %1$d of %2$d. To switch pens away from the screen, enable Penbrim in S Pen settings under Air actions → App actions."</string>
     <string name="note_missing_page">"This note has no page %1$d."</string>

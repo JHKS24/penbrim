@@ -36,7 +36,7 @@
     <string name="ai_usage_limits_title">한 질문에 보내는 양</string>
     <string name="ai_limit_question">질문: %1$,d자까지</string>
     <string name="ai_limit_note">노트 글(보이는 쪽, 글상자, 글자 읽기): %1$,d자까지</string>
-    <string name="ai_limit_history">앞 대화: 최근 %1$d개까지, 넘으면 캐시가 깨지지 않게 %2$d개씩 덜어 내요. 답은 하나에 11,000자까지</string>
+    <string name="ai_limit_history">앞 대화: 대화는 모두 남고, 질문에는 최근 %1$d개까지 함께 가요. 넘으면 캐시가 깨지지 않게 오래된 것부터 %2$d개씩 묶어 빼요. 답은 하나에 11,000자까지</string>
     <string name="ai_limit_memos">체크한 메모: 합쳐서 %1$,d자까지</string>
     <string name="ai_limit_pdf">노트 PDF와 첨부 PDF: %1$d쪽, 합쳐서 %2$dMB까지</string>
     <string name="ai_limit_attach">첨부: 사진 %1$d장(긴 변 %2$dpx로 줄임), 파일 %3$d개, 텍스트 파일은 %4$,d자까지</string>

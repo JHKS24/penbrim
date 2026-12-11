@@ -49,6 +49,42 @@ extension NoteContent {
         }
     }
 
+    public func pdfTextLines(slot: Int) -> [(String, CGRect)] {
+        lock.withLock {
+            guard let (page, _, toFraction) = textPage(slot), page.numberOfCharacters > 0,
+                  let all = page.selection(for: NSRange(location: 0, length: page.numberOfCharacters)) else { return [] }
+            var lines: [(String, CGRect)] = []
+            var last: CGRect?
+            for piece in all.selectionsByLine() {
+                guard let words = piece.string?.trimmingCharacters(in: .whitespacesAndNewlines), !words.isEmpty else { continue }
+                let box = piece.bounds(for: page)
+                if let before = last, !lines.isEmpty {
+                    let size = min(before.height, box.height)
+                    let overlap = min(before.maxY, box.maxY) - max(before.minY, box.minY)
+                    if size > 0, overlap >= 0.5 * size, box.minX >= before.maxX - 0.5 * size {
+                        let gap = box.minX - before.maxX > 0.15 * size ? " " : ""
+                        let joined = before.union(box)
+                        lines[lines.count - 1] = (lines[lines.count - 1].0 + gap + words, toFraction(joined))
+                        last = joined
+                        continue
+                    }
+                }
+                lines.append((words, toFraction(box)))
+                last = box
+            }
+            return lines.filter { $0.1.width > 0 && $0.1.height > 0 }
+        }
+    }
+
+    public func findPDFText(slot: Int, _ needle: String) -> [CGRect] {
+        lock.withLock {
+            guard let (page, _, toFraction) = textPage(slot) else { return [] }
+            return Self.matches(needle, on: page, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive])
+                .compactMap { $0.selectionsByLine().first.map { toFraction($0.bounds(for: page)) } }
+                .filter { $0.width > 0 && $0.height > 0 }
+        }
+    }
+
     private func textPage(_ slot: Int) -> (PDFPage, CGAffineTransform, (CGRect) -> CGRect)? {
         guard let source = sourcePage(slot), let document = textDocument(), let page = document.page(at: source), let cg = page.pageRef else { return nil }
         let size = Self.visibleSize(cg)

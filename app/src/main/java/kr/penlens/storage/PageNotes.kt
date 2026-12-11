@@ -54,7 +54,7 @@ internal class PageNotes(private val documents: File) {
         const val NAME = "penlens-page-notes-v1.json"
         private const val MAX_BYTES = 4L * 1024 * 1024
         val COLORS = listOf("#FFF1A8", "#FFD6DE", "#D3E5FF", "#D5F2DB", "#E7DCFF")
-        fun isReservedFilename(name: String) = name == NAME
+        fun isReservedFilename(name: String) = name == NAME || kr.penlens.tutor.TutorLogStore.isReservedFilename(name) || kr.penlens.tutor.LectureTextStore.isReservedFilename(name)
 
         private val ID = Regex("[A-Za-z0-9_-]{1,64}")
         private val COLOR = Regex("#[0-9A-Fa-f]{6}")

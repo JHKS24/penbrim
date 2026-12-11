@@ -144,6 +144,7 @@ import Foundation
         case "openai", "claude": return store.read(field == "openai" ? "openai-key" : "claude-key").flatMap { String(data: $0, encoding: .utf8) }.map(AIValue.string)
         case "chatgpt": return store.read("chatgpt-tokens").flatMap { try? JSONDecoder().decode(ChatGPTTokens.self, from: $0) }.map { $0.shared() }
         case "openaiStore": return .bool(defaults.bool(forKey: "ai-openai-keep-on-server"))
+        case "openaiKeepLength": return .string(defaults.string(forKey: "ai-openai-keep-length") ?? "days30")
         default:
             guard let provider = ChatProvider.sharedName(String(field.dropFirst(7))) else { return nil }
             let model = defaults.string(forKey: "ai-model-\(provider.rawValue)") ?? ""
@@ -151,7 +152,7 @@ import Foundation
         }
     }
     private func empty(_ field: String, _ value: AIValue) -> Bool {
-        field == "openaiStore" ? value.bool != true : field.hasPrefix("models.") ? (value["model"]?.string ?? "").isEmpty : false
+        field == "openaiKeepLength" ? value.string == "days30" : field == "openaiStore" ? value.bool != true : field.hasPrefix("models.") ? (value["model"]?.string ?? "").isEmpty : false
     }
     private func apply(_ state: State, clearMissing: Bool = false) throws {
         for field in AIShareFormat.fields {
@@ -169,6 +170,7 @@ import Foundation
                 if store.read(account) != bytes { try store.write(account, bytes) }
             } else { try store.remove(account) }
         case "openaiStore": defaults.set(value?.bool ?? false, forKey: "ai-openai-keep-on-server")
+        case "openaiKeepLength": defaults.set(value?.string ?? "days30", forKey: "ai-openai-keep-length")
         default:
             guard let provider = ChatProvider.sharedName(String(field.dropFirst(7))) else { throw AIShareFormat.bad }
             let model = value?["model"]?.string ?? ""

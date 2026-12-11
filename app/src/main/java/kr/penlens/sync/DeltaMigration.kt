@@ -49,6 +49,7 @@ internal class DeltaMigration(private val source: RemoteFolder, private val dest
             if (DeltaFormat.hash(data) != DeltaFormat.manifestPattern.matchEntire(name)!!.groupValues[2]) DeltaFormat.bad()
             m.files.forEach { ref(it.ref) }
         }
+        if (destination !is EncryptedFolder) return plain(format, logical, inventory)
         for (item in inventory.filter { it.properties["plType"] in setOf("chunk-v2", "manifest-v2") && logical.none { name -> source.remoteName(name) == it.name } }) {
             val bytes = directory.resolve("orphan.part")
             source.downloadObject(item, bytes, DeltaFormat.MAX_FILE)
@@ -98,4 +99,88 @@ internal class DeltaMigration(private val source: RemoteFolder, private val dest
         }
         return migrated
     }
+    private fun plain(format: DeltaFormat.Format, logical: Set<String>, inventory: List<RemoteFolder.ObjectInfo>): List<String> {
+        val output = linkedMapOf<String, ByteArray>()
+        fun read(name: String, limit: Long) = source.get(name, limit).let {
+            if (it.code != 200) DeltaFormat.bad(); it.data
+        }
+        fun chunk(bytes: ByteArray, generation: Int = 1, manifest: Boolean = false): DeltaFormat.Ref {
+            val ref = DeltaStore.reference(DeltaFormat.hash(bytes), bytes.size.toLong(), generation, manifest)
+            output[ref.name] = bytes; return ref
+        }
+        val zipHashes = mutableMapOf<String, String>()
+        fun zip(hash: String): String = zipHashes.getOrPut(hash) {
+            val raw = read("penlens-v1-$hash.zip", 192L shl 20)
+            val out = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(out).use { target ->
+                java.util.zip.ZipInputStream(raw.inputStream()).use { input ->
+                    while (true) {
+                        val entry = input.nextEntry ?: break
+                        val body = input.readBytes()
+                        target.putNextEntry(java.util.zip.ZipEntry(entry.name).apply {
+                            time = 0; method = java.util.zip.ZipEntry.STORED
+                            size = body.size.toLong(); compressedSize = size
+                            crc = java.util.zip.CRC32().apply { update(body) }.value
+                        })
+                        target.write(body); target.closeEntry()
+                    }
+                }
+            }
+            val bytes = out.toByteArray(); val sha = DeltaFormat.hash(bytes)
+            output["penlens-v1-$sha.zip"] = bytes; sha
+        }
+        val legacy = format.legacy?.let { old ->
+            val catalog = DeltaFormat.parse(read(old.catalog.name, old.catalog.size), 8L shl 20)
+            val entries = catalog.getJSONArray("entries")
+            for (i in 0 until entries.length()) {
+                val row = entries.getJSONObject(i); row.put("sha256", zip(row.getString("sha256")))
+            }
+            val cat = chunk(DeltaFormat.canonical(catalog))
+            val deletions = old.deletions?.let { ref ->
+                val data = DeltaFormat.parse(read(ref.name, ref.size), 8L shl 20)
+                val rows = data.getJSONArray("deleted")
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    zipHashes[row.optString("sha256")]?.let { row.put("sha256", it) }
+                }
+                chunk(DeltaFormat.canonical(data))
+            }
+            old.copy(catalog = cat, deletions = deletions)
+        }
+        val manifests = mutableMapOf<String, DeltaFormat.Ref>()
+        for (name in logical.filter { DeltaFormat.manifestPattern.matches(it) }) {
+            val m = DeltaFormat.manifest(read(name, DeltaFormat.MAX_MANIFEST))
+            val kept = m
+            for (f in kept.files) if (f.ref.name !in output) output[f.ref.name] = read(f.ref.name, f.ref.size)
+            val generation = DeltaFormat.manifestPattern.matchEntire(name)!!.groupValues[1].toInt()
+            manifests[name] = chunk(kept.bytes(), generation, true)
+        }
+        for (item in inventory) {
+            val rowName = logical.firstOrNull { DeltaFormat.rowPattern.matches(it) && source.remoteName(it) == item.name } ?: continue
+            val row = DeltaFormat.row(read(rowName, DeltaFormat.MAX_ROW))
+            output[rowName] = row.copy(manifest = row.manifest?.let { manifests.getValue(it.name) }).bytes()
+        }
+        output[DeltaFormat.CATALOG] = read(DeltaFormat.CATALOG, DeltaFormat.MAX_CONTROL)
+        output[DeltaFormat.FORMAT] = format.copy(legacy = legacy).bytes()
+        for ((name, bytes) in output) {
+            val body = directory.resolve("plain-$name"); DeltaStore.atomic(body, bytes)
+            val properties = when {
+                DeltaFormat.rowPattern.matches(name) -> DeltaFormat.row(bytes).let { mapOf("plType" to "row-v2", "plGroup" to DeltaFormat.group(it.id, it.host), "plSeq" to it.seq.toString()) }
+                DeltaFormat.manifestPattern.matches(name) -> mapOf("plType" to "manifest-v2", "plGen" to DeltaFormat.manifestPattern.matchEntire(name)!!.groupValues[1])
+                DeltaFormat.chunkPattern.matches(name) -> mapOf("plType" to "chunk-v2", "plGen" to DeltaFormat.chunkPattern.matchEntire(name)!!.groupValues[1])
+                else -> emptyMap()
+            }
+            val existing = destination.refreshObject(name)
+            if (name == DeltaFormat.FORMAT || name == DeltaFormat.CATALOG) {
+                if (destination.putIndex(name, bytes, existing?.tag) == 412) throw CloudNotebooks.Contention()
+            } else {
+                val code = destination.putObject(name, body, properties, directory.resolve("plain-$name.upload"))
+                if (code !in listOf(200, 201, 204, 412)) throw IOException("Could not publish plain backup.")
+            }
+            val check = destination.get(name, bytes.size.toLong())
+            if (check.code != 200 || !check.data.contentEquals(bytes)) DeltaFormat.bad()
+        }
+        return logical.toList()
+    }
+
 }

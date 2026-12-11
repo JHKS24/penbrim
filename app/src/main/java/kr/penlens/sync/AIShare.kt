@@ -16,7 +16,7 @@ internal object AIShareFormat {
     const val CONNECTIONS = "penlens-ai-connections.json"
     const val LIMIT = 262144L
     val names = setOf(SECRET, CONNECTIONS)
-    val fields = setOf("openai", "claude", "gemini", "chatgpt", "models.OPENAI", "models.CHATGPT", "models.CLAUDE", "models.GEMINI", "openaiStore")
+    val fields = setOf("openai", "claude", "gemini", "chatgpt", "models.OPENAI", "models.CHATGPT", "models.CLAUDE", "models.GEMINI", "openaiStore", "openaiKeepLength")
     private val random = SecureRandom()
     private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     fun secret(): String = buildString { repeat(16) { append(ALPHABET[random.nextInt(ALPHABET.length)]) } }
@@ -84,6 +84,7 @@ internal object AIShareFormat {
         when (key) {
             "openai", "claude", "gemini" -> if (value !is String || value.length !in 8..600 || value.any { it.isWhitespace() || it.isISOControl() }) bad()
             "openaiStore" -> if (value !is Boolean) bad()
+            "openaiKeepLength" -> if (value !in setOf("days30", "untilDeleted")) bad()
             "chatgpt" -> {
                 val obj = value as? JSONObject ?: bad()
                 for (name in listOf("access_token", "refresh_token", "id_token")) {

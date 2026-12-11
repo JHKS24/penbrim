@@ -16,6 +16,7 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import kotlin.math.roundToInt
 import android.widget.Toast
 import kr.penlens.R
 import kr.penlens.assist.CatchUp
@@ -49,7 +50,7 @@ internal class NoteChatPanel(
     private val place: ((LecturePlace.Place) -> Unit)? = null,
     private val memo: ((String, String) -> Unit)? = null,
     private val tools: ((View) -> Unit)? = null,
-    private val pin: ((String) -> Unit)? = null,
+    private val pin: ((String, String) -> Unit)? = null,
     private val remember: ((String) -> Unit)? = null,
     private val threads: Threads? = null,
     private val title: (() -> String)? = null,
@@ -61,6 +62,7 @@ internal class NoteChatPanel(
         val contextWindow: (Provider) -> Int?,
         val suggest: (SuggestAsk, (Result<List<String>>) -> Unit) -> Boolean = { ask, _ -> ask.picture?.recycle(); false },
         val suggestOn: () -> Boolean = { false },
+        val setSuggestOn: (Boolean) -> Unit = {},
     )
 
     class SuggestAsk(val picture: Bitmap?, val text: String?, val quote: String?, val recent: List<String>, val provider: Provider?)
@@ -173,6 +175,16 @@ internal class NoteChatPanel(
         later.postDelayed(suggestSoon, SUGGEST_DELAY)
     }
 
+    private fun turnSuggest(on: Boolean) {
+        val tools = ai ?: return
+        tools.setSuggestOn(on)
+        later.removeCallbacks(suggestSoon)
+        suggestToken++; suggesting = false; suggestKey = null
+        suggested = emptyList(); suggestFailure = null
+        if (on) suggest(false) else paintSuggest?.invoke()
+        syncComposer?.invoke()
+    }
+
     private fun suggest(force: Boolean) {
         val tools = ai ?: return
         if (disposed || mainView == null) return
@@ -258,11 +270,10 @@ internal class NoteChatPanel(
     private var syncComposer: (() -> Unit)? = null
     private var paintSend: (() -> Unit)? = null
     private var answers: AnswerViews? = null
-    private var answersMoved: () -> Unit = {}
     private var drawerHost: android.widget.FrameLayout? = null
     private var mainView: View? = null
     private var drawer: View? = null
-    private fun answerPages() = answers ?: AnswerViews(context, onQuote = ::quote) { answersMoved() }.also { answers = it }
+    private fun answerPages() = answers ?: AnswerViews(context, onQuote = ::quote).also { answers = it }
     private var paintQuote: (() -> Unit)? = null
 
     private var suggested: List<String> = emptyList()
@@ -281,7 +292,7 @@ internal class NoteChatPanel(
     fun hidden() {
         saveDraft(threadId, session.draft)
         drawerHost = null; mainView = null; drawer = null; emptyHeading = null; emptyAlong = null; paintSend = null; paintContext = null; paintSubbar = null
-        input = null; paintMessages = null; syncComposer = null; answersMoved = {}; paintQuote = null; paintSuggest = null
+        input = null; paintMessages = null; syncComposer = null; paintQuote = null; paintSuggest = null
         later.removeCallbacks(suggestSoon)
         if (suggesting) { suggestToken++; suggesting = false; suggestKey = null }
         answers?.release(); answers = null
@@ -1055,32 +1066,82 @@ internal class NoteChatPanel(
         }.apply { addView(history); isFillViewport = true }
         var stick = true
         var searchAnchor: View? = null
+        var lastTouch = 0L
         scroller.setOnTouchListener { _, event ->
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) { searchAnchor = null; targetTurn = null }
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN || event.actionMasked == android.view.MotionEvent.ACTION_MOVE) {
+                lastTouch = android.os.SystemClock.uptimeMillis()
+            }
+            false
+        }
+        scroller.setOnGenericMotionListener { _, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_SCROLL) lastTouch = android.os.SystemClock.uptimeMillis()
             false
         }
         val toTop = jumpButton(R.drawable.ic_arrow_up_to_line, context.getString(R.string.chat_to_top))
         val toEnd = jumpButton(R.drawable.ic_arrow_down_to_line, context.getString(R.string.chat_to_end))
-        val jumps = stack().apply { add(this, toTop, 40, 40, bottom = 8); add(this, toEnd, 40, 40) }
+        val jumps = stack().apply { add(this, toTop, 40, 40, bottom = 8); add(this, toEnd, 40, 40); visibility = View.GONE }
         var renderedChat: kr.penlens.context.Conversation? = null
+        var jumpsAwake = false
+        var jumpsShown = false
         fun showJumps() {
             val room = history.height - scroller.height
             val y = scroller.scrollY
-            toTop.visibility = if (room > dp(8) && (y > dp(24) || shownTurns < (renderedChat?.turns?.size ?: 0))) View.VISIBLE else View.INVISIBLE
-            toEnd.visibility = if (room > dp(8) && y < room - dp(24)) View.VISIBLE else View.INVISIBLE
-            jumps.visibility = if (toTop.visibility == View.VISIBLE || toEnd.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+            val canTop = room > dp(8) && (y > dp(24) || shownTurns < (renderedChat?.turns?.size ?: 0))
+            val canEnd = room > dp(8) && y < room - dp(24)
+            toTop.visibility = if (canTop) View.VISIBLE else View.INVISIBLE
+            toEnd.visibility = if (canEnd) View.VISIBLE else View.INVISIBLE
+            val show = jumpsAwake && (canTop || canEnd)
+            if (show == jumpsShown) return
+            jumpsShown = show
+            jumps.animate().cancel()
+            if (show) {
+                if (jumps.visibility != View.VISIBLE) { jumps.alpha = 0f; jumps.visibility = View.VISIBLE }
+                jumps.animate().alpha(1f).setDuration(Motion.ms(150)).start()
+            } else {
+                jumps.animate().alpha(0f).setDuration(Motion.ms(300)).withEndAction { if (!jumpsShown) jumps.visibility = View.GONE }.start()
+            }
         }
-        scroller.setOnScrollChangeListener { _, _, y, _, _ -> stick = y + scroller.height >= history.height - dp(24); showJumps() }
-        history.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> showJumps() }
-        answersMoved = {
+        val sleepJumps = Runnable { jumpsAwake = false; showJumps() }
+        fun wakeJumps() {
+            jumpsAwake = true
+            later.removeCallbacks(sleepJumps); later.postDelayed(sleepJumps, 1500)
+            showJumps()
+        }
+        var placeRow: View? = null
+        var placeInto = 0f
+        fun notePlace() {
+            val y = scroller.scrollY
+            placeRow = null
+            for (i in 0 until history.childCount) {
+                val row = history.getChildAt(i)
+                if (row.visibility == View.VISIBLE && row.bottom > y) {
+                    placeRow = row
+                    placeInto = if (row.height > 0) (y - row.top).toFloat() / row.height else 0f
+                    break
+                }
+            }
+        }
+        scroller.setOnScrollChangeListener { _, _, y, _, _ ->
+            stick = y + scroller.height >= history.height - dp(24)
+            notePlace()
+            if (android.os.SystemClock.uptimeMillis() - lastTouch < 1500) wakeJumps() else showJumps()
+        }
+        scroller.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val anchor = searchAnchor
-            if (anchor != null) scroller.post { if (searchAnchor === anchor) scroller.scrollTo(0, anchor.top) }
-            else if (stick) scroller.post { scroller.scrollTo(0, (history.height - scroller.height).coerceAtLeast(0)) }
+            val row = placeRow
+            when {
+                anchor != null && anchor.parent === history -> scroller.scrollTo(0, anchor.top)
+                stick -> scroller.scrollTo(0, (history.height - scroller.height).coerceAtLeast(0))
+                row != null && row.parent === history -> scroller.scrollTo(0, row.top + (placeInto * row.height).roundToInt())
+            }
+            showJumps()
         }
         val pages = answerPages()
         var keepFromEnd: Int? = null
         var toStart = false
         toTop.setOnClickListener {
+            wakeJumps()
             targetTurn = null; searchAnchor = null
             stick = false
             val turnCount = renderedChat?.turns?.size ?: 0
@@ -1088,6 +1149,7 @@ internal class NoteChatPanel(
             else scroller.smoothScrollTo(0, 0)
         }
         toEnd.setOnClickListener {
+            wakeJumps()
             targetTurn = null; searchAnchor = null
             stick = true
             scroller.smoothScrollTo(0, (history.height - scroller.height).coerceAtLeast(0))
@@ -1305,6 +1367,9 @@ internal class NoteChatPanel(
         val webTool = tool(context.getString(R.string.chat2_web), R.drawable.ic_globe, context.getString(R.string.chat2_web_toggle))
         webTool.setOnClickListener { web = !web; prefs.edit().putBoolean("web-search", web).apply(); syncComposer?.invoke() }
         add(bar, webTool, WRAP, 30, right = 2)
+        val suggestTool = tool(context.getString(R.string.chat2_suggest), R.drawable.ic_wand_sparkles, context.getString(R.string.chat2_suggest_on))
+        suggestTool.setOnClickListener { if (!busy) turnSuggest(ai?.suggestOn?.invoke() != true) }
+        if (ai != null) add(bar, suggestTool, WRAP, 30, right = 2)
         flex(bar)
         val modelTool = tool("", 0, context.getString(R.string.ui_choose_ai_provider_and_model)).apply {
             ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(180)
@@ -1313,6 +1378,33 @@ internal class NoteChatPanel(
         val submitButton = icon(R.drawable.ic_arrow_up, context.getString(R.string.chat_send)) { if (busy) session.sending?.stop?.complete(Unit) else submit() }
         add(bar, submitButton, 34, 34)
         add(box, bar, FILL, WRAP)
+        val named = listOf(quickTool to context.getString(R.string.chat2_quick), webTool to context.getString(R.string.chat2_web),
+            suggestTool to context.getString(R.string.chat2_suggest))
+        var fitted = -1
+        fun fitBar() {
+            val width = bar.width
+            if (width <= 0) return
+            fitted = width
+            named.forEach { (b, name) -> b.text = name; b.compoundDrawablePadding = dp(5) }
+            modelTool.maxWidth = dp(180)
+            val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            fun need(skip: View? = null): Int {
+                var sum = bar.paddingLeft + bar.paddingRight
+                for (i in 0 until bar.childCount) {
+                    val c = bar.getChildAt(i)
+                    val lp = c.layoutParams as LinearLayout.LayoutParams
+                    if (c.visibility == View.GONE || lp.weight > 0f) continue
+                    sum += lp.leftMargin + lp.rightMargin
+                    if (c === skip) continue
+                    c.measure(if (lp.width > 0) View.MeasureSpec.makeMeasureSpec(lp.width, View.MeasureSpec.EXACTLY) else any, any)
+                    sum += c.measuredWidth
+                }
+                return sum
+            }
+            if (need() > width) named.forEach { (b, _) -> b.text = ""; b.compoundDrawablePadding = 0 }
+            modelTool.maxWidth = (width - need(skip = modelTool)).coerceIn(dp(48), dp(180))
+        }
+        bar.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ -> if (right - left != fitted) bar.post { fitBar() } }
         add(footer, suggestStrip(), FILL, WRAP, bottom = 8)
         add(footer, box, FILL, WRAP)
         add(root, footer, FILL, WRAP)
@@ -1366,6 +1458,7 @@ internal class NoteChatPanel(
                 else -> listOfNotNull(chipModel(m.label(chosenAi).ifBlank { m.current(chosenAi) }),
                     effortName()?.let { chipEffort(m.effort(chosenAi)) }).joinToString(" ")
             }
+            if (modelTool.text.toString() != chip) bar.post { fitBar() }
             modelTool.text = chip
             modelTool.contentDescription = context.getString(R.string.chat2_model_chip_desc, chip)
             modelTool.tooltipText = chosenAi?.let { buttonName(it) }
@@ -1376,6 +1469,10 @@ internal class NoteChatPanel(
             webTool.tooltipText = if (searchable) context.getString(R.string.chat2_web_toggle) else context.getString(R.string.chat2_no_web_search)
             webTool.contentDescription = if (web && searchable) context.getString(R.string.chat2_web_search_on) else context.getString(R.string.chat2_web_search_off)
             paintTool(quickTool, false, !busy)
+            val suggestOn = ai?.suggestOn?.invoke() == true
+            paintTool(suggestTool, suggestOn, !busy)
+            suggestTool.contentDescription = context.getString(R.string.task_suggest)
+            suggestTool.tooltipText = context.getString(if (suggestOn) R.string.chat2_suggest_off else R.string.chat2_suggest_on)
             paintAttachTool?.invoke()
             paintQuote?.invoke()
             field.isEnabled = true
@@ -1452,7 +1549,7 @@ internal class NoteChatPanel(
         if (catchUp && memo != null) add(actions, button(context.getString(R.string.ui_add_to_note_as_a_memo), R.drawable.ic_sticky_note, "primary", 13,
             description = context.getString(R.string.ui_insert_the_lecture_recap_as_a_memo_on_this_page)) { memo.invoke(shown, question) }, WRAP, 36, right = 6)
         add(actions, icon(R.drawable.ic_copy, context.getString(R.string.tool_copy), tint = Palette.muted) { copy(shown) }, 40, 40)
-        if (!catchUp && (pin != null || remember != null)) add(actions, icon(R.drawable.ic_sticky_note, context.getString(R.string.chat_memo), tint = Palette.muted) { addMemo(shown) }, 40, 40)
+        if (!catchUp && (pin != null || remember != null)) add(actions, icon(R.drawable.ic_sticky_note, context.getString(R.string.chat_memo), tint = Palette.muted) { addMemo(shown, question) }, 40, 40)
         if (!catchUp) {
             val redo = icon(R.drawable.ic_refresh_cw, context.getString(R.string.chat_again), tint = Palette.muted) {}
             redo.setOnClickListener { againMenu(redo, index, question) }
@@ -1496,7 +1593,7 @@ internal class NoteChatPanel(
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(context.getString(R.string.ui_ai_reply), text))
     }
 
-    private fun addMemo(shown: String) {
+    private fun addMemo(shown: String, question: String) {
         val field = EditText(context).apply {
             setText(plain(shown)); textSize = 14f; setTextColor(Palette.ink)
             background = ui.shape(Palette.neutral, 10, Palette.border); ui.pad(this, 12, 10)
@@ -1514,7 +1611,7 @@ internal class NoteChatPanel(
             .setNegativeButton(context.getString(R.string.c_cancel), null)
         val onPage = pin
         val toMemos = remember
-        if (onPage != null) builder.setPositiveButton(context.getString(R.string.ui_insert_on_this_page)) { _, _ -> body()?.let(onPage) }
+        if (onPage != null) builder.setPositiveButton(context.getString(R.string.memo2_put_on_page)) { _, _ -> body()?.let { onPage(it, question) } }
         if (toMemos != null) {
             val save = android.content.DialogInterface.OnClickListener { _, _ -> body()?.let(toMemos) }
             if (onPage != null) builder.setNeutralButton(context.getString(R.string.ui_save_as_conversation_memo), save) else builder.setPositiveButton(context.getString(R.string.ui_save_as_conversation_memo), save)

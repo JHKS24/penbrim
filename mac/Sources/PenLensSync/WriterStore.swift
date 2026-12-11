@@ -63,7 +63,7 @@ struct WriterStore: Sendable {
         return Self.reference(hash: hash, size: Int64(size), generation: generation)
     }
     func image(_ manifest: DeltaFormat.Manifest) throws -> DeltaMerge.Image {
-        let small = Set([WireKey("notebook.json"), DeltaMerge.order, DeltaMerge.hidden, DeltaMerge.pdfPages, DeltaMerge.names, DeltaMerge.deleted, DeltaMerge.conversationFile])
+        let small = Set([WireKey("notebook.json"), DeltaMerge.order, DeltaMerge.hidden, DeltaMerge.pdfPages, DeltaMerge.names, DeltaMerge.deleted, DeltaMerge.conversationFile, DeltaMerge.tutorFile])
         return try DeltaMerge.Image(manifest, Dictionary(uniqueKeysWithValues: manifest.files.filter { small.contains($0.path) }.map { ($0.path, try Data(contentsOf: file($0.ref.sha256))) }))
     }
     struct Capture: Sendable { let image: DeltaMerge.Image; let generation: Int64 }

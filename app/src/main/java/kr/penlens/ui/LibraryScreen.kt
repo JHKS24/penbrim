@@ -191,6 +191,7 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
     private var railBox: FrameLayout? = null
     private var railMotion: android.animation.ValueAnimator? = null
     private var railShown = prefs.getBoolean("rail-shown", true)
+    private val openFolders = HashSet<String>(prefs.getStringSet("folders-open", emptySet()).orEmpty())
     private lateinit var bar: LinearLayout
     private lateinit var list: ListView
     private lateinit var fab: ImageButton
@@ -738,16 +739,17 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
         add(outer, head, FILL, 48, bottom = 12)
         val col = stack()
         fun entry(label: String, icon: Int, title: String, count: Int?, tint: Int? = null, indent: Int = 0,
-                  cloud: Boolean = false, long: ((View) -> Unit)? = null) {
+                  cloud: Boolean = false, arrow: View? = null, arrowRoom: Boolean = false, long: ((View) -> Unit)? = null): LinearLayout {
             val active = selected == label
             val line = row().apply {
-                pad(this, 14 + 16 * indent, 0, 12, 0)
+                pad(this, (if (arrowRoom) 2 else 14) + 16 * indent, 0, 12, 0)
                 background = RippleDrawable(ColorStateList.valueOf(Palette.inkA(0x1A)), if (active) selectionMark() else null, shape(Palette.paper, 6))
                 contentDescription = title + (if (count != null) ", $count" else "") + if (active) context.getString(R.string.ui_selected) else ""
                 setOnClickListener { go { actions.navigate(label) } }
                 if (long != null) setOnLongClickListener { long(this); true }
                 pressable(this)
             }
+            if (arrowRoom) add(line, arrow ?: View(context), 24, 40)
             add(line, iconMark(icon, tint ?: if (active) Palette.accent else Palette.muted).apply { pad(this, 0, 0) }, 20, 20, right = 12)
             add(line, text(title, 14, if (active) Palette.ink else Palette.muted, active).apply {
                 isSingleLine = true; ellipsize = TextUtils.TruncateAt.END }, 0, 40, 1f)
@@ -757,6 +759,7 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
             }
             if (count != null) add(line, text("$count", 13, Palette.quiet), WRAP, 40, left = 8)
             add(col, line, FILL, 40, bottom = 2)
+            return line
         }
         entry(ALL, R.drawable.ic_library_big, context.getString(R.string.ui_all_notes), documents.size)
         entry(FOLDERS, R.drawable.ic_folder, context.getString(R.string.library_folders), null)
@@ -769,12 +772,44 @@ internal class LibraryScreen(private val ui: Ui, private val thumbnail: (Noteboo
         add(heading, icon(R.drawable.ic_folder_plus, context.getString(R.string.library_add_folder)) { go { actions.addFolder("") } }, 40, 40)
         add(col, heading, FILL, 40)
         val marks = actions.driveMarks()
+        val parents = folders.map(FolderPath::parent).filter { it.isNotEmpty() }.toSet()
+        if (selected !in RESERVED) {
+            var above = FolderPath.parent(selected)
+            while (above.isNotEmpty()) { openFolders.add(above); above = FolderPath.parent(above) }
+        }
+        val rows = LinkedHashMap<String, View>()
+        val arrows = HashMap<String, View>()
+        fun fold(turning: String? = null) {
+            for ((folder, line) in rows) {
+                var above = FolderPath.parent(folder)
+                var shown = true
+                while (above.isNotEmpty()) { if (above !in openFolders) { shown = false; break }; above = FolderPath.parent(above) }
+                line.visibility = if (shown) View.VISIBLE else View.GONE
+            }
+            for ((folder, arrow) in arrows) {
+                val open = folder in openFolders
+                if (folder == turning) arrow.animate().rotation(if (open) 90f else 0f).setDuration(Motion.ms(160)).setInterpolator(Motion.easeOut).start()
+                else arrow.rotation = if (open) 90f else 0f
+                arrow.contentDescription = context.getString(if (open) R.string.library_folder_collapse else R.string.library_folder_expand, FolderPath.name(folder))
+            }
+        }
         folders.forEach { folder ->
-            entry(folder, R.drawable.ic_folder, FolderPath.name(folder), folderCounts[folder] ?: 0, folderColor(context, folder),
-                indent = minOf(FolderPath.depth(folder), 4), cloud = folder in marks?.folders.orEmpty()) { anchor ->
+            val arrow = if (folder !in parents) null else iconMark(R.drawable.ic_chevron_right, Palette.quiet).apply {
+                pad(this, 5, 13)
+                setOnClickListener {
+                    if (!openFolders.add(folder)) openFolders.remove(folder)
+                    prefs.edit().putStringSet("folders-open", openFolders.filter { it in folders }.toSet()).apply()
+                    fold(turning = folder)
+                }
+            }
+            if (arrow != null) arrows[folder] = arrow
+            rows[folder] = entry(folder, R.drawable.ic_folder, FolderPath.name(folder), folderCounts[folder] ?: 0, folderColor(context, folder),
+                indent = minOf(FolderPath.depth(folder), 4), cloud = folder in marks?.folders.orEmpty(),
+                arrow = arrow, arrowRoom = parents.isNotEmpty()) { anchor ->
                 if (dismiss == null) folderMenu(anchor, folder) else go { manageFolders() }
             }
         }
+        fold()
         if (folders.isEmpty()) add(col, text(context.getString(R.string.library_no_folders), 12, Palette.muted), FILL, WRAP, left = 12, top = 2, bottom = 6)
         dots(col, 8, 8, 6)
         add(col, button(context.getString(R.string.library_artifacts), R.drawable.ic_app_window, size = 15, alignLeft = true) { go(actions::artifacts) }, FILL, 44)

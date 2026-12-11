@@ -251,6 +251,11 @@ class LocalNotebooks(context: Context) : NotebookStore {
             NotebookChanges.willChange(root, id)
             inkStore.deleteNote(id)
             pdf(id).delete()
+            val conversationFile = attachments(id).resolve(kr.penlens.context.ConversationWire.NAME)
+            if (conversationFile.isFile) {
+                val space = kr.penlens.context.ConversationWire.decode(conversationFile.readBytes(), null)
+                kr.penlens.context.OpenAIConversationDeletions(root).enqueue(space.conversations.mapNotNull { it.openaiConversation })
+            }
             attachments(id).deleteRecursively()
             recordings(id).deleteRecursively()
             write(notebooks().filter { it.id != id }, prefs.edit())

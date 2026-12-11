@@ -8,6 +8,9 @@
     <string name="suggest_again">"Suggest again"</string>
     <string name="suggest_failed">"No suggestions came back: %1$s"</string>
     <string name="suggest_send_desc">"Ask %1$s now"</string>
+    <string name="chat2_suggest">"Suggest"</string>
+    <string name="chat2_suggest_on">"Turn on question suggestions: a page turn sends the screen to the AI for questions worth asking"</string>
+    <string name="chat2_suggest_off">"Turn off question suggestions"</string>
     <string name="task_suggest">"Question suggestions"</string>
     <string name="set2_suggest_d_off">"Off. When on, a few questions that fit the screen you are reading show in the AI panel."</string>
     <string name="set2_suggest_d_on">"While the AI panel is open, turning a page, quoting text or getting an answer sends a picture of the screen and the note text to this model for new questions."</string>
@@ -22,4 +25,13 @@
     <string name="set2_suggest_effort_d">"Lower is faster and cheaper."</string>
     <string name="set2_suggest_effort_chat">"Follows the reasoning level of the chat model. Pick a model for this to change it."</string>
     <string name="set2_effort_same">"Same as chat"</string>
+    <string name="task_name">"Conversation names"</string>
+    <string name="set2_name_head_d">"When a new conversation gets its first answer, the AI gives it a name. Conversations you renamed yourself are left as they are."</string>
+    <string name="set2_name_switch">"Turn on conversation names"</string>
+    <string name="set2_name_d_on">"After the first answer, the first question and the start of the answer go to this model for a short name."</string>
+    <string name="set2_name_d_off">"Off. The conversation list shows each first question instead of a name."</string>
+    <string name="set2_name_model">"Model for names"</string>
+    <string name="set2_name_model_d">"It only writes a short name, so a cheap model is enough."</string>
+    <string name="set2_name_effort_chat">"Uses the lowest reasoning level of the chat model. Pick a model for this to change it."</string>
+    <string name="set2_effort_lowest">"Lowest"</string>
 </resources>

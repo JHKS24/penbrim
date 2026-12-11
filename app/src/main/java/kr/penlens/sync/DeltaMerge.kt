@@ -16,6 +16,7 @@ internal object DeltaMerge {
     data class Image(val manifest: DeltaFormat.Manifest, val read: (DeltaFormat.Ref) -> ByteArray) {
         val files = manifest.byPath
         val pdfSources by lazy { bytes(PDF_PAGES)?.let(PdfPageSources::decode).orEmpty() }
+        val tutor by lazy { bytes(DeltaTutors.PATH)?.let(DeltaTutors::read).orEmpty() }
         val chats by lazy { files[DeltaChats.PATH]?.let { DeltaChats.read(read(it)) }.orEmpty() }
         fun bytes(path: String): ByteArray? = files[path]?.let { if (it.size > 16L * 1024 * 1024) DeltaFormat.bad(); read(it) }
         val meta: JSONObject by lazy {
@@ -116,8 +117,16 @@ internal object DeltaMerge {
                 put(key, entity.value, emptySet(), m.revisions[key] ?: m.revisions[DeltaChats.CONTAINER] ?: initial)
             }
         }
+        if (DeltaTutors.PATH in image.files) {
+            used += DeltaTutors.PATH
+            put(DeltaTutors.CONTAINER, fingerprint(image.files, listOf(DeltaTutors.PATH)), emptySet())
+            val keep = DeltaFormat.parse(image.bytes(DeltaTutors.PATH)!!, DeltaFormat.MAX_FILE).opt("keep")
+            put(DeltaTutors.KEEP, value(keep), emptySet(), m.revisions[DeltaTutors.KEEP] ?: m.revisions[DeltaTutors.CONTAINER] ?: initial)
+            for ((key, entity) in image.tutor) put(key, entity.value, emptySet(), m.revisions[key] ?: m.revisions[DeltaTutors.CONTAINER] ?: initial)
+        }
         for (path in image.files.keys - used) put("file/$path", fingerprint(image.files, listOf(path)), setOf(path))
         for (key in m.revisions.keys - result.keys) {
+            if (DeltaTutors.isKey(key) && DeltaTutors.PATH !in image.files) continue
             if (!DeltaChats.isKey(key) || DeltaChats.PATH in image.files) put(key, "deleted", emptySet())
         }
         return result
@@ -160,7 +169,7 @@ internal object DeltaMerge {
         val all = images.map { groups(it) }
         val selected = linkedMapOf<String, Group>(); val conflicts = linkedSetOf<String>()
         for (key in all.flatMap { it.keys }.toSet().sortedWith(DeltaFormat.utf8Order)) {
-            if (DeltaChats.isKey(key)) continue
+            if (DeltaChats.isKey(key) || DeltaTutors.isKey(key)) continue
             val candidates = all.mapNotNull { it[key] }
             for (a in candidates) for (b in candidates) if (a.version == b.version && a.value != b.value) DeltaFormat.bad()
             val frontier = candidates.filter { a -> candidates.none { b -> DeltaFormat.before(a.version, b.version) } }
@@ -211,9 +220,11 @@ internal object DeltaMerge {
         }
         if (images.any { DELETED in it.files } || deleted.isNotEmpty())
             aggregate(DELETED, DeltaFormat.canonical(JSONObject().put("version", 1).put("recordings", JSONArray(deleted))))
+        val tutor = DeltaTutors.merge(images, all)
+        aggregate(DeltaTutors.PATH, tutor.bytes)
         val chat = DeltaChats.merge(images, all)
         chat.blob?.let { files[DeltaChats.PATH] = it }
         return Result.Merged(Draft(layout.manifest.id, DeltaFormat.join(images.map { it.manifest.clock }), files, slots,
-            selected.filterKeys { !it.startsWith("slot/") }.mapValues { it.value.version } + chat.versions))
+            selected.filterKeys { !it.startsWith("slot/") }.mapValues { it.value.version } + chat.versions + tutor.versions))
     }
 }

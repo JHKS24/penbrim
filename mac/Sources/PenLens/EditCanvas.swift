@@ -89,6 +89,32 @@ final class EditablePageStack: PageStack {
 
     let notesLayer = PageNotesLayer()
 
+    var tutor: TutorDriver? {
+        didSet {
+            guard tutor !== oldValue else { return }
+            oldValue?.detach()
+            tutor?.stack = self
+            attachTutor()
+        }
+    }
+
+    private func attachTutor() {
+        guard let scroll = enclosingScrollView, let overlay = tutor?.overlay else { return }
+        if overlay.superview !== scroll {
+            overlay.autoresizingMask = [.width, .height]
+            scroll.addSubview(overlay, positioned: .above, relativeTo: notesLayer.superview === scroll ? notesLayer : scroll.contentView)
+        }
+        placeTutor()
+    }
+
+    private func placeTutor() {
+        guard let overlay = tutor?.overlay, let scroll = overlay.superview else { return }
+        if overlay.frame != scroll.bounds { overlay.frame = scroll.bounds }
+        overlay.place()
+        let visible = visibleRect
+        overlay.pagesInView(frames.indices.filter { frames[$0].intersects(visible) && content.order.indices.contains($0) }.map { content.order[$0] })
+    }
+
     static let undoHistory = 300
 
     override func viewDidMoveToWindow() {
@@ -105,13 +131,22 @@ final class EditablePageStack: PageStack {
             NotificationCenter.default.addObserver(self, selector: #selector(pagesMoved), name: NSView.frameDidChangeNotification, object: scroll)
         }
         notesLayer.place()
+        attachTutor()
     }
 
-    @objc private func pagesMoved() { notesLayer.place() }
+    @objc private func pagesMoved() {
+        if let scroll = enclosingScrollView, notesLayer.superview === scroll, notesLayer.frame != scroll.bounds { notesLayer.frame = scroll.bounds }
+        notesLayer.place(); placeTutor()
+    }
 
     func addPageNote() {
         guard let slot = currentSlot else { return }
         notesLayer.add(slot: slot)
+    }
+
+    func tuckPageNote(title: String, body: String) -> Int? {
+        guard let slot = currentSlot, notesLayer.tuck(slot: slot, title: title, body: body) != nil else { return nil }
+        return (content.order.firstIndex(of: slot) ?? 0) + 1
     }
 
     func openPageNote(_ id: String) {
@@ -124,6 +159,7 @@ final class EditablePageStack: PageStack {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             saveTyping()
+            tutor?.tutorStop()
             undoManager?.removeAllActions(withTarget: self)
         }
         super.viewWillMove(toWindow: newWindow)
@@ -157,6 +193,7 @@ final class EditablePageStack: PageStack {
         super.layout(width: available)
         if let first = frames.first { state.pageWidth = first.width }
         notesLayer.place()
+        placeTutor()
         if textView != nil { finishText() }
         if !laidOutOnce, !frames.isEmpty {
             laidOutOnce = true
@@ -192,6 +229,7 @@ final class EditablePageStack: PageStack {
     override func consumeEscape() -> Bool {
         if super.consumeEscape() { return true }
         if notesLayer.close() { return true }
+        if let overlay = tutor?.overlay, overlay.isOpen { overlay.close(); return true }
         guard selection != nil else { return false }
         selection = nil
         return true
@@ -315,6 +353,7 @@ final class EditablePageStack: PageStack {
             guard let i = index(at: p) else { return }
             gesture = .pen(slot: content.order[i], frame: frames[i], points: [point(p, frames[i], event)],
                            highlighter: state.tool == .highlighter)
+            tutor?.overlay.writing(true)
             overlay.setNeedsDisplay(frames[i])
         case .eraser:
             selection = nil
@@ -407,6 +446,7 @@ final class EditablePageStack: PageStack {
             if hypot(now.x - start.x, now.y - start.y) < 4, let at = replayHit(at: p) { replayTap?(at) }
         case .pen(let slot, let f, let points, let highlighter):
             overlay.setNeedsDisplay(f)
+            tutor?.overlay.writing(false)
             let still = points.allSatisfy { hypot(CGFloat($0.x - points[0].x) * f.width, CGFloat($0.y - points[0].y) * f.height) < 3 }
             if replay != nil, still, let at = replayHit(at: p) { replayTap?(at); break }
             let stroke = InkStroke(tool: highlighter ? .highlighter : .pen, color: state.inkColor(highlighter: highlighter),
@@ -1170,7 +1210,7 @@ final class EditablePageStack: PageStack {
         }
     }
 
-    private var currentSlot: Int? {
+    var currentSlot: Int? {
         guard !frames.isEmpty else { return nil }
         let at = position(at: visibleRect)
         return content.order.indices.contains(at) ? content.order[at] : nil

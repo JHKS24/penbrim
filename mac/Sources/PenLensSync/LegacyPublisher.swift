@@ -19,7 +19,7 @@ extension NotePublisher {
             let pending: LegacyPending, path: URL
             do {
                 let capture = try store.capture(note.id, library: library, previous: nil, generation: 1)
-                let snapshot = try store.snapshot(capture.image), ref = try store.intern(snapshot)
+                let snapshot = try store.snapshot(store.image(capture.image.manifest)), ref = try store.intern(snapshot)
                 pending = LegacyPending(id: note.id, sha: ref.sha256, base: try LocalEdits.read(in: note.directory)?.base ?? note.sha, generation: capture.generation)
                 path = store.outbox.appending(path: "\(note.id)-\(capture.generation).legacy")
             } catch RemoteError.tooLarge {
@@ -95,6 +95,9 @@ extension NotePublisher {
         let size = Int64(try store.file(pending.sha).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         try library.acknowledge(id: pending.id, generation: pending.generation, sha: pending.sha, size: size)
         changedIDs.insert(pending.id)
+        if let data = library.note(id: pending.id)?.attachment(TutorLogStore.name) {
+            try NoteFiles.atomic(Data(DeltaFormat.hash(data).utf8), to: store.root.appending(path: pending.id + ".tutor"))
+        }
         if pending.replacesContent == true {
             try library.install(id: pending.id, sha: pending.sha, zip: Data(contentsOf: store.file(pending.sha)), uploaded: Date())
             try await reader.importInstalledConversation(pending.id)

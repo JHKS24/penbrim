@@ -3,6 +3,19 @@ import Foundation
 
 enum NoteFiles {
     static let lock = NSRecursiveLock()
+    nonisolated(unsafe) private static var attachmentEdits: [URL: ClosedRange<Int64>] = [:]
+    static func attachmentChanged(in folder: URL, from: Int64, to: Int64) {
+        lock.withLock {
+            let prior = attachmentEdits[folder]
+            attachmentEdits[folder] = (prior?.upperBound == from ? prior!.lowerBound : from)...to
+        }
+    }
+    static func changedOnlyAttachments(in folder: URL, from: Int64, to: Int64) -> Bool {
+        lock.withLock {
+            guard let range = attachmentEdits[folder] else { return false }
+            return range.contains(from) && range.upperBound == to
+        }
+    }
 
     static func atomic(_ data: Data, to target: URL) throws {
         let fm = FileManager.default

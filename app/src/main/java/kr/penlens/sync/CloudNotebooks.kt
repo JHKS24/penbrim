@@ -245,6 +245,9 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val sealed = EncryptedFolder(drive, seal)
         prefs.edit().putString("unseal/$scope", seal.id).apply()
         if (sealed.get(DeltaFormat.FORMAT, DeltaFormat.MAX_CONTROL).code == 200) {
+            storage.flush()
+            session { stage -> retrying { run(sealed, scope, stage, pull = true) } }
+            reviveAll(sealed, scope)
             val ai = AIShareHooks.migrate(sealed, drive)
             val names = DeltaMigration(sealed, drive, context.filesDir.resolve("sync-v2-migration/$scope/${seal.id}-plain")).run()
             val transcripts = macTranscription.migrate(sealed, drive, "$scope/${seal.id}/plain")
@@ -395,7 +398,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         for (book in books) {
             SyncGate.checkpoint()
             if (book.id in automatic?.excluded.orEmpty()) continue
-            val local = localHash(book, stage, zips)
+            val local = localHash(book, stage, zips, dav is EncryptedFolder)
             val base = base(scope, book.id) ?: ownLast[book.id]?.hash
             val remote = latest[book.id]
             if (NotebookChanges.isOpen(context.filesDir, book.id) &&
@@ -408,7 +411,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 val created = importCopy(remote, dav, stage, scope)
                 val copy = created ?: storage.notebooks().firstOrNull { it.id == conflictId(remote.hash) }
                 if (copy != null) {
-                    val beforeCopy = if (created == null) localHash(copy, stage, zips) else null
+                    val beforeCopy = if (created == null) localHash(copy, stage, zips, dav is EncryptedFolder) else null
                     synchronized(NotebookChanges.lock) {
                         if (NotebookChanges.isOpen(context.filesDir, book.id) || NotebookChanges.isOpen(context.filesDir, copy.id)) throw Contention()
                         val deleted = RecordingDeletions.read(storage.attachments(book.id)) + RecordingDeletions.read(storage.attachments(copy.id))
@@ -417,10 +420,10 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                         names.mergeDeletions(copy.id, deleted)
                     }
                     if (created != null) { conflicts++; copies += copy }
-                    val hash = localHash(copy, stage, zips)
+                    val hash = localHash(copy, stage, zips, dav is EncryptedFolder)
                     if (created != null || hash != beforeCopy) push += Entry(copy.id, host, hash)
                 }
-                push += Entry(book.id, host, localHash(book, stage, zips))
+                push += Entry(book.id, host, localHash(book, stage, zips, dav is EncryptedFolder))
             }
             val mine = prefs.getString("mine/$scope/${book.id}", null)
             val lost = pull && remote != null && mine != null && mine != ownLast[book.id]?.hash &&
@@ -459,7 +462,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                     prefs.edit().remove("snap/${book.id}").apply()
                     updated++
                     val fresh = storage.notebooks().first { it.id == book.id }
-                    val merged = localHash(fresh, stage, zips)
+                    val merged = localHash(fresh, stage, zips, dav is EncryptedFolder)
                     if (merged != remote.hash) push += Entry(book.id, host, merged)
                 }
                 base != null && remote.hash == base -> push += Entry(book.id, host, local)
@@ -511,7 +514,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             if (entry.hash in known) continue
             val file = zips[entry.id] ?: stage.resolve("push-${entry.id}.zip").also { out ->
                 val book = books.first { it.id == entry.id }
-                if (snapshot(book, out) != entry.hash) {
+                if (snapshot(book, out, dav is EncryptedFolder) != entry.hash) {
                     prefs.edit().remove("snap/${entry.id}").apply()
                     throw Contention()
                 }
@@ -576,8 +579,8 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         throw Contention()
     }
 
-    private fun localHash(book: Notebook, stage: File, zips: MutableMap<String, File>): String {
-        val signature = synchronized(NotebookChanges.lock) {
+    private fun localHash(book: Notebook, stage: File, zips: MutableMap<String, File>, sealed: Boolean): String {
+        val signature = sealed.toString() + synchronized(NotebookChanges.lock) {
             NoteRecordings(context).recover(book.id)
             signature(storage.notebooks().first { it.id == book.id })
         }
@@ -587,10 +590,17 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         }
         val out = stage.resolve("push-${book.id}.zip")
         var captured = signature
-        val hash = snapshot(book, out) { captured = signature(it) }
+        val hash = snapshot(book, out, sealed) { captured = sealed.toString() + signature(it) }
         zips[book.id] = out
         prefs.edit().putString("snap/${book.id}", "$captured\n$hash").apply()
         return hash
+    }
+
+    private fun preserveAbsentTutor(local: File, staged: File) {
+        local.listFiles().orEmpty().filter { it.isFile && it.name == "penlens-tutor-v1.json" }.forEach {
+            val target = staged.resolve(it.name)
+            if (!target.exists()) { staged.mkdirs(); it.copyTo(target) }
+        }
     }
 
     private fun signature(book: Notebook): String {
@@ -604,12 +614,12 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             storage.inkStore.signature(book.id)).joinToString("|").let { sha256(it.toByteArray(StandardCharsets.UTF_8)) }
     }
 
-    internal fun snapshot(book: Notebook, out: File, captured: (Notebook) -> Unit = {}): String {
+    internal fun snapshot(book: Notebook, out: File, sealed: Boolean = false, captured: (Notebook) -> Unit = {}): String {
         if (driveOnly.has(book.id)) throw IOException("Drive에만 둔 노트는 이 기기로 받은 뒤에 올려요.")
-        return storage.stage(book.id, out.parentFile!!, captured).use { source -> snapshot(source, out) }
+        return storage.stage(book.id, out.parentFile!!, captured).use { source -> snapshot(source, out, sealed) }
     }
 
-    internal fun snapshot(source: NotebookStage, out: File): String {
+    internal fun snapshot(source: NotebookStage, out: File, sealed: Boolean = false): String {
         val book = source.book
         if (driveOnly.has(book.id)) throw IOException("Drive에만 둔 노트는 이 기기로 받은 뒤에 올려요.")
         if (!ID.matches(book.id) || book.pages !in 1..PAGE_MAX)
@@ -723,6 +733,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                             NoteRecordings(context).mergeDeletions(book.id, deleted)
                             RecordingDeletions.prune(staged.attachments, staged.recordings, deleted, temp)
                             if (staged.pdf.isFile && pdf.isFile) move(pdf, backup.resolve("source.pdf"))
+                            preserveAbsentTutor(attachments, staged.attachments)
                             if (attachments.exists()) move(attachments, backup.resolve("attach"))
                             if (staged.pdf.isFile) move(staged.pdf, pdf)
                             if (staged.attachments.isDirectory) move(staged.attachments, attachments)
@@ -778,7 +789,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 val newest = latest[book.id] ?: continue
                 val before = signature(book)
                 val zip = stage.resolve("leave.zip")
-                val hash = try { snapshot(book, zip) } catch (_: IOException) { continue }
+                val hash = try { snapshot(book, zip, dav is EncryptedFolder) } catch (_: IOException) { continue }
                 if (hash != newest.hash || base(scope, book.id) != hash) continue
                 val stored = if (dav is EncryptedFolder) SyncCrypto.sealedSize(zip.length()) else zip.length()
                 if (dav.size(newest.name) != stored) continue
@@ -918,6 +929,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                     val deleted = RecordingDeletions.read(attachments) + RecordingDeletions.read(staged.attachments)
                     RecordingDeletions.prune(staged.attachments, staged.recordings, deleted, temp)
                     if (staged.pdf.isFile) { pdf.delete(); move(staged.pdf, pdf) }
+                    preserveAbsentTutor(attachments, staged.attachments)
                     if (attachments.exists()) move(attachments, temp.resolve("old-attach"))
                     if (staged.attachments.isDirectory) move(staged.attachments, attachments)
                     if (staged.recordings.isDirectory) {
@@ -948,7 +960,8 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
 
             storage.inkStore.deleteNote(book.id)
             storage.pdf(book.id).delete()
-            documents.resolve("${book.id}-attachments").deleteRecursively()
+            documents.resolve("${book.id}-attachments").listFiles().orEmpty()
+                .forEach { it.deleteRecursively() }
             recordings.resolve(book.id).listFiles().orEmpty().filter { it.isFile && RECORDING.matches(it.name) }.forEach { it.delete() }
 
         }
@@ -970,7 +983,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         for (entry in all) {
             val existing = owned[entry.id]
             val here = existing?.let { book ->
-                cache.getOrPut(book.id) { if (driveOnly.has(book.id)) driveOnly.record(book.id)?.hash.orEmpty() else localHash(book, stage, zips) }
+                cache.getOrPut(book.id) { if (driveOnly.has(book.id)) driveOnly.record(book.id)?.hash.orEmpty() else localHash(book, stage, zips, dav is EncryptedFolder) }
             }
             if (existing != null && here == entry.hash) {
                 skipped++; continue

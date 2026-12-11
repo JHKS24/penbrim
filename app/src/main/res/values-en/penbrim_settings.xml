@@ -204,7 +204,7 @@
     <string name="set2_note_dark_d">"On a dark screen, handwritten and PDF pages show paper, lines, ink and text with their brightness flipped. Inserted pictures, exports and pictures sent to AI keep their own colors."</string>
     <string name="set2_advanced">"Advanced"</string>
     <string name="set2_advanced_d">"Conversation storage, AI send confirmations, on-device translation models, app updates and temporary files."</string>
-    <string name="set2_keep_openai_d">"Applies only to the OpenAI API. When on, only the new question is sent and the conversation is kept by OpenAI for 30 days. When off (the default), earlier turns are sent from this device each time."</string>
+    <string name="set2_keep_openai_d">"Applies only to the OpenAI API. When on, only the new question is sent and the conversation is kept by OpenAI. When off (the default), earlier turns are sent from this device each time."</string>
     <string name="set2_reset_consents">"Show send confirmations again"</string>
     <string name="set2_reset_consents_d">"Shows again the prompts that say what is sent for a first question, a translation or API transcription."</string>
     <string name="set2_ask_again">"Ask again"</string>
@@ -233,4 +233,9 @@
     <string name="set2_font_serif_latin">"Serif (Latin letters only)"</string>
     <string name="set2_ai_mark">"AI mark on the toolbar only"</string>
     <string name="set2_ai_mark_d">"When on, the sparkles stay on the toolbar's AI button only. The AI button at the top is hidden, and menus and buttons go without the mark. Without an AI button on the toolbar, the one at the top stays."</string>
+    <string name="set2_keep_30">"Keep for 30 days"</string>
+    <string name="set2_keep_30_d">"OpenAI deletes it after 30 days. If you continue after that, earlier turns are sent from this device again."</string>
+    <string name="set2_keep_until">"Keep until deleted"</string>
+    <string name="set2_keep_until_d">"It stays at OpenAI until you delete the chat here. Deleting the chat deletes it at OpenAI too; without internet at that moment, it is deleted later."</string>
+    <string name="set2_keep_length_named">"Keep for: %1$s"</string>
 </resources>
