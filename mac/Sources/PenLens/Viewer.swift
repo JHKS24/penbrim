@@ -42,7 +42,7 @@ struct PagesView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = PagesScrollView()
         scroll.contentView = CenteringClipView()
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
@@ -311,6 +311,24 @@ struct ReadingSpot: Codable, Equatable {
 
     func save(_ id: String) {
         if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key(id)) }
+    }
+}
+
+final class PagesScrollView: NSScrollView {
+    static let notch: CGFloat = 1.1
+
+    override func scrollWheel(with event: NSEvent) {
+        guard allowsMagnification, !event.modifierFlags.intersection([.command, .control]).isEmpty else {
+            super.scrollWheel(with: event)
+            return
+        }
+        guard event.momentumPhase.isEmpty else { return }
+        let delta = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+        guard delta != 0 else { return }
+        let lines = event.hasPreciseScrollingDeltas ? delta / 10 : delta
+        let target = min(max(magnification * pow(Self.notch, lines), minMagnification), maxMagnification)
+        guard abs(target - magnification) > 0.0001 else { return }
+        setMagnification(target, centeredAt: contentView.convert(event.locationInWindow, from: nil))
     }
 }
 
