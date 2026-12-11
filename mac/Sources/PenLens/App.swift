@@ -8,6 +8,7 @@ struct PenLensApp: App {
     @State private var boot = Boot()
     @State private var overlays = Overlays()
     @State private var favorites = Favorites()
+    @State private var darkScreen = DarkScreen()
 
     init() {
         ScreenMode.current.apply()
@@ -40,6 +41,7 @@ struct PenLensApp: App {
                     .keyboardShortcut("r")
                     .disabled(boot.model?.syncing ?? true)
             }
+            CommandGroup(after: .toolbar) { NoteColorsCommand(screen: darkScreen) }
         }
         Settings {
             if let model = boot.model, let ai = boot.ai {

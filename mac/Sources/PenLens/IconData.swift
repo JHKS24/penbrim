@@ -93,6 +93,9 @@ extension IconData {
             .init(d: "M 18.09 10.37 C 20.696 11.341 22.292 13.976 21.948 16.735 C 21.603 19.494 19.408 21.655 16.644 21.957 C 13.88 22.258 11.271 20.62 10.34 18", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 7 6 L 8 6 L 8 10", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 16.71 13.88 L 17.41 14.59 L 14.59 17.41", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_contrast": .init(viewport: 24, shapes: [
+            .init(d: "M 12 2 C 6.477 2 2 6.477 2 12 C 2 17.523 6.477 22 12 22 C 17.523 22 22 17.523 22 12 C 22 6.477 17.523 2 12 2 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 12 18 C 15.314 18 18 15.314 18 12 C 18 8.686 15.314 6 12 6 L 12 18 Z", fill: 0xFF4D5361, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_copy": .init(viewport: 24, shapes: [
             .init(d: "M 10 8 L 20 8 C 21.105 8 22 8.895 22 10 L 22 20 C 22 21.105 21.105 22 20 22 L 10 22 C 8.895 22 8 21.105 8 20 L 8 10 C 8 8.895 8.895 8 10 8 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 4 16 C 2.9 16 2 15.1 2 14 L 2 4 C 2 2.9 2.9 2 4 2 L 14 2 C 15.1 2 16 2.9 16 4", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
@@ -173,6 +176,10 @@ extension IconData {
             .init(d: "M 2 12 C 2 17.523 6.477 22 12 22 C 17.523 22 22 17.523 22 12 C 22 6.477 17.523 2 12 2 C 6.477 2 2 6.477 2 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 12 2 C 6.667 7.6 6.667 16.4 12 22 C 17.333 16.4 17.333 7.6 12 2", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 2 12 L 22 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_graduation_cap": .init(viewport: 24, shapes: [
+            .init(d: "M 21.42 10.922 C 21.786 10.761 22.02 10.397 22.016 9.997 C 22.012 9.597 21.77 9.238 21.401 9.084 L 12.83 5.18 C 12.303 4.94 11.697 4.94 11.17 5.18 L 2.6 9.08 C 2.236 9.239 2.001 9.599 2.001 9.996 C 2.001 10.393 2.236 10.753 2.6 10.912 L 11.17 14.82 C 11.697 15.06 12.303 15.06 12.83 14.82 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 22 10 L 22 16", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 6 12.5 L 6 16 C 6 17.657 8.686 19 12 19 C 15.314 19 18 17.657 18 16 L 18 12.5", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_grip_vertical": .init(viewport: 24, shapes: [
             .init(d: "M 8 5 M 6.7 5 C 6.7 5.718 7.282 6.3 8 6.3 C 8.718 6.3 9.3 5.718 9.3 5 C 9.3 4.536 9.052 4.106 8.65 3.874 C 8.248 3.642 7.752 3.642 7.35 3.874 C 6.948 4.106 6.7 4.536 6.7 5 M 8 12 M 6.7 12 C 6.7 12.718 7.282 13.3 8 13.3 C 8.718 13.3 9.3 12.718 9.3 12 C 9.3 11.536 9.052 11.106 8.65 10.874 C 8.248 10.642 7.752 10.642 7.35 10.874 C 6.948 11.106 6.7 11.536 6.7 12 M 8 19 M 6.7 19 C 6.7 19.718 7.282 20.3 8 20.3 C 8.718 20.3 9.3 19.718 9.3 19 C 9.3 18.536 9.052 18.106 8.65 17.874 C 8.248 17.642 7.752 17.642 7.35 17.874 C 6.948 18.106 6.7 18.536 6.7 19 M 16 5 M 14.7 5 C 14.7 5.718 15.282 6.3 16 6.3 C 16.718 6.3 17.3 5.718 17.3 5 C 17.3 4.536 17.052 4.106 16.65 3.874 C 16.248 3.642 15.752 3.642 15.35 3.874 C 14.948 4.106 14.7 4.536 14.7 5 M 16 12 M 14.7 12 C 14.7 12.718 15.282 13.3 16 13.3 C 16.718 13.3 17.3 12.718 17.3 12 C 17.3 11.536 17.052 11.106 16.65 10.874 C 16.248 10.642 15.752 10.642 15.35 10.874 C 14.948 11.106 14.7 11.536 14.7 12 M 16 19 M 14.7 19 C 14.7 19.718 15.282 20.3 16 20.3 C 16.718 20.3 17.3 19.718 17.3 19 C 17.3 18.536 17.052 18.106 16.65 17.874 C 16.248 17.642 15.752 17.642 15.35 17.874 C 14.948 18.106 14.7 18.536 14.7 19", fill: 0xFF4D5361, stroke: nil, width: 0, roundCap: false, roundJoin: false)]),
         "ic_hand": .init(viewport: 24, shapes: [

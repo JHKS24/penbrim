@@ -333,6 +333,7 @@
 "menu.save_pdf" = "PDF로 저장";
 "menu.share" = "공유";
 "menu.show_rail" = "페이지 목록 표시";
+"menu.note_invert" = "노트 색 반전";
 "menu.zoom_in" = "확대";
 "menu.zoom_out" = "축소";
 "note.attachment" = "첨부 파일";

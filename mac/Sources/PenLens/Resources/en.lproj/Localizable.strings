@@ -314,6 +314,7 @@
 "menu.save_pdf" = "Save as PDF";
 "menu.share" = "Share";
 "menu.show_rail" = "Show page list";
+"menu.note_invert" = "Invert note colors";
 "menu.zoom_in" = "Zoom in";
 "menu.zoom_out" = "Zoom out";
 "note.attachment" = "Attachment";

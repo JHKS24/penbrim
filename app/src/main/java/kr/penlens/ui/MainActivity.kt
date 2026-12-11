@@ -2969,7 +2969,7 @@ open class MainActivity : Activity() {
                 val id = book().id
                 typedEdit(id, { typed.move(id, before, page, area) }, done)
             }, aiReader = ::readWithAi, chatThreads = chatThreads { conversation.noteOwner("note:${book().id}") },
-            chatTools = chatTools { conversation.noteOwner("note:${book().id}") }, tutor = tutorHost(book))
+            chatTools = chatTools { conversation.noteOwner("note:${book().id}") }, tutor = tutorHost(book), noteColors = ::noteDark to ::setNoteDark)
         render()
         openChatAt?.takeIf { it.first == notebook.id }?.let { (_, turn) -> openChatAt = null; active?.openSession(turn) }
         recordPage?.takeIf { it.first == notebook.id }?.let { (_, slot) -> active?.showRecordPage(slot); recordPage = null }

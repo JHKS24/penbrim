@@ -14,6 +14,8 @@ struct NoteScreen: View {
     @Environment(\.openSettings) private var openSettings
     @Environment(\.titleInset) private var titleInset
     @AppStorage("page-rail") private var railOpen = false
+    @AppStorage(NoteDark.key) private var noteDark = true
+    @Environment(\.colorScheme) private var scheme
     @State private var content: NoteContent?
     @Environment(AIModel.self) private var ai
     @State private var capture = PageCapture()
@@ -347,8 +349,9 @@ struct NoteScreen: View {
              },
              MenuEntry(label: uiText("menu.ask_ai"), icon: "ic_sparkles") { if !ai.panel(note.id).open { toggleChat() } }],
             [MenuEntry(label: uiText("menu.fullscreen"), icon: "ic_maximize") { (NSApp.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil) },
-             MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { railOpen.toggle() },
-             MenuEntry(label: uiText("menu.zoom_in"), icon: "ic_zoom_in") { magnification = min(PagesView.maxZoom, magnification * 1.25) },
+             MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { railOpen.toggle() }]
+            + (scheme == .dark ? [MenuEntry(label: uiText("menu.note_invert"), icon: "ic_contrast", checked: noteDark) { NoteDark.set(!noteDark) }] : [])
+            + [MenuEntry(label: uiText("menu.zoom_in"), icon: "ic_zoom_in") { magnification = min(PagesView.maxZoom, magnification * 1.25) },
              MenuEntry(label: uiText("menu.zoom_out"), icon: "ic_zoom_out") { magnification = max(PagesView.minZoom, magnification / 1.25) },
              MenuEntry(label: uiText("menu.fit"), icon: "ic_square_dashed", enabled: abs(magnification - 1) > 0.005) { magnification = 1 }],
             [MenuEntry(label: uiText("pm.add"), icon: "ic_file_plus", enabled: !editState.reading) {

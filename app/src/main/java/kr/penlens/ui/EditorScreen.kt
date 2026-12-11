@@ -122,6 +122,7 @@ internal class EditorScreen(
     private val chatThreads: NoteChatPanel.Threads? = null,
     private val chatTools: NoteChatPanel.Tools? = null,
     private val tutor: TutorHost? = null,
+    private val noteColors: Pair<() -> Boolean, (Boolean) -> Unit>? = null,
 ) {
     private val context get() = ui.context
     private val notebook get() = editor.notebook
@@ -2857,6 +2858,9 @@ internal class EditorScreen(
                 if (ui.wide) MenuEntry(context.getString(R.string.menu_show_rail), R.drawable.ic_panel_left, checked = railOpen) {
                     railOpen = !railOpen; viewPrefs.edit().putBoolean("rail", railOpen).apply(); redraw()
                 } else null,
+                noteColors?.takeIf { Palette.dark }?.let { (on, set) ->
+                    MenuEntry(context.getString(R.string.menu_note_invert), R.drawable.ic_contrast, checked = on()) { set(!on()) }
+                },
                 MenuEntry(context.getString(R.string.tool_finger), R.drawable.ic_hand, checked = inkInput.fingerDrawing) {
                     inkInput.fingerDrawing = !inkInput.fingerDrawing
                     toast(if (inkInput.fingerDrawing) context.getString(R.string.finger_on) else context.getString(R.string.finger_off))

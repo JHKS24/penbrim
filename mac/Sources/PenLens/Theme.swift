@@ -65,6 +65,35 @@ enum NoteDark {
         on && appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
     static let changed = Notification.Name("kr.penlens.note-dark-changed")
+
+    static func set(_ value: Bool) {
+        UserDefaults.standard.set(value, forKey: key)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+}
+
+@MainActor @Observable
+final class DarkScreen {
+    private(set) var on = false
+    @ObservationIgnored private var watch: NSKeyValueObservation?
+
+    init() {
+        watch = NSApplication.shared.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self] app, _ in
+            let dark = app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            MainActor.assumeIsolated { self?.on = dark }
+        }
+    }
+}
+
+struct NoteColorsCommand: View {
+    let screen: DarkScreen
+    @AppStorage(NoteDark.key) private var noteDark = true
+
+    var body: some View {
+        Toggle(uiText("menu.note_invert"), isOn: Binding(get: { noteDark }, set: { NoteDark.set($0) }))
+            .keyboardShortcut("i", modifiers: [.command, .shift])
+            .disabled(!screen.on)
+    }
 }
 
 enum ScreenMode: String, CaseIterable {

@@ -604,10 +604,7 @@ private struct DisplayPage: View {
                 SetHairline()
                 SetSwitchRow(title: uiText("다크 모드일 때 노트 색 조절"),
                              desc: uiText("어두운 화면에서 손글씨 쪽과 PDF 쪽의 종이, 줄, 필기, 글 색의 밝기를 뒤집어 보여 줘요. 넣은 그림, 내보내기와 AI에 보내는 그림은 원래 색 그대로예요."),
-                             isOn: Binding(get: { noteDark }, set: {
-                                 noteDark = $0
-                                 NotificationCenter.default.post(name: NoteDark.changed, object: nil)
-                             }))
+                             isOn: Binding(get: { noteDark }, set: { NoteDark.set($0) }))
             }
         }
         VStack(alignment: .leading, spacing: 14) {

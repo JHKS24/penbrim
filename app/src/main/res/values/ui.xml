@@ -172,6 +172,7 @@
     <string name="menu_print">"인쇄"</string>
     <string name="menu_save_pdf">"PDF로 저장"</string>
     <string name="menu_show_rail">"페이지 목록 표시"</string>
+    <string name="menu_note_invert">"노트 색 반전"</string>
     <string name="note_orientation_value">"방향 (%1$s)"</string>
     <string name="note_style_value">"노트 스타일 (%1$s)"</string>
     <string name="ocr_insert">"글상자로 넣기"</string>
