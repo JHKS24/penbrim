@@ -149,6 +149,7 @@ internal class EditorScreen(
     private var rangeHint: View? = null
     private var inkButton: View? = null
     private var rail: ListView? = null
+    private var railTapped = 0L
     private var popup: PopupWindow? = null
 
     private var readMode = false
@@ -255,6 +256,7 @@ internal class EditorScreen(
         override fun visiblePage(slot: Int) {
             val moved = slot != visibleSlot
             visibleSlot = slot; updatePill()
+            if (moved) followRail(slot)
             if (moved && chatOpen) chatPanel.pageChanged()
             if (moved && translationOpen) paintTranslationCard()
             if (moved && tutorLazy.isInitialized()) tutorLayer.pagesInView(paper.visibleSlots())
@@ -640,6 +642,7 @@ internal class EditorScreen(
         row().apply {
             setBackgroundColor(Palette.paper); pad(this, 6, 0, 8, 0)
             add(this, icon(R.drawable.ic_arrow_left, context.getString(R.string.ui_back_to_library)) { textEditor.commit(goBack) }, 44, 44)
+            if (ui.wide) add(this, icon(R.drawable.ic_panel_left, context.getString(R.string.menu_show_rail), selected = railOpen) { toggleRail() }, 44, 44)
             val title = text(notebook.title, 18, bold = true).apply {
                 isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
                 contentDescription = context.getString(R.string.editor_named_note, notebook.title)
@@ -3155,7 +3158,7 @@ internal class EditorScreen(
             listOfNotNull(
                 MenuEntry(context.getString(R.string.tool_fullscreen), R.drawable.ic_maximize) { fullScreen = true; popup?.dismiss(); redraw() },
                 if (ui.wide) MenuEntry(context.getString(R.string.menu_show_rail), R.drawable.ic_panel_left, checked = railOpen) {
-                    railOpen = !railOpen; viewPrefs.edit().putBoolean("rail", railOpen).apply(); redraw()
+                    toggleRail()
                 } else null,
                 noteColors?.takeIf { Palette.dark }?.let { (on, set) ->
                     MenuEntry(context.getString(R.string.menu_note_invert), R.drawable.ic_contrast, checked = on()) { set(!on()) }
@@ -3460,7 +3463,7 @@ internal class EditorScreen(
             val h = (thumbWidthDp / aspect).toInt() + 34
             val tile = (convertView as? LinearLayout) ?: thumbTile()
             tile.layoutParams = android.widget.AbsListView.LayoutParams(FILL, ui.dp(h))
-            val chosen = slot == notebook.page
+            val chosen = slot == (visibleSlot.takeIf { it >= 0 } ?: notebook.page)
             tile.background = if (chosen) ui.shape(Palette.active, 10, if (Palette.dark) Palette.accentA(0x99) else 0xFFB8C5EB.toInt()) else null
             tile.contentDescription = context.getString(R.string.page_number, position + 1)
             requestThumb(slot, ui.dp(thumbWidthDp), tile.getChildAt(0) as ImageView)
@@ -3481,12 +3484,12 @@ internal class EditorScreen(
 
     private fun pageRail() = with(ui) {
         val col = stack().apply { setBackgroundColor(Palette.neutral) }
-        val adapter = PageAdapter(96)
+        val adapter = PageAdapter(RAIL_THUMB)
         thumbAdapters += adapter
         val list = ListView(context).apply {
             dividerHeight = 0
             this.adapter = adapter
-            setOnItemClickListener { _, _, index, _ -> slotOrder.getOrNull(index)?.let(::goToSlot) }
+            setOnItemClickListener { _, _, index, _ -> railTapped = android.os.SystemClock.uptimeMillis(); slotOrder.getOrNull(index)?.let(::goToSlot) }
             setOnItemLongClickListener { _, view, index, _ ->
                 slotOrder.getOrNull(index)?.let { pageActions(view, it) }; true
             }
@@ -3502,6 +3505,21 @@ internal class EditorScreen(
 
     fun showRecordPage(slot: Int) {
         if (slot in slotOrder) goToSlot(slot) else toast(context.getString(R.string.ui_this_page_was_deleted))
+    }
+
+    private fun toggleRail() {
+        railOpen = !railOpen; viewPrefs.edit().putBoolean("rail", railOpen).apply(); redraw()
+    }
+
+    private fun followRail(slot: Int) {
+        val list = rail ?: return
+        (list.adapter as? BaseAdapter)?.notifyDataSetChanged()
+        val index = slotOrder.indexOf(slot)
+        if (index < 0 || android.os.SystemClock.uptimeMillis() - railTapped < 600) return
+        val aspect = aspectOf(slot).takeIf { it.isFinite() && it > 0f } ?: 1f
+        val tile = ui.dp((RAIL_THUMB / aspect).toInt() + 34)
+        val top = ((list.height - tile) / 2).coerceAtLeast(0)
+        if (Motion.ms(200) == 0L) list.setSelectionFromTop(index, top) else list.smoothScrollToPositionFromTop(index, top, 200)
     }
 
     private fun goToSlot(slot: Int) {
@@ -5381,6 +5399,7 @@ internal class EditorScreen(
     }
 
     companion object {
+        private const val RAIL_THUMB = 96
         private val LOCK_ID = Regex("[0-9a-f-]{36}")
         private const val RANGE_QUESTION = "range_explain"
         private const val PDF_QUESTION = "pdf_ask"

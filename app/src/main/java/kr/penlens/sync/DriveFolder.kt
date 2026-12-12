@@ -267,7 +267,12 @@ internal class DriveFolder(
     internal fun <T> call(method: String, path: String, prepare: (HttpsURLConnection) -> Unit = {},
                          result: (HttpsURLConnection, Int) -> T): T {
         SyncGate.checkpoint()
-        var token = target.tokens.token()
+        fun access(): String = try { target.tokens.token() }
+        catch (e: IOException) {
+            if (e is SyncAuthorizationRequired) throw e
+            throw SyncHttpFailure(e.message ?: "Google 계정에 연결할 수 없어요.", false).apply { initCause(e) }
+        }
+        var token = access()
         var refreshed = false
         var busy = 0
         while (true) {
@@ -283,7 +288,7 @@ internal class DriveFolder(
                     conn.setRequestProperty("X-HTTP-Method-Override", method)
                 }
                 if (token.isBlank() || token.any { it.isISOControl() || it.isWhitespace() })
-                    throw IOException("Google 계정 권한을 받지 못했어요.")
+                    throw SyncAuthorizationRequired("Google 계정 권한을 받지 못했어요.")
                 conn.setRequestProperty("Authorization", "Bearer $token")
                 conn.setRequestProperty("Accept-Encoding", "identity")
                 prepare(conn)
@@ -291,7 +296,7 @@ internal class DriveFolder(
                 if (code == 401 && !refreshed) {
                     refreshed = true
                     target.tokens.refused(token)
-                    token = target.tokens.token()
+                    token = access()
                     continue
                 }
                 if ((code == 429 || code in 500..504) && method in setOf("GET", "DELETE") && busy < 2 && !SyncGate.isBackground()) {
@@ -327,6 +332,7 @@ internal class DriveFolder(
         fun has(vararg marks: String) = marks.any { detail.contains(it) }
         if (code == 401 || has("insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientScopes"))
             throw SyncAuthorizationRequired("Google Drive 권한을 다시 확인해야 해요. 설정에서 Google Drive를 다시 연결해 주세요.")
+        val retryAfter = conn.getHeaderField("Retry-After")
         throw SyncHttpFailure(when {
             code == 401 -> "Google 계정 권한이 끝났어요. 설정에서 Google Drive를 다시 연결해 주세요."
             has("accessNotConfigured", "SERVICE_DISABLED") ->
@@ -338,8 +344,9 @@ internal class DriveFolder(
                 "Google Drive 권한이 부족해요. 설정에서 Google Drive를 다시 연결해 주세요."
             code in 500..599 -> "Google Drive가 응답하지 않아요. 잠시 뒤 다시 해 주세요. (HTTP $code)"
             else -> "Google Drive 요청을 완료하지 못했어요. (HTTP $code)"
-        }, permanent = (code in 400..499 && code != 429 && !has("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED")),
-            retryAfterMs = SyncRetry.retryAfter(conn.getHeaderField("Retry-After")))
+        }, permanent = (code == 507 || code in 400..499 && code != 429 && !has("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED")),
+            retryAfterMs = SyncRetry.retryAfter(retryAfter),
+            folderWide = retryAfter != null || code in setOf(403, 429, 507) || has("storageQuotaExceeded", "rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"))
     }
 
     private fun enc(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")

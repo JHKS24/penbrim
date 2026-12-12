@@ -40,10 +40,10 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         let continuing = !conversations.read(request.space).history(for: request.conversationId, replyTo: request.replyTo,
             revisionOf: request.revisionOf, before: request.again, window: request.contextWindow).isEmpty
         let page = request.pageSlot.flatMap { slot in request.pdfPageOrder?.firstIndex(of: slot) ?? slot } ?? 0
-        let key = ChatRequestBuilder.cacheKey(space: request.space, conversation: request.conversationId)
+        let key = ChatRequestBuilder.cacheKey(space: request.space, conversation: request.conversationId, sourceNoteID: request.sourceNoteID)
         let folder = request.pdfCacheDirectory ?? pdfCacheDirectory
         return await Task.detached {
-            ChatPDF.reusableURL(provider: request.provider, page: page, window: request.contextWindow,
+            ChatPDF.reusableURL(provider: request.provider, page: page, order: request.pdfPageOrder, window: request.contextWindow,
                                 cacheKey: key, continuing: continuing, folder: folder)
         }.value
     }
@@ -216,9 +216,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort, question: ChatInstructions.compact, context: nil,
                                                history: history, cacheKey: ChatRequestBuilder.cacheKey(space: space, conversation: thread), cache: aiCache,
                                                metadata: models.metadata(provider, model))
-        let data = try JSONSerialization.data(withJSONObject: body)
-        let request = try provider == .compatible ? ChatHTTP.other(base: base ?? "", path: "/chat/completions", key: key, body: data)
-            : ChatHTTP.request(provider: provider, path: provider == .claude ? "/messages" : "/responses", key: key, body: data)
+        let request = try ChatHTTP.chat(provider: provider, base: base, key: key, body: body)
         let reply = try await http.answer(request, provider: provider) { _ in }
         guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, web: false, pdf: false, requestId: reply.requestId) }
         APIUsage.shared.record(provider, body: reply.body)
@@ -240,14 +238,12 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
             key = credentials.otherKey(id); base = api.baseURL
         }
         let metadata = models.metadata(provider, model)
-        let sees = picture != nil && (provider == .chatGPT ? ChatCapabilities.knownImage(provider, model) : metadata?.imageInput != false)
+        let sees = picture != nil && ChatCapabilities.seesPictures(provider, model, metadata)
         let image = try sees ? picture.map { try ChatRequestBuilder.jpeg($0) } : nil
         let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort,
             question: ChatSuggestions.material(quote: quote, text: text, recent: recent, picture: sees), context: nil,
             imageJPEG: image, cache: false, metadata: metadata, instructionOverride: ChatSuggestions.instruction(language: language))
-        let data = try JSONSerialization.data(withJSONObject: body)
-        let request = try provider == .compatible ? ChatHTTP.other(base: base ?? "", path: "/chat/completions", key: key, body: data)
-            : ChatHTTP.request(provider: provider, path: provider == .claude ? "/messages" : "/responses", key: key, body: data)
+        let request = try ChatHTTP.chat(provider: provider, base: base, key: key, body: body)
         let reply = try await http.answer(request, provider: provider) { _ in }
         guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, web: false, pdf: false, requestId: reply.requestId) }
         APIUsage.shared.record(provider, body: reply.body)
@@ -289,9 +285,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort,
             question: ChatNaming.material(question: question, answer: answer), context: nil, cache: false,
             metadata: models.metadata(provider, model), instructionOverride: ChatNaming.instruction(language: language))
-        let data = try JSONSerialization.data(withJSONObject: body)
-        let request = try provider == .compatible ? ChatHTTP.other(base: base ?? "", path: "/chat/completions", key: key, body: data)
-            : ChatHTTP.request(provider: provider, path: provider == .claude ? "/messages" : "/responses", key: key, body: data)
+        let request = try ChatHTTP.chat(provider: provider, base: base, key: key, body: body)
         let reply = try await http.answer(request, provider: provider) { _ in }
         guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, web: false, pdf: false, requestId: reply.requestId) }
         APIUsage.shared.record(provider, body: reply.body)
@@ -308,7 +302,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
     }
 
     public func tutorSees(provider: ChatProvider, model: String) -> Bool {
-        provider == .chatGPT ? ChatCapabilities.knownImage(provider, model) : models.metadata(provider, model)?.imageInput != false
+        ChatCapabilities.seesPictures(provider, model, models.metadata(provider, model))
     }
 
     public static func tutorJPEG(_ image: CGImage) throws -> String { try ChatRequestBuilder.jpeg(image) }
@@ -323,9 +317,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort,
             question: "Tutor says: " + said.chatPrefix(600), context: nil, imageJPEG: pictureJpeg, cache: false,
             metadata: models.metadata(provider, model), instructionOverride: TutorInstruction.locate.replacingOccurrences(of: "{AREA}", with: area))
-        let data = try JSONSerialization.data(withJSONObject: body)
-        let request = try provider == .compatible ? ChatHTTP.other(base: base ?? "", path: "/chat/completions", key: key, body: data)
-            : ChatHTTP.request(provider: provider, path: provider == .claude ? "/messages" : "/responses", key: key, body: data)
+        let request = try ChatHTTP.chat(provider: provider, base: base, key: key, body: body)
         let reply = try await http.answer(request, provider: provider) { _ in }
         guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, web: false, pdf: false, requestId: reply.requestId) }
         return try ChatResponse.answer(reply.body, provider: provider, web: false)
@@ -404,7 +396,7 @@ private enum ChatRun {
                         http: ChatHTTP, untilDeleted: Bool = false, conversation: String? = nil, material: String? = nil,
                         saveConversation: @MainActor (String?) throws -> Void = { _ in }, emit: @MainActor @Sendable (ChatEvent) throws -> Void) async throws -> Result {
         try Task.checkCancellation()
-        var context = ask.sentContext
+        let context = ask.sentContext
         let image = try ask.image.map { try ChatRequestBuilder.jpeg($0.image) }
         if ask.pdf != nil && ask.provider == .compatible {
             await ask.onPDFSelection?(ChatPDFSelection(kind: .none, firstPage: 0, lastPage: 0, totalPages: ask.pdfPageOrder?.count ?? 0, reason: "unsupported"))
@@ -412,13 +404,11 @@ private enum ChatRun {
         }
         let page = ask.pageSlot.flatMap { slot in ask.pdfPageOrder?.firstIndex(of: slot) ?? slot } ?? 0
         let document = try ask.pdf.flatMap { ask.provider == .compatible ? nil : try ChatPDF.prepare($0, provider: ask.provider,
-            page: page, window: ask.contextWindow, cacheKey: cache ? ChatRequestBuilder.cacheKey(space: ask.space, conversation: ask.conversationId) : nil,
+            page: page, order: ask.pdfPageOrder, window: ask.contextWindow,
+            cacheKey: cache ? ChatRequestBuilder.cacheKey(space: ask.space, conversation: ask.conversationId, sourceNoteID: ask.sourceNoteID) : nil,
             continuing: !history.isEmpty, folder: ask.pdfCacheDirectory ?? ChatKeptPDF.folder) }
         let pdf = document?.pdf
-        if let selection = document?.selection {
-            await ask.onPDFSelection?(selection)
-            if let line = selection.contextLine { context = line + "\n" + context }
-        }
+        if let selection = document?.selection { await ask.onPDFSelection?(selection) }
         if let skipped = document?.notice { try await emit(.notice(skipped)) }
         let digest = pdf?.digest ?? ""
         let pageDigest = untilDeleted ? DeltaFormat.hash(Data(context.utf8) + Data([0]) + Data((image ?? "").utf8)) : ""
@@ -433,9 +423,7 @@ private enum ChatRun {
                 cacheKey: ChatRequestBuilder.cacheKey(space: ask.space, conversation: ask.conversationId), cache: cache, keep: keep,
                 metadata: metadata,
                 pictures: attached.pictures, files: attached.files, texts: attached.texts, tutorDirections: ask.tutorDirections)
-            let data = try JSONSerialization.data(withJSONObject: body)
-            let request = try ask.provider == .compatible ? ChatHTTP.other(base: base ?? "", path: "/chat/completions", key: key, body: data)
-                : ChatHTTP.request(provider: ask.provider, path: ask.provider == .claude ? "/messages" : "/responses", key: key, body: data)
+            let request = try ChatHTTP.chat(provider: ask.provider, base: base, key: key, body: body)
             return try await http.answer(request, provider: ask.provider) { try await emit(.text($0)) }
         }
         let reply = try await send()

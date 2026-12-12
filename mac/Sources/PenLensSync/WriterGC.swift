@@ -29,14 +29,8 @@ extension NotePublisher {
             roots.insert(folder!.remote(catalog.name))
         }
         if let deletions = format.legacyDeletions { roots.insert(folder!.remote(deletions.name)) }
-        var markObjects: [String:[DeltaJSON]] = [:]
-        for mark in marks {
-            let name = try mark["name"].text, sha = try mark["sha256"].text, size = try mark["size"].integer
-            guard let (data, _) = try await reader.read(name, in: folder!, limit: size), data.count == size, DeltaFormat.hash(data) == sha else { throw DeltaFormat.bad }
-            let record = try DeltaJSON.parse(data, limit: 4 << 20)
-            let objects = try record["objects"].items
-            guard objects.count <= 10000 else { throw DeltaFormat.bad }; markObjects[name] = objects
-        }
+        guard current?.1 == folder!.file("penlens-gc-v2.json") else { return }
+        let markObjects = self.markObjects
         let fresh = try await destination.list()
         func rowVersions(_ files: [RemoteFile]) -> [String:String] {
             Dictionary(uniqueKeysWithValues: files.filter { $0.name.hasPrefix("penlens-row-v2-") || $0.properties["plType"] == "row-v2" }.map { ($0.id,$0.version ?? $0.created) })

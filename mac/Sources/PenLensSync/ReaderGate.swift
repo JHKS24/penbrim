@@ -5,6 +5,8 @@ actor ReaderGate {
     struct Permit: Sendable { let scope: String; let background: Bool }
     struct Yield: Error {}
     @TaskLocal static var permit: Permit?
+    @TaskLocal static var publishing = false
+    @TaskLocal static var parallelTransfer = false
     private struct Waiter { let foreground: Bool; let resume: CheckedContinuation<Void, Never> }
     private var busy: Set<String> = []
     private var waiters: [String: [Waiter]] = [:]
@@ -20,7 +22,16 @@ actor ReaderGate {
     static func checkpoint() async throws {
         try Task.checkCancellation()
         guard let permit, permit.background else { return }
-        if await shared.shouldYield(permit.scope) { throw Yield() }
+        if parallelTransfer { return }
+        if publishing { await shared.handoff(permit.scope); try Task.checkCancellation() }
+        else if await shared.shouldYield(permit.scope) { throw Yield() }
+    }
+    private func handoff(_ scope: String) async {
+        guard shouldYield(scope) else { return }
+        await withCheckedContinuation { continuation in
+            waiters[scope]!.insert(Waiter(foreground: false, resume: continuation), at: 0)
+            leave(scope)
+        }
     }
     private func shouldYield(_ scope: String) -> Bool { waiters[scope]?.contains { $0.foreground } == true }
     static func run<T: Sendable>(scope: String, background: Bool, _ body: @Sendable () async throws -> T) async throws -> T {

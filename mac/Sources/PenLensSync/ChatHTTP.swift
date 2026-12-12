@@ -130,6 +130,16 @@ final class ChatHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
         return request
     }
+    static func chat(provider: ChatProvider, base: String?, key: String, body: [String: Any]) throws -> URLRequest {
+        let data = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
+        if provider == .compatible { return try other(base: base ?? "", path: "/chat/completions", key: key, body: data) }
+        var result = try request(provider: provider, path: provider == .claude ? "/messages" : "/responses", key: key, body: data)
+        if provider == .chatGPT, let session = body["prompt_cache_key"] as? String {
+            result.setValue(session, forHTTPHeaderField: "session-id")
+            result.setValue(session, forHTTPHeaderField: "thread-id")
+        }
+        return result
+    }
     static func request(provider: ChatProvider, path: String, key: String, body: Data? = nil) throws -> URLRequest {
         guard provider != .compatible else { throw ChatProblem("다른 API의 연결을 찾지 못했어요.") }
         guard !key.chatBlank, key.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }) else {

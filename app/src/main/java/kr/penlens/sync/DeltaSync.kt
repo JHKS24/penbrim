@@ -21,6 +21,11 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
     private val rows = mutableListOf<DeltaFormat.Row>()
     private val refs = mutableMapOf<String, DeltaFormat.Ref>()
     private var refreshedAt = 0L
+    private val failures = linkedMapOf<String, String>()
+    private fun failed(id: String, error: Exception) {
+        if (refreshedAt == 0L) throw error
+        SyncRetry.record(failures, id, error)
+    }
     private val archive by lazy { ConflictArchive(context, storage) }
     private val recoveryHistory by lazy {
         cache.listFiles().orEmpty().mapNotNull { file ->
@@ -100,6 +105,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
     }
     private fun refreshForCommit() {
         if (System.currentTimeMillis() - refreshedAt < 60_000) return
+        refreshedAt = 0L
         objects = folder.objects(true) ?: DeltaFormat.bad()
         folder.ensureMode()
         val updated = DeltaFormat.format(folder.get(DeltaFormat.FORMAT, DeltaFormat.MAX_CONTROL).data)
@@ -148,12 +154,15 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
                 val seq = store.allocate()
                 val clock = manifest.clock + (store.host to seq)
                 val revised = manifest.copy(clock = clock)
-                val replacement = publish(revised, row.id, clock, seq, emptyMap(), null)
+                val paths = env.getJSONObject("paths")
+                val replacement = publish(revised, row.id, clock, seq,
+                    paths.keys().asSequence().associateWith { paths.getString(it) }, env.optString("generation"))
                 item.delete(); return replacement
             }
             manifest.files.distinctBy { it.ref.name }.forEach { SyncGate.checkpoint(); put(it.ref, "chunk-v2") }
             put(row.manifest!!, "manifest-v2")
         }
+        SyncGate.checkpoint()
         refreshForCommit()
         if (manifest != null && (manifest.files.any { gc.marked(it.ref.name) } || gc.marked(row.manifest!!.name)))
             return send(item)
@@ -177,11 +186,15 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         item.delete(); plain.delete()
         return row
     }
-    private fun resumeOutbox(): Int {
+    private fun resumeOutbox(excluded: Set<String>, focus: Set<String>?): Int {
         var count = 0
         store.outbox.listFiles().orEmpty().filter { it.name.matches(Regex("row-[a-f0-9-]{36}-[0-9]+[.]json")) }
-            .sortedBy { DeltaFormat.parse(it.readBytes(), 16L shl 20).getJSONObject("row").getLong("seq") }
-            .forEach { send(it); count++ }
+            .sortedBy { it.nameWithoutExtension.substringAfterLast('-').toLong() }
+            .forEach { file ->
+                val id = DeltaFormat.parse(file.readBytes(), 16L shl 20).getJSONObject("row").getString("id")
+                if (id in excluded || id in failures || (focus != null && id !in focus)) return@forEach
+                try { send(file); count++ } catch (error: Exception) { failed(id, error) }
+            }
         return count
     }
     private fun legacyRows(): Map<String, String> {
@@ -197,16 +210,23 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
             .mapValues { (_, row) -> row.getString("sha256") }
     }
     fun run(pull: Boolean, excluded: Set<String>, focus: Set<String>? = null, progress: (Int, Int, Boolean) -> Unit): SyncResult {
-        var uploaded = resumeOutbox(); var added = 0; var updated = 0; var removed = 0; var conflicts = 0
+        failures.clear()
+        var uploaded = resumeOutbox(excluded, focus); var added = 0; var updated = 0; var removed = 0; var conflicts = 0
         val deferred = linkedSetOf<String>()
         val heldUploads = mutableSetOf<String>()
         val legacy = legacyRows()
         val books = storage.notebooks().associateBy { it.id }
-        val locals = books.keys.associateWith(store::local)
+        val locals = mutableMapOf<String, DeltaStore.Local>()
+        for (id in books.keys) {
+            if (id in excluded || id in failures || (focus != null && id !in focus)) continue
+            try { locals[id] = store.local(id) } catch (error: Exception) { failed(id, error) }
+        }
         val tombs = prefs.all.keys.filter { it.startsWith("tomb/") }.map { it.removePrefix("tomb/") }.toSet()
-        val ids = (books.keys + rows.map { it.id } + legacy.keys + tombs).filter { focus == null || it in focus }
+        val ids = (books.keys + rows.map { it.id } + legacy.keys + tombs).filter {
+            it !in excluded && it !in failures && (focus == null || it in focus)
+        }
             .sortedWith(compareBy<String> { if (books[it] != null && locals.getValue(it).generation != NotebookChanges.revision(context.filesDir, it)) 0 else 1 }.thenBy { it })
-        for ((index, id) in ids.withIndex()) {
+        for ((index, id) in ids.withIndex()) try {
             SyncGate.checkpoint()
             var current = heads(id)
             val book = books[id]
@@ -256,7 +276,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
                 continue
             }
             val importedLegacy = legacy[id]?.let { store.legacy(id, it, format.owner, folder, gc.generation) }
-            var local = locals[id] ?: store.local(id)
+            var local = store.local(id)
             if (id in tombs && book == null) {
                 if (current.none { it.host == store.host && it.deleted }) {
                     progress(index, ids.size, true)
@@ -265,7 +285,6 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
                 }
                 if (heads(id).none { !it.deleted }) continue
             }
-            if (id in excluded) continue
             val expected = NotebookChanges.revision(context.filesDir, id)
             if (book != null && local.generation == expected && local.reference != null &&
                 current.singleOrNull()?.manifest == local.reference && importedLegacy == null && !store.needsTutor(id)) continue
@@ -393,17 +412,19 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
                     !sameDocument(previous, merged)) storage.restoreFromTrash(id)
                 if (book == null) added++ else updated++
             } else deferred += id
-        }
-        if (pull && focus == null) removed += recoverCopies()
-        try { if (focus == null) gc.collect(rows, emptyList(), objects) }
+        } catch (error: Exception) { failed(id, error) }
+        if (pull && focus == null && failures.isEmpty()) removed += recoverCopies(excluded)
+        try { if (focus == null && failures.isEmpty()) gc.collect(rows, emptyList(), objects) }
         catch (error: Exception) {
+            if (SyncRetry.stopsPass(error)) throw error
             heartbeat = 0L
             DeltaStore.atomic(store.directory.resolve("gc-deferred"), (error.message ?: "incomplete roots").toByteArray())
         }
-        if (focus == null && uploaded + added + updated + removed > 0)
+        if (focus == null && failures.isEmpty() && excluded.isEmpty() && uploaded + added + updated + removed > 0)
             store.trim(listOfNotNull(format.legacy?.catalog, format.legacy?.deletions))
-        folder.settled()
-        return SyncResult(uploaded, added, 0, conflicts, updated, removed, deferred, incremental = true, heldUploads = heldUploads)
+        if (failures.isEmpty() && focus == null) folder.settled()
+        return SyncResult(uploaded, added, 0, conflicts, updated, removed, deferred, incremental = true,
+            heldUploads = heldUploads, failed = failures.toMap())
     }
     private fun sameDocument(a: DeltaFormat.Manifest, b: DeltaFormat.Manifest, allowChatFiles: Boolean = false): Boolean {
         fun content(m: DeltaFormat.Manifest) = m.files.filterNot { it.path == DeltaChats.PATH || allowChatFiles && DeltaChats.isAttachment(it.path) }
@@ -411,7 +432,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         return a.slots.map { it.birth } == b.slots.map { it.birth } && content(a) == content(b)
     }
 
-    private fun recoverCopies(): Int {
+    private fun recoverCopies(excluded: Set<String>): Int {
         val trash = storage.trashed()
         val books = storage.notebooks().filter { it.id !in trash || !ConflictCopies.candidate(it.id) }.associateBy { it.id }
         if (books.values.none { ConflictCopies.candidate(it.id) && it.name.endsWith(" (클라우드 사본)") }) return 0
@@ -422,9 +443,10 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
             metadata.getOrPut(id) { store.image(manifests.getValue(id), folder).meta }
         }
         var removed = 0
-        for (family in families) {
+        for (family in families) try {
             val parent = family.origin
             val members = family.copies + parent
+            if (members.any { it.id in excluded }) continue
             fun unchanged(m: DeltaFormat.Manifest): Boolean {
                 val state = local.getValue(m.id)
                 return !NotebookChanges.isOpen(context.filesDir, m.id) && !away.has(m.id) && state.generation != null &&
@@ -465,6 +487,9 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
                     }
                 }
             }
+        } catch (error: Exception) {
+            if (!SyncGate.isBackground()) throw error
+            failed(family.origin.id, error)
         }
         return removed
     }

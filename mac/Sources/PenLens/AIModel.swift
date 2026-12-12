@@ -321,9 +321,18 @@ final class AIModel {
         panels.removeValue(forKey: noteID + "\0" + thread)?.task?.cancel()
     }
 
-    static func effortName(_ value: String) -> String {
+    func metadata(_ p: String, model id: String? = nil) -> AIModelRow? {
+        models.metadata(provider(p), id ?? model(p))
+    }
+
+    static func effortHelp(_ value: String, model: AIModelRow?) -> String {
+        let level = value == "auto" ? model?.defaultEffort : value
+        return level.flatMap { model?.effortDescriptions?[$0] } ?? ""
+    }
+
+    static func effortName(_ value: String, model: AIModelRow? = nil) -> String {
         switch value {
-        case "auto": uiText("ai.automatic")
+        case "auto": uiText("ai.automatic") + (model?.defaultEffort.map { " (\(effortName($0)))" } ?? "")
         case "none": uiText("ai.off")
         case "minimal": uiText("ai.minimal")
         case "low": uiText("ai.low")

@@ -38,6 +38,9 @@ extension BackupReader {
         guard ref.size <= DeltaFormat.maxManifest else { throw RemoteError.tooLarge }
         return try Data(contentsOf: await deltaFile(ref, folder: folder))
     }
+    nonisolated static func rowCacheName(_ file: RemoteFile) -> String {
+        "row-" + DeltaFormat.hash(Data("\(file.id)\n\(file.version ?? file.created)\n\(file.size ?? 0)".utf8))
+    }
     func deltaRows(_ folder: Folder) async throws -> [DeltaFormat.Row] {
         let cache = try deltaCache(folder)
         let candidates = folder.files.filter { $0.name.hasPrefix("penlens-e1-") == (folder.sealed != nil) }.filter { f in
@@ -51,8 +54,7 @@ extension BackupReader {
         var logical: [String: (DeltaFormat.Row, Data)] = [:]
         for file in selected {
             try await ReaderGate.checkpoint()
-            let key = DeltaFormat.hash(Data("\(file.id)\n\(file.version ?? file.created)\n\(file.size ?? 0)".utf8))
-            let url = cache.appending(path: "row-" + key)
+            let url = cache.appending(path: Self.rowCacheName(file))
             let data: Data
             if let prior = try? Data(contentsOf: url) { data = prior }
             else {
@@ -104,9 +106,10 @@ extension BackupReader {
         else { erased = [:] }
         return Deletions.visible(Catalog.latest(catalog), erased: erased)
     }
-    func deltaLegacy(_ folder: Folder, format: DeltaFormat.Format, rows: [DeltaFormat.Row], force: Set<String>) async throws -> [String: DeltaMerge.Image] {
+    func deltaLegacy(_ folder: Folder, format: DeltaFormat.Format, rows: [DeltaFormat.Row], force: Set<String>,
+                     latest: [String: String]? = nil) async throws -> [String: DeltaMerge.Image] {
         guard format.legacyCatalog != nil else { return [:] }
-        let latest = try await deltaLegacyLatest(folder, format: format)
+        let latest = if let latest { latest } else { try await deltaLegacyLatest(folder, format: format) }
         var result: [String: DeltaMerge.Image] = [:]
         for (id, hash) in latest where !rows.contains(where: { $0.id == id }) {
             if !force.isEmpty && !force.contains(id) { continue }

@@ -200,7 +200,7 @@ struct ChatPanel: View {
 
     private var effortLabel: String? {
         guard let p = chat.provider, ai.ready(p), !ai.model(p).isEmpty, ai.efforts(p).contains(where: { $0 != "auto" }) else { return nil }
-        return AIModel.effortName(ai.effort(p))
+        return AIModel.effortName(ai.effort(p), model: ai.metadata(p))
     }
 
     private var providerTitle: String {
@@ -1050,7 +1050,11 @@ struct ChatPanel: View {
     private func againCard(_ turn: ChatTurn) -> some View {
         let now = chat.provider.flatMap { ai.ready($0) ? $0 : nil }
         let levels = now.map { p in ai.efforts(p).filter { $0 != "auto" } } ?? []
-        let at = now.flatMap { levels.firstIndex(of: ai.effort($0)) }
+        let at = now.flatMap { p -> Int? in
+            let current = ai.effort(p)
+            let level = current == "auto" ? ai.metadata(p)?.defaultEffort : current
+            return level.flatMap { levels.firstIndex(of: $0) }
+        }
         let higher = at.flatMap { levels.indices.contains($0 + 1) ? levels[$0 + 1] : nil }
         let others = ai.providers.filter { ai.ready($0) && $0 != now }
         return VStack(alignment: .leading, spacing: 0) {
@@ -1338,6 +1342,9 @@ struct ChatPanel: View {
         let window = contextWindow
         let pdfLimit = chat.provider.flatMap { ai.ready($0) ? ai.pdfLimit($0) : nil }
         let pdfPages = chat.provider.flatMap { ai.ready($0) ? ai.pdfPages($0) : nil }
+        let webLimit = chat.provider.flatMap { p in
+            ai.ready(p) && !ai.isChatGPT(p) && ai.supportsSearch(p) ? ChatLimits.webSearches : nil
+        }
         let answered = turns.filter { !$0.answer.isEmpty && ($0.status == nil || $0.status == .complete) }.count
         let enabled = answered > 0 && !chat.busy && !chat.compacting
         return VStack(alignment: .leading, spacing: 0) {
@@ -1354,7 +1361,7 @@ struct ChatPanel: View {
                         usageSection(nil, UsageWords.costLines(sum))
                     } else {
                         usageSection(nil, UsageWords.contextLines(sum, window: window))
-                        usageSection(uiText("한 질문에 보내는 양"), UsageWords.limitLines(pdfLimit: pdfLimit, pdfPages: pdfPages, window: window))
+                        usageSection(uiText("한 질문에 보내는 양"), UsageWords.limitLines(pdfLimit: pdfLimit, pdfPages: pdfPages, window: window, webLimit: webLimit))
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 2)

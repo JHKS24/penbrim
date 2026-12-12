@@ -22,6 +22,7 @@ extension ChatPDF {
     }
     private struct Kept: Codable {
         let selection: ChatPDFSelection
+        let slots: [Int]?
     }
     static func indices(total: Int, center: Int, count: Int) -> [Int] {
         guard total > 0 else { return [] }
@@ -37,21 +38,27 @@ extension ChatPDF {
     static func pages(_ provider: ChatProvider, window: Int? = nil) -> Int {
         provider == .claude && (window ?? 0) < 1_000_000 ? 100 : pageLimit
     }
-    public static func reusableURL(provider: ChatProvider, page: Int = 0, window: Int? = nil,
+    public static func reusableURL(provider: ChatProvider, page: Int = 0, order: [Int]? = nil, window: Int? = nil,
                                    cacheKey: String?, continuing: Bool, folder: URL = ChatKeptPDF.folder,
                                    byteLimit: Int? = nil, pageLimit: Int? = nil) -> URL? {
         guard continuing, let cacheKey else { return nil }
         let url = folder.appending(path: "chat-\(cacheKey).pdf")
+        return cachedSelection(url, page: page, order: order, byteLimit: byteLimit ?? limit(provider),
+                               pageLimit: pageLimit ?? pages(provider, window: window)) == nil ? nil : url
+    }
+    private static func cachedSelection(_ url: URL, page: Int, order: [Int]?, byteLimit: Int, pageLimit: Int) -> ChatPDFSelection? {
         guard let value = try? JSONDecoder().decode(Kept.self, from: Data(contentsOf: url.appendingPathExtension("range.json"))),
               value.selection.kind != .none, value.selection.firstPage > 0,
               value.selection.lastPage >= value.selection.firstPage,
-              value.selection.lastPage - value.selection.firstPage + 1 <= (pageLimit ?? pages(provider, window: window)),
-              value.selection.kind == .whole || (value.selection.firstPage...value.selection.lastPage).contains(page + 1),
+              value.selection.lastPage - value.selection.firstPage + 1 <= pageLimit,
               let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size > 0, size <= (byteLimit ?? limit(provider)) else { return nil }
-        return url
+              size > 0, size <= byteLimit else { return nil }
+        let selection = value.selection
+        if selection.kind == .whole { return selection }
+        if let slots = value.slots, let order { return order.indices.contains(page) && slots.contains(order[page]) ? selection : nil }
+        return (selection.firstPage...selection.lastPage).contains(page + 1) ? selection : nil
     }
-    static func prepare(_ url: URL, provider: ChatProvider, page: Int = 0, byteLimit: Int? = nil, pageLimit: Int? = nil,
+    static func prepare(_ url: URL, provider: ChatProvider, page: Int = 0, order: [Int]? = nil, byteLimit: Int? = nil, pageLimit: Int? = nil,
                         window: Int? = nil, cacheKey: String? = nil, continuing: Bool = false,
                         folder: URL = ChatKeptPDF.folder,
                         render: ((PDFDocument, [Int]) throws -> Data)? = nil) throws -> Preparation {
@@ -64,16 +71,12 @@ extension ChatPDF {
         func pdf(_ data: Data, _ selection: ChatPDFSelection) -> ChatPDF {
             ChatPDF(data: data, digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), selection: selection)
         }
-        if let reused = reusableURL(provider: provider, page: page, window: window, cacheKey: cacheKey,
-                                    continuing: continuing, folder: folder, byteLimit: limit, pageLimit: pageLimit),
-           let kept, let metadata,
-           let value = try? JSONDecoder().decode(Kept.self, from: Data(contentsOf: metadata)),
-           value.selection.lastPage - value.selection.firstPage + 1 <= pageLimit,
-           value.selection.kind == .whole || (value.selection.firstPage...value.selection.lastPage).contains(page + 1),
-           let data = try? Data(contentsOf: reused), !data.isEmpty, data.count <= limit {
+        if continuing, let kept, let metadata,
+           let selection = cachedSelection(kept, page: page, order: order, byteLimit: limit, pageLimit: pageLimit),
+           let data = try? Data(contentsOf: kept) {
             try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.path)
             try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: metadata.path)
-            return Preparation(pdf: pdf(data, value.selection), selection: value.selection, notice: nil)
+            return Preparation(pdf: pdf(data, selection), selection: selection, notice: nil)
         }
         guard let document = PDFDocument(url: url), document.pageCount > 0 else {
             let selection = ChatPDFSelection(kind: .none, firstPage: 0, lastPage: 0, totalPages: 0, reason: "unreadable")
@@ -90,7 +93,8 @@ extension ChatPDF {
                        Date().timeIntervalSince(date) > 7 * 86400 { try? files.removeItem(at: old) }
                 }
                 try data.write(to: kept, options: .atomic)
-                try JSONEncoder().encode(Kept(selection: selection)).write(to: metadata, options: .atomic)
+                let slots = order.map { Array($0.dropFirst(selection.firstPage - 1).prefix(chosen.count)) }
+                try JSONEncoder().encode(Kept(selection: selection, slots: slots)).write(to: metadata, options: .atomic)
             }
             return Preparation(pdf: pdf(data, selection), selection: selection, notice: nil)
         }

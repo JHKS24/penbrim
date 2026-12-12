@@ -102,7 +102,7 @@ internal object AIShareFormat {
                 val model = obj.opt("model") as? String ?: bad()
                 val effort = obj.opt("effort") as? String ?: bad()
                 if (model.isNotEmpty() && (!model.matches(Regex("[A-Za-z0-9._:-]{1,150}")) || model in listOf(".", ".."))) bad()
-                if (effort !in listOf("auto", "none", "minimal", "low", "medium", "high", "xhigh", "max")) bad()
+                if (effort.isBlank()) bad()
             }
         }
     }

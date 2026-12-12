@@ -1216,12 +1216,25 @@ open class MainActivity : Activity() {
     private fun untouched(id: String, name: String): Boolean = runCatching {
         val book = storage.notebooks().firstOrNull { it.id == id } ?: return false
         book.kind == Kind.NOTE && book.name == name && book.pages <= 1 && !storage.pdf(id).exists() &&
+            !kr.penlens.storage.PageNotes(this).exists(id) && !hasUserAttachments(id) &&
             (0 until maxOf(1, book.pages)).none { slot ->
                 storage.ink(id, slot).isNotEmpty() || typed.page(id, slot).isNotEmpty() || pageImages.page(id, slot).isNotEmpty()
             } &&
             noteRecordings.list(id).isEmpty() &&
             conversation.read("note:$id").let { space -> space.memories.isEmpty() && space.conversations.all { it.turns.isEmpty() } }
     }.getOrDefault(false)
+
+    private fun isUserAttachment(file: java.io.File): Boolean = file.isFile && !TypedBlocks.isReservedFilename(file.name) &&
+        !PageManagement.isReservedFilename(file.name) && !NotePaper.isReservedFilename(file.name) && !PageImages.isReservedFilename(file.name) &&
+        !kr.penlens.storage.PageBookmarks.isReservedFilename(file.name) && !kr.penlens.storage.ObjectLocks.isReservedFilename(file.name) &&
+        !kr.penlens.storage.PageNotes.isReservedFilename(file.name) && file.name != kr.penlens.context.ConversationWire.NAME &&
+        !file.name.startsWith("penlens-ai-file-")
+
+    private fun hasUserAttachments(id: String): Boolean {
+        val folder = java.io.File(filesDir, "documents/$id-attachments")
+        if (!folder.exists()) return false
+        return (folder.listFiles() ?: return true).any { isUserAttachment(it) }
+    }
 
     private fun discardEmpty(id: String) {
         discarding += id
@@ -2226,7 +2239,7 @@ open class MainActivity : Activity() {
             var answeredConfig = namingSource
             var receivedPartial = false
             val result = runCatching {
-                val pdf = pdfOf?.let { notePdf(it, provider, cacheKey(scope, thread).takeIf { cache }, history.isNotEmpty(), pageSlot ?: original?.pageSlot) }
+                val pdf = pdfOf?.let { notePdf(it, provider, ModelApi.cacheKey(scope, thread, it.id), cache, history.isNotEmpty(), pageSlot ?: original?.pageSlot) }
                 val attached = ChatAttachments.prepare(attachments)
                 if (attachments.isNotEmpty()) runCatching {
                     var picture = 0
@@ -2253,7 +2266,7 @@ open class MainActivity : Activity() {
                     imageJpeg = snapshot?.let(ModelApi::jpeg),
                     history = history.map { ChatTurn(it.question, it.context, it.answer, it.tutorSessionId) },
                     pdf = pdf?.chat, pictures = attached.pictures, files = attached.files, texts = attached.texts,
-                    webSearch = webSearch, cacheKey = cacheKey(scope, thread), promptCache = cache,
+                    webSearch = webSearch, cacheKey = ModelApi.cacheKey(scope, thread), promptCache = cache,
                     keepOnServer = keep, previous = previous, stop = stop,
                     allowServerStore = holdTutorFor == null && !conversation.hasHeldTutorTurns(scope, thread), onPartial = { partial ->
                         receivedPartial = true
@@ -2312,7 +2325,7 @@ open class MainActivity : Activity() {
                     question = ModelApi.COMPACT_INSTRUCTION,
                     history = turns.map { ChatTurn(it.question.take(ConversationStore.QUESTION_LIMIT),
                         it.context.take(ConversationStore.CONTEXT_LIMIT), it.answer.take(11000)) },
-                    cacheKey = cacheKey(scope, thread), promptCache = aiCache()))
+                    cacheKey = ModelApi.cacheKey(scope, thread), promptCache = aiCache()))
             }
             runOnUiThread {
                 done(result.fold({ answer ->
@@ -2337,17 +2350,17 @@ open class MainActivity : Activity() {
 
     internal class NotePdf(val chat: ChatPdf?, val skipped: String?, val coverage: kr.penlens.provider.NotePdfCoverage)
 
-    internal fun notePdf(book: Notebook, provider: Provider, conversation: String? = null, continuing: Boolean = false,
+    internal fun notePdf(book: Notebook, provider: Provider, conversation: String, cache: Boolean, continuing: Boolean = false,
                          pageSlot: Int? = null, byteLimit: Long = ModelApi.pdfLimit(provider),
                          pageLimit: Int = ModelApi.pdfPageLimit(provider, ModelApi.contextWindow(provider, modelName(provider)))): NotePdf {
         if (provider == Provider.COMPATIBLE) return NotePdf(null, null,
             kr.penlens.provider.NotePdfCoverage("none", 0, 0, pageManagement.order(book).size, "unsupported"))
         val dir = java.io.File(cacheDir, "ai-pdf").apply { mkdirs() }
         dir.listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 7 * 86_400_000L }.forEach { it.delete() }
-        val file = java.io.File(dir, conversation?.let { "chat-$it.pdf" } ?: "${book.id}.pdf")
+        val file = java.io.File(dir, if (cache) "chat-$conversation.pdf" else "fresh-$conversation.pdf")
         storage.flush()
         val result = kr.penlens.provider.NotePdfWindow.prepare(pageManagement.order(book), pageSlot, byteLimit, pageLimit,
-            file, continuing, conversation != null) { order, target ->
+            file, continuing, cache) { order, target ->
             target.outputStream().use { out ->
                 PdfExport.annotated(book, storage.pdf(book.id), storage, out, order, notePaper.read(book),
                     notePaper.size(book), paperColor(book), { slot, width -> pictures(book.id, slot, width) }) { page -> typed.page(book.id, page) }
@@ -2366,10 +2379,6 @@ open class MainActivity : Activity() {
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
-
-    private fun cacheKey(scope: String, thread: String): String =
-        java.security.MessageDigest.getInstance("SHA-256").digest("penlens-chat:$scope:$thread".toByteArray())
-            .take(16).joinToString("") { "%02x".format(it) }
 
     private fun artifactChat(item: Artifact, capture: () -> Bitmap?, close: () -> Unit): android.view.View =
         contextChat("artifact:${item.id}", close, capture).make()
@@ -3024,7 +3033,7 @@ open class MainActivity : Activity() {
             ::render, ::closeEditor, ::toggleRecorder, { picker(ATTACH, "*/*") },
             { recorder.since }, { showNoteMedia(book().id) }, ::openSettings, ::hasProvider,
             { provider -> modelName(provider).takeIf(String::isNotEmpty)?.let { model ->
-                getString(R.string.provider_and_effort, model, ConnectionScreen.effortName(this, reasoning(provider)))
+                getString(R.string.provider_and_effort, model, ConnectionScreen.effortName(this, reasoning(provider), ModelApi.metadata(provider, model)))
             } }, { launchNotebookExport(book()) },
             { newSession("note:${book().id}") },
             { conversation.noteOwner("note:${book().id}") }, ::openChatOrigin,
@@ -3465,10 +3474,7 @@ open class MainActivity : Activity() {
         }) { loaded ->
             val (items, next, linked) = loaded.getOrElse { Triple(emptyList(), 1, emptySet()) }
             val attachments = java.io.File(filesDir, "documents/$id-attachments").listFiles().orEmpty()
-                .filter { it.isFile && it.name !in linked && !TypedBlocks.isReservedFilename(it.name) && !PageManagement.isReservedFilename(it.name) &&
-                    !NotePaper.isReservedFilename(it.name) && !PageImages.isReservedFilename(it.name) &&
-                    !kr.penlens.storage.PageBookmarks.isReservedFilename(it.name) && !kr.penlens.storage.ObjectLocks.isReservedFilename(it.name) && !kr.penlens.storage.PageNotes.isReservedFilename(it.name) &&
-                    it.name != kr.penlens.context.ConversationWire.NAME && !it.name.startsWith("penlens-ai-file-") }
+                .filter { it.name !in linked && isUserAttachment(it) }
                 .sortedByDescending { it.lastModified() }
             val rows = recordingsUi.rows(id, items, next) + attachments.map { file ->
                 (this@MainActivity.getString(R.string.label_attachment) + file.name.replaceFirst(Regex("^[0-9]{10,}-"), "")) to { openAttachment(file) }
@@ -3650,6 +3656,7 @@ open class MainActivity : Activity() {
             recorder.startAsync(document.id, onStarted = started@{ token ->
                 if (recording !== token || isDestroyed) return@started
                 recordingStarted = true
+                if (freshNote?.first == document.id) freshNote = null
                 val since = recorder.since
                 val file = recorder.currentFile
                 if (since != null && file != null) {

@@ -29,6 +29,8 @@ internal class PageNotes(private val documents: File) {
         return runCatching { decode(file.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
     }
 
+    fun exists(id: String): Boolean = runCatching { File(directory(id), NAME).exists() }.getOrDefault(true)
+
     fun save(id: String, notes: List<PageNote>) = synchronized(NotebookChanges.lock) {
         val directory = directory(id)
         if (!directory.isDirectory && !directory.mkdirs()) throw bad()

@@ -4,18 +4,36 @@ public struct ChatModel: Identifiable, Codable, Sendable, Equatable {
     public let id: String
     public let label: String
     public let effortLevels: [String]?
+    public let defaultEffort: String?
+    public let effortDescriptions: [String: String]?
     public let imageInput: Bool?
     public let adaptiveThinking: Bool?
+    public let enabledThinking: Bool?
     public let maxOutputTokens: Int?
     public let lifecycle: String?
-    public let webSearch: Bool?
+    private let declaredWebSearch: Bool?
+    public let supportsSearchTool: Bool?
+    public let webSearchToolType: String?
+    public var webSearch: Bool? {
+        declaredWebSearch ?? supportsSearchTool ?? webSearchToolType.map { $0 != "none" }
+    }
     public let contextWindow: Int?
+    private enum CodingKeys: String, CodingKey {
+        case id, label, effortLevels, defaultEffort, effortDescriptions, imageInput, adaptiveThinking, enabledThinking
+        case maxOutputTokens, lifecycle, supportsSearchTool, webSearchToolType, contextWindow
+        case declaredWebSearch = "webSearch"
+    }
     public init(id: String, label: String? = nil, effortLevels: [String]? = nil, imageInput: Bool? = nil,
                 adaptiveThinking: Bool? = nil, maxOutputTokens: Int? = nil, lifecycle: String? = nil, webSearch: Bool? = nil,
-                contextWindow: Int? = nil) {
+                contextWindow: Int? = nil, defaultEffort: String? = nil, effortDescriptions: [String: String]? = nil,
+                supportsSearchTool: Bool? = nil, webSearchToolType: String? = nil, enabledThinking: Bool? = nil) {
         self.id = id; self.label = label ?? id; self.effortLevels = effortLevels; self.imageInput = imageInput
-        self.adaptiveThinking = adaptiveThinking; self.maxOutputTokens = maxOutputTokens; self.lifecycle = lifecycle; self.webSearch = webSearch
+        self.adaptiveThinking = adaptiveThinking; self.maxOutputTokens = maxOutputTokens; self.lifecycle = lifecycle
+        self.declaredWebSearch = webSearch
         self.contextWindow = contextWindow
+        self.defaultEffort = defaultEffort; self.effortDescriptions = effortDescriptions
+        self.supportsSearchTool = supportsSearchTool; self.webSearchToolType = webSearchToolType
+        self.enabledThinking = enabledThinking
     }
 }
 
@@ -69,13 +87,15 @@ enum ChatCapabilities {
     static func validChoice(_ provider: ChatProvider, _ id: String) -> Bool { provider == .compatible ? OtherAPIs.split(id) != nil : validID(id) }
     static func known(_ provider: ChatProvider, _ id: String) -> Known? { (provider == .claude ? claude : openAi)[family(id)] }
     static func efforts(_ provider: ChatProvider, _ id: String, _ metadata: ChatModel?) -> [String] { metadata?.effortLevels ?? known(provider, id)?.efforts ?? [] }
-    static func knownImage(_ provider: ChatProvider, _ id: String) -> Bool { known(provider, id) != nil }
+    static func seesPictures(_ provider: ChatProvider, _ id: String, _ metadata: ChatModel?) -> Bool {
+        metadata?.imageInput ?? (provider != .chatGPT || known(provider, id) != nil)
+    }
     static func adaptive(_ provider: ChatProvider, _ id: String, _ metadata: ChatModel?) -> Bool { metadata?.adaptiveThinking ?? known(provider, id)?.adaptive ?? false }
     static func supportsWebSearch(_ provider: ChatProvider, _ id: String, _ metadata: ChatModel?) -> Bool {
         if metadata?.lifecycle == "retired" { return false }
         switch provider {
         case .openAI: return webModels.contains(family(id))
-        case .chatGPT: return false
+        case .chatGPT: return metadata?.webSearch == true
         case .claude: return metadata?.webSearch ?? (known(provider, id) != nil)
         case .compatible: return false
         }

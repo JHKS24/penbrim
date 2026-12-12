@@ -6,7 +6,6 @@ import SwiftUI
 struct PenLensApp: App {
     @NSApplicationDelegateAdaptor(SyncTermination.self) private var termination
     @State private var boot = Boot()
-    @State private var overlays = Overlays()
     @State private var favorites = Favorites()
     @State private var darkScreen = DarkScreen()
 
@@ -15,13 +14,12 @@ struct PenLensApp: App {
     }
 
     var body: some Scene {
-        Window("Penbrim", id: "main") {
+        WindowGroup("Penbrim", id: "main", for: String.self) { $noteID in
             Group {
                 if let model = boot.model, let ai = boot.ai {
-                    RootView()
+                    RootView(openID: $noteID)
                         .onAppear { termination.model = model }
                         .environment(model)
-                        .environment(overlays)
                         .environment(favorites)
                         .environment(ai)
                 } else {
@@ -35,7 +33,7 @@ struct PenLensApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
-            CommandGroup(replacing: .newItem) {}
+            NewWindowCommand()
             CommandMenu(uiText("common.note")) {
                 Button(uiText("library.refresh")) { Task { await boot.model?.refresh() } }
                     .keyboardShortcut("r")
@@ -55,6 +53,27 @@ struct PenLensApp: App {
         }
         .windowStyle(.hiddenTitleBar)
     }
+}
+
+struct NewWindowCommand: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button(uiText("새 창")) { openWindow(id: "main") }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+        }
+    }
+}
+
+@MainActor @Observable
+final class MainWindows {
+    static let shared = MainWindows()
+    var front: UUID?
+}
+
+final class WindowHost {
+    weak var window: NSWindow?
 }
 
 @MainActor final class SyncTermination: NSObject, NSApplicationDelegate {
@@ -123,11 +142,15 @@ struct BootView: View {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    @Environment(Overlays.self) private var overlays
     @Environment(AIModel.self) private var ai
+    @Environment(\.openWindow) private var openWindow
+    @Binding var openID: String?
     @State private var shelf = Shelf.all
-    @State private var openID: String?
     @State private var fullScreen = false
+    @State private var overlays = Overlays()
+    @State private var router = BackRouter()
+    @State private var host = WindowHost()
+    @State private var token = UUID()
 
     var body: some View {
         ZStack {
@@ -146,33 +169,59 @@ struct RootView: View {
             OverlayLayer()
         }
         .coordinateSpace(name: "root")
+        .environment(overlays)
+        .environment(\.backRouter, router)
+        .navigationTitle(model.notes.first { $0.id == openID }?.name ?? "Penbrim")
         .background(WindowReader { window in
-            BackRouter.shared.window = window
+            host.window = window
+            router.window = window
+            if window.isKeyWindow || MainWindows.shared.front == nil { MainWindows.shared.front = token }
             DispatchQueue.main.async { if !(window.firstResponder is NSText) { window.makeFirstResponder(nil) } }
         })
         .onAppear {
-            BackRouter.shared.overlays = overlays
-            BackRouter.shared.install()
+            router.overlays = overlays
+            router.install()
+            if let id = openID {
+                if let note = model.notes.first(where: { $0.id == id }), !note.driveOnly { model.markOpened(note) }
+                else if !model.notes.isEmpty { openID = nil }
+            }
+            model.openNotes[token] = openID
+        }
+        .onDisappear {
+            model.openNotes[token] = nil
+            if MainWindows.shared.front == token { MainWindows.shared.front = nil }
+            if let id = openID {
+                let model = model, ai = ai
+                DispatchQueue.main.async { try? Self.discardIfUntouched(id, model: model, ai: ai) }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if let window = note.object as? NSWindow, window === host.window { MainWindows.shared.front = token }
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(Pal.bg)
         .environment(\.titleInset, fullScreen ? 0 : 28)
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in fullScreen = true }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in fullScreen = false }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            if let window = note.object as? NSWindow, window === host.window { fullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            if let window = note.object as? NSWindow, window === host.window { fullScreen = false }
+        }
         .onChange(of: model.message) { _, message in
-            if let message { overlays.notify(message, action: uiText("range.close"), sticky: true) { model.message = nil } }
+            if let message, front { overlays.notify(message, action: uiText("range.close"), sticky: true) { model.message = nil } }
         }
         .onChange(of: model.toast) { _, toast in
-            if let toast { overlays.notify(toast); model.toast = nil }
+            if let toast, front { overlays.notify(toast); model.toast = nil }
         }
         .onChange(of: openID) { old, id in
-            model.openNote = id
+            model.openNotes[token] = id
             if let old, old != id { DispatchQueue.main.async { left(old) } }
         }
         .onChange(of: model.backup) { _, state in announce(state) }
         .onAppear { announce(model.backup) }
         .onReceive(NotificationCenter.default.publisher(for: .penLensAskPassphrase)) { _ in
-            NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true || $0.title == "Penbrim" }?.makeKeyAndOrderFront(nil)
+            guard front else { return }
+            host.window?.makeKeyAndOrderFront(nil)
             askPassphrase()
         }
         .onChange(of: model.notes.map(\.id)) { _, ids in
@@ -184,19 +233,36 @@ struct RootView: View {
     }
 
     private func left(_ id: String) {
+        do { try Self.discardIfUntouched(id, model: model, ai: ai) } catch {
+            overlays.notify(uiText("app.cannot_remove_the_empty_note_delete_it_from_the"))
+        }
+    }
+
+    static func discardIfUntouched(_ id: String, model: AppModel, ai: AIModel) throws {
         guard let fresh = model.freshNote, fresh.id == id else { return }
         model.freshNote = nil
-        guard let note = model.library.note(id: id), note.kind == .note, note.name == fresh.name, note.pages <= 1,
+        guard let note = model.library.note(id: id), note.kind == .note, note.name == fresh.name, note.pages <= 1 else { return }
+        let names = note.attachmentNames()
+        let list = note.directory.appending(path: "attach.json")
+        let unreadable = names.isEmpty && FileManager.default.fileExists(atPath: list.path)
+            && ((try? Data(contentsOf: list)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] }.map { !$0.isEmpty } ?? true)
+        guard !unreadable, !names.contains(PageNotes.name), note.mediaAttachmentNames().isEmpty,
               note.recordingItems().isEmpty, NoteContent(note: note).isBlank else { return }
         let space = ai.conversations.read(id)
         guard space.memories.isEmpty, space.conversations.allSatisfy({ $0.turns.isEmpty }) else { return }
-        do { try model.purgeNotes([id]) } catch { overlays.notify(uiText("app.cannot_remove_the_empty_note_delete_it_from_the")) }
+        try model.purgeNotes([id])
     }
 
     private func open(_ note: LocalNote) {
+        if model.openNotes.contains(where: { $0.key != token && $0.value == note.id }) {
+            openWindow(id: "main", value: note.id)
+            return
+        }
         model.markOpened(note)
         openID = note.id
     }
+
+    private var front: Bool { MainWindows.shared.front == nil || MainWindows.shared.front == token }
 
     private var isConnected: Bool {
         if case .connected = model.link { return true }

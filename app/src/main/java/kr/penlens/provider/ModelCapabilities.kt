@@ -10,9 +10,16 @@ internal data class ApiModel(
     val adaptiveThinking: Boolean? = null,
     val maxOutputTokens: Int? = null,
     val lifecycle: String? = null,
-    val webSearch: Boolean? = null,
-    val contextWindow: Int? = null
-)
+    private val declaredWebSearch: Boolean? = null,
+    val contextWindow: Int? = null,
+    val defaultEffort: String? = null,
+    val effortDescriptions: Map<String, String> = emptyMap(),
+    val supportsSearchTool: Boolean? = null,
+    val webSearchToolType: String? = null,
+    val enabledThinking: Boolean? = null
+) {
+    val webSearch: Boolean? get() = declaredWebSearch ?: supportsSearchTool ?: webSearchToolType?.let { it != "none" }
+}
 
 internal object ModelCapabilities {
     val claudeEffortOrder = listOf("low", "medium", "high", "xhigh", "max")
@@ -81,7 +88,8 @@ internal object ModelCapabilities {
     fun efforts(provider: Provider, id: String, metadata: ApiModel?): List<String> =
         metadata?.effortLevels ?: known(provider, id)?.efforts.orEmpty()
 
-    fun knownImageInput(provider: Provider, id: String): Boolean = known(provider, id) != null
+    fun seesPictures(provider: Provider, id: String, metadata: ApiModel?): Boolean =
+        metadata?.imageInput ?: (provider != Provider.CHATGPT || known(provider, id) != null)
 
     fun adaptive(provider: Provider, id: String, metadata: ApiModel?): Boolean =
         metadata?.adaptiveThinking ?: (known(provider, id)?.adaptive == true)
@@ -95,6 +103,7 @@ internal object ModelCapabilities {
         if (metadata?.lifecycle == "retired") return false
         return when (provider) {
             Provider.OPENAI -> familyId(id) in openAiWeb
+            Provider.CHATGPT -> metadata?.webSearch == true
             Provider.CLAUDE -> metadata?.webSearch ?: (known(provider, id) != null)
             else -> false
         }

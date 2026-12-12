@@ -126,7 +126,7 @@ struct WriterStore: Sendable {
         let stampData = try JSONEncoder().encode(stamps)
         try NoteFiles.lock.withLock {
             guard let current = library.note(id: id), !current.driveOnly, current.received == note.received,
-                  try library.editGeneration(id: id) == edits else { throw CaptureChanged() }
+                  current.sha == note.sha, try library.editGeneration(id: id) >= edits else { throw CaptureChanged() }
             try NoteFiles.atomic(stampData, to: stampsURL)
         }
         try NoteFiles.atomic(JSONEncoder().encode(births), to: birthsFile)

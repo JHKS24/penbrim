@@ -12,6 +12,7 @@ struct NoteScreen: View {
     @Environment(Overlays.self) private var overlays
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.backRouter) private var backRouter
     @Environment(\.titleInset) private var titleInset
     @AppStorage("page-rail") private var railOpen = false
     @AppStorage(NoteDark.key) private var noteDark = true
@@ -121,12 +122,12 @@ struct NoteScreen: View {
             if let source = ai.panel(note.id).sourcePage, source.note == note.id {
                 resume = ReadingSpot(slot: source.slot, x: 0.5, y: 0, zoom: Double(magnification))
             }
-            BackRouter.shared.set("note") {
+            backRouter?.set("note") {
                 if searching { closeSearch() } else if ai.panel(note.id).open { toggleChat() } else { back() }
                 return true
             }
         }
-        .onDisappear { BackRouter.shared.remove("note"); audio.stop(); tutor?.detach(); tutor = nil }
+        .onDisappear { backRouter?.remove("note"); audio.stop(); tutor?.detach(); tutor = nil }
         .onChange(of: editor.map(ObjectIdentifier.init)) { syncTutor() }
         .onReceive(NotificationCenter.default.publisher(for: TutorChoices.changed)) { _ in syncTutor() }
         .onChange(of: scrollTick) { _, _ in flashPill() }
@@ -138,6 +139,7 @@ struct NoteScreen: View {
         .background {
             Group {
                 Button("") { openSearch() }.keyboardShortcut("f")
+                Button("") { toggleRail() }.keyboardShortcut("s", modifiers: [.control, .command])
                 Button("") { step(1) }.keyboardShortcut("g")
                 Button("") { step(-1) }.keyboardShortcut("g", modifiers: [.command, .shift])
                 Button("") { back() }.keyboardShortcut("[")
@@ -308,6 +310,8 @@ struct NoteScreen: View {
     private var header: some View {
         HStack(spacing: 0) {
             IconButton(icon: "ic_arrow_left", help: uiText("note.back_to_library"), action: back)
+            IconButton(icon: "ic_panel_left", help: railOpen ? uiText("페이지 목록 숨기기 (⌃⌘S)") : uiText("페이지 목록 보기 (⌃⌘S)"),
+                       action: toggleRail)
             Text(note.name).font(.pen(18, true)).foregroundStyle(Pal.ink).lineLimit(1)
                 .padding(.leading, 4).padding(.trailing, 6)
             Spacer(minLength: 0)
@@ -344,7 +348,7 @@ struct NoteScreen: View {
                 TextField("", text: $query, prompt: Text(uiText("search.ph")).foregroundStyle(Pal.quiet))
                     .textFieldStyle(.plain).font(.pen(16)).foregroundStyle(Pal.ink)
                     .focused($searchFocused)
-                    .onSubmit { step(1) }
+                    .onSubmit { step(NSEvent.modifierFlags.contains(.shift) ? -1 : 1) }
                     .onExitCommand { closeSearch() }
                     .padding(.leading, 8)
                 IconButton(icon: "ic_x", help: uiText("search.clear"), tint: Pal.quiet, box: 36) { query = ""; searchFocused = true }
@@ -421,6 +425,8 @@ struct NoteScreen: View {
             : uiText("editor.read_off_toast"))
     }
 
+    private func toggleRail() { railOpen.toggle() }
+
     private func toggleChat() {
         let panel = ai.panel(note.id)
         withAnimation(.easeOut(duration: 0.2)) { panel.open.toggle() }
@@ -437,7 +443,7 @@ struct NoteScreen: View {
              MenuEntry(label: uiText("menu.ask_ai"), icon: "ic_sparkles") { if !ai.panel(note.id).open { toggleChat() } }]
             + (tutor != nil ? [MenuEntry(label: uiText("강의 자막 넣기"), icon: "ic_captions") { showLectures() }] : []),
             [MenuEntry(label: uiText("menu.fullscreen"), icon: "ic_maximize") { (NSApp.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil) },
-             MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { railOpen.toggle() },
+             MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { toggleRail() },
              MenuEntry(label: uiText("페이지 관리"), icon: "ic_layout_grid") { showPageManager() },
              MenuEntry(label: uiText("페이지 설정"), icon: "ic_settings") { showPageSettings() }]
             + (scheme == .dark ? [MenuEntry(label: uiText("menu.note_invert"), icon: "ic_contrast", checked: noteDark) { NoteDark.set(!noteDark) }] : [])
@@ -618,6 +624,8 @@ struct PageRail: View {
     @State private var selection: Set<Int> = []
     @State private var anchor: Int?
     @State private var insertion: Int?
+    @State private var clicked: Date?
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -631,7 +639,10 @@ struct PageRail: View {
             .scrollIndicators(.never)
             .onAppear { if order.indices.contains(position) { proxy.scrollTo(order[position], anchor: .center) } }
             .onChange(of: position) { _, now in
-                if order.indices.contains(now) { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(order[now]) } }
+                guard order.indices.contains(now) else { return }
+                if let clicked, Date().timeIntervalSince(clicked) < 0.6 { return }
+                clicked = nil
+                withAnimation(still ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(order[now], anchor: .center) }
             }
         }
         .background(Pal.neutral)
@@ -647,7 +658,7 @@ struct PageRail: View {
                 if selection.isEmpty, order.indices.contains(position) { selection.insert(order[position]) }
                 if !selection.insert(slot).inserted { selection.remove(slot) }
                 anchor = slot
-            } else { selection = []; anchor = slot; go(index) }
+            } else { selection = []; anchor = slot; clicked = Date(); go(index) }
         }
         if let move {
             thumb.onDrag {

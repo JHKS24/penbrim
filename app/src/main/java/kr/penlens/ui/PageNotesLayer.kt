@@ -157,6 +157,7 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
     fun open(id: String, focusBody: Boolean = false) {
         if (openId == id) return
         close()
+        if (openId != null) return
         val note = notes.firstOrNull { it.id == id } ?: return
         openId = id
         val built = card(note, focusBody)
@@ -171,19 +172,21 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
 
     fun close(): Boolean {
         val id = openId ?: return false
-        flush()
+        if (!flush()) return true
         dropCard()
         notes.firstOrNull { it.id == id }?.let { n -> tabs[id]?.let { style(it, n, open = false) } }
         return true
     }
 
-    fun flush() {
+    fun flush(): Boolean {
         removeCallbacks(saveSoon)
-        if (!dirty) return
-        val edited = current() ?: return
+        if (!dirty) return true
+        val edited = current() ?: return true
         val next = notes.map { if (it.id == edited.id) edited else it }
-        if (host.save(next)) { notes = next; dirty = false }
+        val saved = host.save(next)
+        if (saved) { notes = next; dirty = false }
         tabs[edited.id]?.let { it.text = edited.label }
+        return saved
     }
 
     private fun current(): PageNote? {
@@ -300,11 +303,11 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
     private fun drop(id: String, v: View) {
         val mid = v.y + v.height / 2f
         draggedId = null; dragDy = 0f; v.elevation = ui.dp(2).toFloat()
+        flush()
         val note = notes.firstOrNull { it.id == id } ?: return
         val slot = host.slotAt(mid) ?: note.slot
         val r = host.pageRect(slot) ?: return place()
         val moved = note.copy(slot = slot, y = ((mid - r.top) / r.height()).coerceIn(.02f, .98f), updatedAt = System.currentTimeMillis())
-        flush()
         val next = notes.map { if (it.id == id) moved else it }
         if (host.save(next)) notes = next
         place()

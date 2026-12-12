@@ -7,11 +7,12 @@ import SwiftUI
 
 @MainActor
 final class BackRouter {
-    static let shared = BackRouter()
+    private struct Held { weak var router: BackRouter? }
+    private static var routers: [Held] = []
+    private static var monitor: Any?
     weak var window: NSWindow?
     weak var overlays: Overlays?
     private var steps: [(id: String, run: () -> Bool)] = []
-    private var monitor: Any?
 
     func set(_ id: String, _ run: @escaping () -> Bool) {
         steps.removeAll { $0.id == id }
@@ -34,10 +35,14 @@ final class BackRouter {
     }
 
     func install() {
-        guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .otherMouseUp]) { event in
+        Self.routers.removeAll { $0.router == nil || $0.router === self }
+        Self.routers.append(Held(router: self))
+        guard Self.monitor == nil else { return }
+        Self.monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .otherMouseUp]) { event in
             nonisolated(unsafe) let event = event
-            let used = MainActor.assumeIsolated { BackRouter.shared.handle(event) }
+            let used = MainActor.assumeIsolated {
+                BackRouter.routers.first { $0.router?.window != nil && $0.router?.window === event.window }?.router?.handle(event) ?? false
+            }
             return used ? nil : event
         }
     }
@@ -55,10 +60,25 @@ final class BackRouter {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var backRouter: BackRouter? = nil
+}
+
 extension View {
     func escCloses(_ id: String, _ close: @escaping () -> Void) -> some View {
-        onAppear { BackRouter.shared.set("popover-\(id)") { close(); return true } }
-            .onDisappear { BackRouter.shared.remove("popover-\(id)") }
+        modifier(EscCloses(id: id, close: close))
+    }
+}
+
+private struct EscCloses: ViewModifier {
+    let id: String
+    let close: () -> Void
+    @Environment(\.backRouter) private var router
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { router?.set("popover-\(id)") { close(); return true } }
+            .onDisappear { router?.remove("popover-\(id)") }
     }
 }
 

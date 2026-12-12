@@ -214,7 +214,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         library?.note(id: noteID).map { NoteContent(note: $0).order }
     }
 
-    static func normalizedSpace(_ space: String) -> String {
+    nonisolated static func normalizedSpace(_ space: String) -> String {
         let id = String(space.dropFirst(5))
         return space.hasPrefix("note:") && Catalog.isNoteId(id) ? id : space
     }

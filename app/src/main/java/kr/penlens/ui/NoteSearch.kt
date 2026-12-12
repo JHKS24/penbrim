@@ -94,7 +94,7 @@ internal class NoteSearch(
                         main.removeCallbacks(debounce); main.postDelayed(debounce, 280)
                     }
                 })
-                fun submit(typed: String) {
+                fun submit(typed: String, back: Boolean = false) {
                     val now = android.os.SystemClock.uptimeMillis()
                     if (now - lastSubmit < 350) return
                     lastSubmit = now
@@ -102,13 +102,13 @@ internal class NoteSearch(
                     when {
                         typed != query -> { run(typed); submitted = true }
                         !submitted -> submitted = true
-                        else -> step(1)
+                        else -> step(if (back) -1 else 1)
                     }
                     hideKeyboard()
                 }
                 setOnEditorActionListener { v, action, event ->
                     if (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER) {
-                        if (event.action == KeyEvent.ACTION_DOWN) submit(v.text.toString())
+                        if (event.action == KeyEvent.ACTION_DOWN) submit(v.text.toString(), event.isShiftPressed)
                         return@setOnEditorActionListener true
                     }
                     if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false

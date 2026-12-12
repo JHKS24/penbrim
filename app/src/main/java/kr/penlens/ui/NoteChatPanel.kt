@@ -23,6 +23,7 @@ import kr.penlens.assist.CatchUp
 import kr.penlens.assist.LecturePlace
 import kr.penlens.context.ConversationSpace
 import kr.penlens.domain.Provider
+import kr.penlens.provider.ModelApi
 
 internal class NoteChatPanel(
     private val ui: Ui,
@@ -141,6 +142,9 @@ internal class NoteChatPanel(
         scopeKey = scope
         shownChat = null
         session = composer(id)
+        suggestToken++; suggesting = false; suggestKey = null
+        suggested = emptyList(); suggestFailure = null
+        paintSuggest?.invoke()
     }
     fun showSession(turn: String? = null) {
         select(activeSpace().active)
@@ -612,7 +616,8 @@ internal class NoteChatPanel(
                 kr.penlens.provider.ModelApi.pdfLimit(p) / (1024 * 1024)) },
             context.getString(R.string.ai_limit_attach, kr.penlens.provider.ChatLimits.PICTURES, kr.penlens.provider.ChatLimits.PICTURE_EDGE,
                 kr.penlens.provider.ChatLimits.FILES, kr.penlens.provider.ChatLimits.TEXT_CHARS),
-            context.getString(R.string.ai_limit_web, kr.penlens.provider.ModelApi.WEB_SEARCH_CAP)))
+            provider?.takeIf { it != Provider.CHATGPT && supportsSearch(it) }
+                ?.let { context.getString(R.string.ai_limit_web, ModelApi.WEB_SEARCH_CAP) }))
         ui.add(col, body, FILL, WRAP)
         val tools = ai
         if (tools != null && show == Usage.CONTEXT) {
@@ -681,16 +686,17 @@ internal class NoteChatPanel(
         val m = models ?: return null
         val model = m.current(p).ifBlank { return null }
         if (m.efforts(p, model).none { it != "auto" }) return null
-        return ConnectionScreen.effortName(ui.context, m.effort(p))
+        return ConnectionScreen.effortName(ui.context, m.effort(p), ModelApi.metadata(p, model))
     }
 
     private fun chooseEffort(anchor: View) {
         val p = readyProvider() ?: return
         val m = models ?: return
-        val levels = m.efforts(p, m.current(p)).ifEmpty { return }
+        val info = ModelApi.metadata(p, m.current(p))
+        val levels = listOf("auto") + m.efforts(p, m.current(p)).filter { it != "auto" }.ifEmpty { return }
         val now = m.effort(p)
         ui.menuCard(anchor, listOf(levels.map { e ->
-            MenuEntry(ConnectionScreen.effortName(ui.context, e), chosen = e == now) { m.chooseEffort(p, e); syncComposer?.invoke() }
+            MenuEntry(ConnectionScreen.effortName(ui.context, e, info), chosen = e == now) { m.chooseEffort(p, e); syncComposer?.invoke() }
         }), width = 200)
     }
 
@@ -913,7 +919,7 @@ internal class NoteChatPanel(
     }
 
     private fun abilities(p: Provider, m: kr.penlens.provider.ApiModel) = listOfNotNull(
-        context.getString(R.string.chat2_cap_image).takeIf { m.imageInput == true }, "PDF".takeIf { p != Provider.COMPATIBLE },
+        context.getString(R.string.chat2_cap_image).takeIf { m.imageInput == true }, "PDF".takeIf { p != Provider.COMPATIBLE && m.imageInput != false },
         context.getString(R.string.chat_ctx_web).takeIf { m.webSearch == true }).joinToString(", ")
 
     private fun answers(id: String): Boolean {
@@ -964,14 +970,16 @@ internal class NoteChatPanel(
                     isSingleLine = true; ellipsize = android.text.TextUtils.TruncateAt.END }, FILL, WRAP, bottom = 6)
                 val chips = ui.row()
                 val now = m.effort(p)
-                levels.forEach { e ->
+                val info = ModelApi.metadata(p, m.current(p))
+                (listOf("auto") + levels.filter { it != "auto" }).forEach { e ->
                     val on = e == now
-                    ui.add(chips, ui.button(ConnectionScreen.effortName(ui.context, e), 0, "plain", 12) {
+                    ui.add(chips, ui.button(ConnectionScreen.effortName(ui.context, e, info), 0, "plain", 12) {
                         m.chooseEffort(p, e); syncComposer?.invoke(); paintEffort()
                     }.apply {
                         setTextColor(if (on) Palette.accent else Palette.muted); isSelected = on; ui.pad(this, 9, 0)
                         background = if (on) ui.shape(Palette.paper, 8, Palette.accent) else null
-                        contentDescription = context.getString(R.string.chat2_effort_named, ConnectionScreen.effortName(ui.context, e)) + if (on) context.getString(R.string.chat2_in_use_suffix) else ""
+                        tooltipText = ConnectionScreen.effortHelp(e, info)
+                        contentDescription = context.getString(R.string.chat2_effort_named, ConnectionScreen.effortName(ui.context, e, info)) + if (on) context.getString(R.string.chat2_in_use_suffix) else ""
                     }, WRAP, 30, right = 2)
                 }
                 ui.add(effortBox, android.widget.HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, FILL, WRAP)
@@ -1039,7 +1047,15 @@ internal class NoteChatPanel(
                 setTextColor(Palette.accent); ui.pad(this, 10, 0) }, WRAP, 36)
             ui.add(col, foot, FILL, 44)
             connected.forEach { p ->
-                m.load(p, false) { cat -> if (!disposed && window?.isShowing == true) { catalogs[p] = cat; paint() } }
+                m.load(p, false) { cat ->
+                    if (disposed) return@load
+                    val current = p == readyProvider()
+                    if (current) syncComposer?.invoke()
+                    if (window?.isShowing == false) return@load
+                    catalogs[p] = cat
+                    paint()
+                    if (current) paintEffort()
+                }
             }
         }
         val card = android.widget.FrameLayout(context).apply {
@@ -1716,7 +1732,9 @@ internal class NoteChatPanel(
         val m = models
         if (now != null && m != null) {
             val levels = m.efforts(now, m.current(now)).filter { it != "auto" }
-            val at = levels.indexOf(m.effort(now))
+            val current = m.effort(now)
+            val level = if (current == "auto") ModelApi.metadata(now, m.current(now))?.defaultEffort else current
+            val at = level?.let { levels.indexOf(it) } ?: -1
             val higher = levels.getOrNull(if (at < 0) levels.size else at + 1)
             if (higher != null) entry(R.drawable.ic_settings2, context.getString(R.string.chat2_again_higher), context.getString(R.string.chat2_again_higher_about, ConnectionScreen.effortName(ui.context, higher))) {
                 m.chooseEffort(now, higher); syncComposer?.invoke(); again(index, question, now, false)
@@ -1975,7 +1993,8 @@ internal class NoteChatPanel(
         fun chipEffort(value: String): String? = when (value) {
             "", "auto" -> null
             "xhigh" -> "XHigh"
-            else -> value.replaceFirstChar { it.uppercaseChar() }
+            "none", "minimal", "low", "medium", "high", "max" -> value.replaceFirstChar { it.uppercaseChar() }
+            else -> value
         }
 
         fun shortName(p: Provider) = when (p) { Provider.OPENAI -> "OpenAI"; Provider.CHATGPT -> "ChatGPT"; Provider.CLAUDE -> "Claude"; Provider.GEMINI -> "Gemini"; Provider.COMPATIBLE -> "다른 API" }

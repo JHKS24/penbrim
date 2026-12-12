@@ -161,9 +161,13 @@ private struct ModelChoices: View {
                 Text(uiText("추론 강도")).font(.system(size: 13)).foregroundStyle(Pal.muted)
                 Spacer(minLength: 12)
                 let efforts = ai.efforts(provider)
+                let info = ai.metadata(provider)
                 if efforts.contains(where: { $0 != "auto" }) {
                     Picker(uiText("%@ 추론 강도", "\(label)"), selection: Binding(get: { ai.effort(provider) }, set: { ai.chooseEffort(provider, $0) })) {
-                        ForEach(efforts, id: \.self) { Text(AIModel.effortName($0)).tag($0) }
+                        ForEach(efforts, id: \.self) { level in
+                            Text(AIModel.effortName(level, model: info)).tag(level)
+                                .help(AIModel.effortHelp(level, model: info))
+                        }
                     }
                     .labelsHidden().pickerStyle(.menu).fixedSize()
                 } else {
@@ -171,6 +175,8 @@ private struct ModelChoices: View {
                         .font(.system(size: 13)).foregroundStyle(Pal.quiet)
                 }
             }
+            let hint = AIModel.effortHelp(ai.effort(provider), model: ai.metadata(provider))
+            if !hint.isEmpty { Text(verbatim: hint).font(.system(size: 12)).foregroundStyle(Pal.quiet) }
             if !note.isEmpty { Text(note).font(.system(size: 12)).foregroundStyle(Pal.warn) }
         }
     }

@@ -30,7 +30,7 @@ import java.util.zip.ZipOutputStream
 data class RestoreResult(val added: Int, val skipped: Int, val conflicts: Int)
 data class SyncResult(val uploaded: Int, val added: Int, val skipped: Int, val conflicts: Int,
                       val updated: Int = 0, val removed: Int = 0, val deferred: Set<String> = emptySet(), val incremental: Boolean = false,
-                      val heldUploads: Set<String> = emptySet())
+                      val heldUploads: Set<String> = emptySet(), val failed: Map<String, String> = emptyMap())
 
 class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                      val macTranscription: MacTranscription = MacTranscription(context)) {
@@ -77,6 +77,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val incremental = delta(dav, scope)
         if (incremental.active(false)) {
             val result = incremental.run(true, emptySet()) { _, _, _ -> }
+            result.failed.values.firstOrNull()?.let { throw IOException(it) }
             return@run RestoreResult(result.added, result.skipped, result.conflicts)
         }
         return@run session { pullHistory(dav, it, scope) }
@@ -95,7 +96,10 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         }.also { plain?.let { folder -> cleanPlain(folder); migrated.forEach { folder.delete(it) } } }
     }
 
-    private var automatic: AutomaticPass? = null
+    private val pass = ThreadLocal<AutomaticPass>()
+    private var automatic: AutomaticPass?
+        get() = pass.get()
+        set(value) = pass.set(value)
     private class AutomaticPass(val excluded: Set<String>, val progress: (Int, Int, Boolean) -> Unit) { var heartbeat = 0L }
     private data class IdleDrive(val target: GoogleDriveTarget, val drive: DriveFolder, val local: Long, val remote: Long, val heartbeat: Long)
     private var idleDrive: IdleDrive? = null
@@ -123,7 +127,6 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         automatic = AutomaticPass(excluded, progress)
         try {
             val (dav, scope, plain) = open(target, drive)
-            storage.flush()
             pruneBackups()
             val migrated = if (plain != null) AIShareHooks.migrate(plain, dav) + macTranscription.migrate(plain, dav, "$scope/plain/${(target as GoogleDriveTarget).seal!!.id}") else emptyList()
             session { stage ->
@@ -132,16 +135,16 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 if (target is GoogleDriveTarget && macTranscription.exchange(dav, scope) {
                         imported += it; received(setOf(it))
                     } > 0) {
-                    automatic = AutomaticPass(excluded - imported, progress)
+                    automatic = AutomaticPass((excluded - imported) + result.failed.keys, progress)
                     val extra = run(dav, scope, stage, pull = false)
                     result.copy(uploaded = result.uploaded + extra.uploaded, deferred = result.deferred + extra.deferred,
-                        heldUploads = result.heldUploads + extra.heldUploads)
+                        heldUploads = result.heldUploads + extra.heldUploads, failed = result.failed + extra.failed)
                 } else result
             }.also { result ->
                 plain?.let { folder -> cleanPlain(folder); migrated.forEach { folder.delete(it) } }
                 val heartbeat = automatic!!.heartbeat
                 if (drive != null && remote != null && heartbeat > 0 && result.incremental && excluded.isEmpty() &&
-                    result.deferred.isEmpty() && result.heldUploads.isEmpty())
+                    result.deferred.isEmpty() && result.heldUploads.isEmpty() && result.failed.isEmpty())
                     idleDrive = IdleDrive(target as GoogleDriveTarget, drive, local, remote, heartbeat)
             }
         } finally { automatic = null }
@@ -196,6 +199,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     fun encrypt(target: GoogleDriveTarget, passphrase: String, onSeal: (DriveSeal) -> Unit): Unit = SyncGate.run<Unit> {
+        SyncGate.invalidatePass()
         val drive = DriveFolder(target)
         val scope = driveScope(drive)
         drive.indexed(context.filesDir.resolve("sync-index/$scope")); drive.objects(true)
@@ -236,6 +240,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     fun decrypt(target: GoogleDriveTarget, onPlain: () -> Unit): Unit = SyncGate.run<Unit> {
+        SyncGate.invalidatePass()
         val seal = target.seal ?: throw DriveLocked()
         val drive = DriveFolder(target)
         val scope = driveScope(drive)
@@ -285,6 +290,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     fun wipeSealed(target: GoogleDriveTarget): Unit = SyncGate.run<Unit> {
+        SyncGate.invalidatePass()
         val drive = DriveFolder(target)
         drive.delete(Keyring.NAME)
         removeSealed(drive)
@@ -338,6 +344,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     private fun <T> session(work: (File) -> T): T {
+        SyncGate.invalidatePass()
         context.cacheDir.listFiles().orEmpty().filter { it.name.matches(Regex("cloud-[a-f0-9-]{36}")) }
             .forEach { it.deleteRecursively() }
         val stage = context.cacheDir.resolve("cloud-${UUID.randomUUID()}")
@@ -353,6 +360,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     private fun delta(dav: RemoteFolder, scope: String) = DeltaSync(context, storage, dav, scope)
 
     fun enableIncremental(target: CloudTarget): Unit = SyncGate.run<Unit> {
+        SyncGate.invalidatePass()
         val (dav, scope) = open(target)
         delta(dav, scope).enable()
     }
@@ -363,16 +371,28 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     private fun run(dav: RemoteFolder, scope: String, stage: File, pull: Boolean): SyncResult {
-        kr.penlens.context.ConversationStore(context).migrateHistories(storage.notebooks().filterNot { driveOnly.has(it.id) }.map { it.id })
-        val incremental = delta(dav, scope)
-        if (incremental.active(false)) {
-            SyncCapabilities.check(context, incremental, alreadyV2 = true)
-            return incremental.run(pull, automatic?.excluded.orEmpty(), progress = automatic?.progress ?: { _, _, _ -> }).also {
-                automatic?.heartbeat = incremental.heartbeat
-            }
+        val issues = linkedMapOf<String, String>()
+        val excluded = automatic?.excluded.orEmpty()
+        val conversations = kr.penlens.context.ConversationStore(context)
+        for (book in storage.notebooks()) {
+            if (book.id in excluded || driveOnly.has(book.id)) continue
+            try { conversations.migrateHistories(listOf(book.id)) }
+            catch (error: Exception) { SyncRetry.record(issues, book.id, error) }
         }
-        SyncCapabilities.check(context, incremental)
-        if (incremental.active(false)) return incremental.run(pull, automatic?.excluded.orEmpty(), progress = automatic?.progress ?: { _, _, _ -> })
+        fun done(result: SyncResult): SyncResult {
+            issues.putAll(result.failed)
+            if (issues.isEmpty()) return result
+            if (automatic == null) throw IOException(issues.values.first())
+            return result.copy(failed = issues)
+        }
+        val incremental = delta(dav, scope)
+        val active = incremental.active(false)
+        SyncCapabilities.check(context, incremental, alreadyV2 = active)
+        if (active || incremental.active(false)) {
+            val result = incremental.run(pull, excluded + issues.keys, progress = automatic?.progress ?: { _, _, _ -> })
+            automatic?.heartbeat = incremental.heartbeat
+            return done(result)
+        }
         val host = host()
         val index = readIndex(dav)
         if (index.exists && index.etag == null) throw IOException("서버가 안전한 동시 업데이트용 ETag를 제공하지 않아요.")
@@ -395,9 +415,10 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val push = mutableListOf<Entry>()
         val copies = mutableListOf<Notebook>()
 
-        for (book in books) {
+        for (book in books) try {
             SyncGate.checkpoint()
-            if (book.id in automatic?.excluded.orEmpty()) continue
+            if (book.id in excluded || book.id in issues) continue
+            storage.inkStore.flush(id = book.id)
             val local = localHash(book, stage, zips, dav is EncryptedFolder)
             val base = base(scope, book.id) ?: ownLast[book.id]?.hash
             val remote = latest[book.id]
@@ -468,11 +489,11 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 base != null && remote.hash == base -> push += Entry(book.id, host, local)
                 else -> keepBoth(remote)
             }
-        }
+        } catch (error: Exception) { SyncRetry.record(issues, book.id, error) }
         if (pull) {
             val owned = storage.notebooks().map { it.id }.toMutableSet()
-            for ((id, entry) in latest) {
-                if (id in owned) continue
+            for ((id, entry) in latest) try {
+                if (id in owned || id in excluded || id in issues) continue
                 val tomb = tombs[id]
                 if (tomb != null && (tomb.isEmpty() || tomb == entry.hash || index.entries.any { it.id == id && it.hash == tomb })) {
                     skipped++; continue
@@ -483,12 +504,12 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 agreed[id] = entry.hash
                 if (tomb != null) prefs.edit().remove("tomb/$id").apply()
                 added++
-            }
+            } catch (error: Exception) { SyncRetry.record(issues, id, error) }
         }
-        val erased: Map<String, String> = if (pull) tombs else emptyMap()
+        val erased: Map<String, String> = if (pull) tombs - excluded - issues.keys else emptyMap()
         val stale = ownLast.filter { (id, row) -> latest[id]?.let { it.hash != row.hash && agreed[id] == it.hash } == true }.keys
-        if (pull && erased.isNotEmpty()) publishDeletions(dav, deletions, tombs)
-        val uploaded = publish(dav, index, push, erased, stale, zips, stage, storage.notebooks())
+        if (erased.isNotEmpty()) publishDeletions(dav, deletions, erased)
+        val uploaded = publish(dav, index, push, erased, stale, zips, stage, storage.notebooks(), issues)
         val edit = prefs.edit()
         (agreed + push.associate { it.id to it.hash }).forEach { (id, hash) ->
             edit.putString("base/$scope/$id", hash).remove("imported/$scope/$id")
@@ -497,18 +518,18 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         push.forEach { edit.putString("mine/$scope/${it.id}", it.hash) }
         erased.keys.forEach { edit.remove("tomb/$it").remove("base/$scope/$it").remove("mine/$scope/$it") }
         edit.apply()
-        return SyncResult(uploaded, added, skipped, conflicts, updated, removed, deferred)
+        return done(SyncResult(uploaded, added, skipped, conflicts, updated, removed, deferred))
     }
 
-    private fun publish(dav: RemoteFolder, index: Index, push: List<Entry>, erased: Map<String, String>, stale: Set<String>,
-                        zips: MutableMap<String, File>, stage: File, books: List<Notebook>): Int {
+    private fun publish(dav: RemoteFolder, index: Index, push: MutableList<Entry>, erased: Map<String, String>, stale: Set<String>,
+                        zips: MutableMap<String, File>, stage: File, books: List<Notebook>, issues: MutableMap<String, String>): Int {
         val host = host()
         val anchor = mutableMapOf<String, Int>()
         index.entries.forEachIndexed { i, row -> erased[row.id]?.let { if (row.host == host || row.hash == it) anchor[row.id] = i } }
         fun gone(i: Int, row: Entry) = anchor[row.id]?.let { i <= it } == true
         if (push.isEmpty() && stale.isEmpty() && anchor.isEmpty()) return 0
         val known = index.entries.mapTo(mutableSetOf()) { it.hash }
-        for ((done, entry) in push.withIndex()) {
+        for ((done, entry) in push.withIndex()) try {
             SyncGate.checkpoint()
             automatic?.progress?.invoke(done, push.size, true)
             if (entry.hash in known) continue
@@ -526,6 +547,13 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 if (sha256(check) != entry.hash) throw IOException("서버 백업 파일이 예상한 내용과 달라 중단했어요.")
             }
             known.add(entry.hash)
+        } catch (error: Exception) { SyncRetry.record(issues, entry.id, error) }
+        if (issues.isNotEmpty()) {
+            for ((id, prior) in index.entries.associateBy { it.id }) {
+                issues[conflictId(prior.hash)]?.let { issues[id] = it }
+            }
+            push.removeAll { it.id in issues }
+            if (push.isEmpty() && stale.isEmpty() && anchor.isEmpty()) return 0
         }
         val pushed = push.map { it.id }.toSet()
         val kept = index.entries.filterIndexed { i, it -> !((it.host == host && (it.id in pushed || it.id in stale)) || gone(i, it)) }

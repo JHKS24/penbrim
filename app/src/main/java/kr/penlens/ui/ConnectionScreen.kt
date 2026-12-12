@@ -8,6 +8,7 @@ import android.widget.ListView
 import android.widget.AdapterView
 import android.widget.Spinner
 import kr.penlens.provider.ApiModel
+import kr.penlens.provider.ModelApi
 import java.util.Locale
 import android.view.Gravity
 import android.view.View
@@ -242,6 +243,8 @@ internal class ConnectionScreen(private val ui: Ui) {
             add(choices, choiceRow(tx(R.string.chat_effort_title), effort), FILL, WRAP, top = 8)
             val modelNote = text("", 12, Palette.warn).apply { gravity = Gravity.START }
             add(choices, modelNote, FILL, WRAP, top = 6)
+            val effortNote = text("", 12, Palette.muted).collapseWhenEmpty()
+            add(choices, effortNote, FILL, WRAP, top = 6)
             var chat = "none"
             var email: String? = null
             fun summary() {
@@ -261,7 +264,8 @@ internal class ConnectionScreen(private val ui: Ui) {
                 val shownName = available.models.firstOrNull { it.id == selection }?.label ?: selection
                 model.text = shownName.ifBlank { tx(R.string.ui_choose_model_2) }
                 val options = efforts(p, selection)
-                effort.text = effortName(context, currentEffort(p)) + if (options.isEmpty()) tx(R.string.ui_fixed) else ""
+                effort.text = effortName(context, currentEffort(p), ModelApi.metadata(p, selection)) + if (options.isEmpty()) tx(R.string.ui_fixed) else ""
+                effortNote.text = effortHelp(currentEffort(p), ModelApi.metadata(p, selection)).orEmpty()
                 effort.isEnabled = options.isNotEmpty(); effort.alpha = if (options.isEmpty()) .5f else 1f
                 modelNote.text = when {
                     available.models.isEmpty() -> ""
@@ -291,7 +295,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                 else modelDialog(p, available, currentModel(p)) { selected -> chooseModel(p, selected); update() }
             }
             effort.setOnClickListener {
-                effortDialog(efforts(p, currentModel(p)), currentEffort(p)) { option -> chooseEffort(p, option); update() }
+                effortDialog(efforts(p, currentModel(p)), currentEffort(p), ModelApi.metadata(p, currentModel(p))) { option -> chooseEffort(p, option); update() }
             }
             if (isChat) {
                 val account = stack()
@@ -716,15 +720,16 @@ internal class ConnectionScreen(private val ui: Ui) {
                     val p = choice?.provider
                     val model = choice?.model.orEmpty().ifBlank { p?.let(currentModel).orEmpty() }
                     val levels = if (p == null || model.isBlank()) emptyList() else efforts(p, model).filter { it != "auto" }
-                    val level = choice?.effort.orEmpty().ifBlank { "auto" }
+                    val level = choice?.effort?.takeIf { it in levels } ?: "auto"
+                    val info = p?.let { ModelApi.metadata(it, model) }
                     val effortWords = when {
                         p == null -> tx(followWords)
-                        levels.isEmpty() -> effortName(context, level) + tx(R.string.ui_fixed)
-                        else -> effortName(context, level)
+                        levels.isEmpty() -> effortName(context, level, info) + tx(R.string.ui_fixed)
+                        else -> effortName(context, level, info)
                     }
                     val effortButton = withChevron(button(effortWords,
                         style = "outline", size = 13, description = tx(texts[7])) {
-                        if (p != null && choice != null) effortDialog(levels, level) { option ->
+                        if (p != null && choice != null) effortDialog(levels, level, info) { option ->
                             tasks.set(task, choice.copy(effort = if (option == "auto") "" else option)); paint()
                         }
                     }).apply { isEnabled = levels.isNotEmpty(); alpha = if (levels.isEmpty()) .5f else 1f }
@@ -1281,16 +1286,17 @@ internal class ConnectionScreen(private val ui: Ui) {
         railPages.forEachIndexed { i, page -> page.visibility = if (i == shown) View.VISIBLE else View.GONE }
     }
 
-    internal fun effortDialog(levels: List<String>, current: String, onChoose: (String) -> Unit) = with(ui) {
+    internal fun effortDialog(levels: List<String>, current: String, model: ApiModel?, onChoose: (String) -> Unit) = with(ui) {
         val options = listOf("auto") + levels.filter { it != "auto" }
         if (options.size > 1) {
             val rows = stack().apply { pad(this, 14, 4, 14, 8) }
             val d = PenDialog.Builder(context).setTitle(ui.context.getString(R.string.chat_effort_title)).setView(rows)
                 .setNegativeButton(ui.context.getString(R.string.c_close), null).create()
             for (option in options) {
-                add(rows, button(effortName(context, option), style = if (current == option) "active" else "outline") {
+                add(rows, button(effortName(context, option, model), style = if (current == option) "active" else "outline") {
                     onChoose(option); d.dismiss()
                 }, FILL, 43, bottom = 4)
+                effortHelp(option, model)?.let { add(rows, text(it, 12, Palette.muted), FILL, WRAP, bottom = 8) }
             }
             d.show()
         }
@@ -1314,9 +1320,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                     val label = (if(entry.id==picked) "✓ " else "") + entry.label +
                         (if(entry.imageInput==false) ui.context.getString(R.string.ui_no_image_support) else "")
                     val item = button(label,style=if(entry.id==picked) "active" else "outline",alignLeft=true) {
-                        if(entry.imageInput==false && provider != Provider.COMPATIBLE) {
-                            android.widget.Toast.makeText(context,tx(R.string.ui_this_model_cannot_accept_a_selection_image),android.widget.Toast.LENGTH_SHORT).show()
-                        } else { onSelect(entry.id); dialog.dismiss() }
+                        onSelect(entry.id); dialog.dismiss()
                     }.apply {
                         val shownId = if (provider == Provider.COMPATIBLE) entry.id.substringAfter('/') else entry.id
                         contentDescription=entry.label; if (shownId != entry.label) text="$label\n$shownId"; isSingleLine=false
@@ -1343,8 +1347,13 @@ internal class ConnectionScreen(private val ui: Ui) {
     companion object {
         const val GOOGLE_DISCLAIMER = "THIS SERVICE MAY CONTAIN TRANSLATIONS POWERED BY GOOGLE. GOOGLE DISCLAIMS ALL WARRANTIES RELATED TO THE TRANSLATIONS, EXPRESS OR IMPLIED, INCLUDING ANY WARRANTIES OF ACCURACY, RELIABILITY, AND ANY IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT."
         private var lastSection = 0
-        fun effortName(context: android.content.Context, value: String) = when (value) {
-            "auto" -> context.getString(R.string.effort_auto)
+        fun effortHelp(value: String, model: ApiModel?): String? {
+            val level = if (value == "auto") model?.defaultEffort ?: return null else value
+            return model?.effortDescriptions?.get(level)
+        }
+
+        fun effortName(context: android.content.Context, value: String, model: ApiModel? = null): String = when (value) {
+            "auto" -> context.getString(R.string.effort_auto) + model?.defaultEffort?.let { " (${effortName(context, it)})" }.orEmpty()
             "none" -> context.getString(R.string.effort_none)
             "minimal" -> context.getString(R.string.effort_minimal)
             "low" -> context.getString(R.string.effort_low)

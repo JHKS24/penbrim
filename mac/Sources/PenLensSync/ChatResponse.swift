@@ -4,10 +4,13 @@ enum ChatFailures {
     static func api(_ status: Int?, body: [String: Any], provider: ChatProvider, web: Bool = false, pdf: Bool = false, requestId: String? = nil) -> ChatProblem {
         let error = body["error"] as? [String: Any] ?? body
         let code = (error["code"] as? String).flatMap { $0.chatMatches("[A-Za-z0-9_.-]{1,100}") ? $0 : nil }
+        func line(_ value: Any?) -> String? {
+            (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces).chatPrefix(160) }
+        }
         var message: String
         if provider == .compatible {
-            let said = (error["message"] as? String ?? body["detail"] as? String ?? body["error"] as? String)?
-                .split(whereSeparator: \.isNewline).first.map { String($0).trimmingCharacters(in: .whitespaces).chatPrefix(160) }
+            let said = line(error["message"]) ?? line(body["detail"]) ?? line(body["error"])
             switch status ?? 0 {
             case 401: message = "API 키가 맞지 않아요."
             case 402: message = "크레딧이나 잔액이 모자라요."
@@ -18,21 +21,26 @@ enum ChatFailures {
             }
             if let said, !said.isEmpty { message += " 서버: " + said }
         } else if provider == .chatGPT {
+            let param = line(error["param"])
+            var diagnose = status == 400
             switch code {
             case "subscription_sharing_usage_limit_exceeded": message = "ChatGPT 플랜 사용 한도에 도달했어요. ChatGPT 사용량 설정을 확인해 주세요."
             case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable": message = "ChatGPT 사용 가능 상태를 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요."
             case "subscription_sharing_user_not_eligible": message = "현재 계정 또는 워크스페이스에서는 ChatGPT 플랜 연결을 사용할 수 없어요."
             case "subscription_sharing_unsupported_capability":
-                switch (error["param"] as? String ?? "").split(whereSeparator: { $0 == "[" || $0 == "." }).first {
+                switch param?.split(whereSeparator: { $0 == "[" || $0 == "." }).first {
                 case "input": message = "현재 ChatGPT 모델에서 이 입력을 처리할 수 없어요. 입력 형식이나 모델을 바꿔 주세요."
                 case "model": message = "현재 ChatGPT 연결에서 이 모델을 사용할 수 없어요. 모델을 다시 선택해 주세요."
                 case "reasoning": message = "현재 ChatGPT 모델이 이 추론 설정을 지원하지 않아요. 자동으로 바꿔 주세요."
-                default: message = "현재 ChatGPT 연결에서 이 요청의 일부 기능을 사용할 수 없어요."
+                default:
+                    diagnose = true
+                    message = "현재 ChatGPT 연결에서 이 요청의 일부 기능을 사용할 수 없어요."
                 }
             case "subscription_sharing_route_not_supported": message = "현재 ChatGPT 연결이 이 요청 경로를 허용하지 않아요."
             case "subscription_sharing_invalid_user": message = "ChatGPT 계정 연결을 확인하지 못했어요. 설정에서 계정 상태를 확인해 주세요."
             case "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context": message = "현재 연결에 ChatGPT 플랜을 사용할 권한이 없어요. 승인 상태를 확인해 주세요."
             default:
+                diagnose = true
                 switch status ?? 0 {
                 case 401: message = "ChatGPT 로그인 또는 허용 권한을 확인해 주세요."
                 case 403: message = "현재 ChatGPT 계정이나 정책에서 이 요청을 허용하지 않아요."
@@ -41,6 +49,8 @@ enum ChatFailures {
                 default: message = "ChatGPT 요청을 완료하지 못했어요."
                 }
             }
+            if diagnose, let said = line(error["message"]) ?? line(body["detail"]) { message += " 서버: " + said }
+            if let param { message += " (param=\(param))" }
         } else {
             switch status ?? 0 {
             case 400:

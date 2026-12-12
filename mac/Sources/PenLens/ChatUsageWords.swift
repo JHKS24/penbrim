@@ -101,7 +101,7 @@ struct ChatTotals {
         return lines
     }
 
-    static func limitLines(pdfLimit: Int?, pdfPages: Int?, window: Int?) -> [String] {
+    static func limitLines(pdfLimit: Int?, pdfPages: Int?, window: Int?, webLimit: Int?) -> [String] {
         var lines = [uiText("질문: %@자까지", grouped(ChatConversations.questionLimit)),
                      uiText("노트 글(보이는 쪽, 글상자, 글자 읽기): %@자까지", grouped(ChatConversations.contextLimit)),
                      uiText("앞 대화: 대화는 모두 남아요. 질문에는 최근 대화를 이 모델에 맞춰 %1$@토큰 안쪽까지 함께 보내고, 넘친 앞부분은 짧게 줄여 맨 앞에 붙여요. 캐시가 깨지지 않게 오래된 것부터 %2$@개씩 묶어 빼요. 답은 하나에 11,000자까지",
@@ -113,7 +113,7 @@ struct ChatTotals {
         }
         lines.append(uiText("첨부: 사진 %1$@장(긴 변 %2$@px로 줄임), 파일 %3$@개, 텍스트 파일은 %4$@자까지",
                             "\(ChatLimits.pictures)", "\(ChatLimits.pictureEdge)", "\(ChatLimits.files)", grouped(ChatLimits.textCharacters)))
-        lines.append(uiText("웹 검색: 답 하나에 %@번까지", "\(ChatLimits.webSearches)"))
+        if let webLimit { lines.append(uiText("웹 검색: 답 하나에 %@번까지", "\(webLimit)")) }
         return lines
     }
 

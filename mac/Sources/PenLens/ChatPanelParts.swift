@@ -21,7 +21,7 @@ struct ModelPicker: View {
                 searchField.padding(10)
                 Rectangle().fill(Pal.border).frame(height: 1)
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) { list(connected) }
+                    VStack(alignment: .leading, spacing: 0) { list(connected) }
                         .padding(.bottom, 8)
                 }
                 .frame(minHeight: 120)
@@ -101,7 +101,8 @@ struct ModelPicker: View {
             Text(uiText("\"%@\"에 맞는 모델이 없어요.", search)).font(.pen(13)).foregroundStyle(Pal.quiet)
                 .padding(.horizontal, 14).padding(.top, 14)
         }
-        ForEach(Array(shown.enumerated()), id: \.offset) { _, group in
+        ForEach(shown.map { (key: $0.p + "|" + $0.name, group: $0) }, id: \.key) { item in
+            let group = item.group
             Text(group.name).font(.pen(12, true)).foregroundStyle(Pal.muted)
                 .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 3)
             if let loaded = group.loaded {
@@ -129,7 +130,7 @@ struct ModelPicker: View {
         let chosen = chat.provider == p && ai.model(p) == m.id
         let label = p == ai.compatible ? String(m.label.components(separatedBy: "  (").first ?? m.label) : m.label
         let abilities = [m.imageInput == true ? uiText("이미지") : m.imageInput == false ? uiText("글만") : nil,
-                         p != ai.compatible ? "PDF" : nil, m.webSearch == true ? uiText("웹 검색") : nil].compactMap { $0 }.joined(separator: ", ")
+                         p != ai.compatible && m.imageInput != false ? "PDF" : nil, m.webSearch == true ? uiText("웹 검색") : nil].compactMap { $0 }.joined(separator: ", ")
         return Button {
             chat.provider = p
             ai.choose(p, model: m.id)
@@ -155,7 +156,7 @@ struct ModelPicker: View {
 
     @ViewBuilder private var effortBox: some View {
         if let p = chat.provider, ai.ready(p), !ai.model(p).isEmpty, ai.efforts(p).contains(where: { $0 != "auto" }) {
-            let now = ai.effort(p)
+            let now = ai.effort(p), info = ai.metadata(p)
             Rectangle().fill(Pal.border).frame(height: 1)
             VStack(alignment: .leading, spacing: 6) {
                 Text(uiText("추론 강도 (%@)", ai.modelLabel(p))).font(.pen(12, true)).foregroundStyle(Pal.muted)
@@ -165,14 +166,15 @@ struct ModelPicker: View {
                         ForEach(ai.efforts(p), id: \.self) { e in
                             let on = e == now
                             Button { ai.chooseEffort(p, e) } label: {
-                                Text(AIModel.effortName(e)).font(.pen(12, on)).foregroundStyle(on ? Pal.accent : Pal.muted)
+                                Text(AIModel.effortName(e, model: info)).font(.pen(12, on)).foregroundStyle(on ? Pal.accent : Pal.muted)
                                     .padding(.horizontal, 9).frame(height: 28)
                                     .background(RoundedRectangle(cornerRadius: 8).fill(on ? Pal.paper : .clear))
                                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(on ? Pal.accent : .clear, lineWidth: 1))
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(PressStyle(radius: 8))
-                            .accessibilityLabel(uiText("추론 강도 %@", AIModel.effortName(e)) + (on ? uiText(", 사용 중") : ""))
+                            .help(AIModel.effortHelp(e, model: info))
+                            .accessibilityLabel(uiText("추론 강도 %@", AIModel.effortName(e, model: info)) + (on ? uiText(", 사용 중") : ""))
                         }
                     }
                 }

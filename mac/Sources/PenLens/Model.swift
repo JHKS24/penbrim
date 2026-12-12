@@ -31,7 +31,7 @@ final class AppModel {
     private(set) var driveOnly = false
     private(set) var driveOnlyMonths = BackupReader.defaultMonths
     private(set) var driveMarks = DriveOnlyMarks()
-    var openNote: String?
+    var openNotes: [UUID: String] = [:]
     var freshNote: FreshNote?
     private(set) var bringing = false
     private(set) var online = false
@@ -139,7 +139,7 @@ final class AppModel {
         }
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in Task { @MainActor in
             let shown = NSApp.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
-            let interval: TimeInterval = (NSApp.isActive || shown) && self.openNote != nil ? 10 : 30
+            let interval: TimeInterval = (NSApp.isActive || shown) && !self.openNotes.isEmpty ? 10 : 30
             guard Date() >= self.pollAfter, Date().timeIntervalSince(self.lastPoll) >= interval else { return }
             self.lastPoll = Date()
             await self.refresh(manual: false)
@@ -336,7 +336,7 @@ final class AppModel {
             }
             let leave = driveOnly || !driveMarks.isEmpty
                 ? BackupReader.LeavePolicy(months: driveOnly ? driveOnlyMonths : nil, keep: keptHere(), marks: driveMarks,
-                                           held: Set([openNote].compactMap { $0 }))
+                                           held: Set(openNotes.values))
                 : nil
             let policy = leave.flatMap { BackupReader.idle(notes, policy: $0).isEmpty ? nil : $0 }
             let fresh = try await reader.poll(force: force, progress: { done, total in
@@ -446,9 +446,7 @@ final class AppModel {
     }
 
     private func keptHere() -> Set<String> {
-        var keep = Set((UserDefaults.standard.string(forKey: "favorites") ?? "").split(separator: "\n").map(String.init))
-        if let openNote { keep.insert(openNote) }
-        return keep
+        Set((UserDefaults.standard.string(forKey: "favorites") ?? "").split(separator: "\n").map(String.init)).union(openNotes.values)
     }
 
     func markOpened(_ note: LocalNote) {

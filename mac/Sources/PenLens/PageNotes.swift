@@ -117,6 +117,7 @@ final class PageNotesLayer: NSView {
     func open(_ id: String, focus: Bool = false) {
         guard openId != id else { return }
         close()
+        guard openId == nil else { return }
         guard let note = notes.first(where: { $0.id == id }) else { return }
         openId = id
         let model = NoteCardModel(note: note)
@@ -146,18 +147,21 @@ final class PageNotesLayer: NSView {
     @discardableResult
     func close() -> Bool {
         guard let id = openId else { return false }
-        flush()
+        guard flush() else { return true }
         dropCard()
         tabs[id]?.open = false
         return true
     }
 
-    func flush() {
+    @discardableResult
+    func flush() -> Bool {
         saveSoon?.cancel(); saveSoon = nil
-        guard let model, model.dirty, let edited = current() else { return }
+        guard let model, model.dirty, let edited = current() else { return true }
         let next = notes.map { $0.id == edited.id ? edited : $0 }
-        if host?.saveNotes(next) == true { notes = next; model.dirty = false }
+        let saved = host?.saveNotes(next) == true
+        if saved { notes = next; model.dirty = false }
         tabs[edited.id]?.label = edited.label
+        return saved
     }
 
     private func current() -> PageNote? {
@@ -268,10 +272,10 @@ final class PageNotesLayer: NSView {
     }
 
     private func drop(_ id: String, _ mid: CGFloat) {
+        flush()
         guard let host, var note = notes.first(where: { $0.id == id }) else { return }
         let slot = host.noteSlot(atY: mid) ?? note.slot
         guard let r = host.noteRect(slot: slot), r.height > 0 else { place(); return }
-        flush()
         note.slot = slot
         note.y = min(0.98, max(0.02, (mid - r.minY) / r.height))
         note.updatedAt = Int64(Date().timeIntervalSince1970 * 1000)

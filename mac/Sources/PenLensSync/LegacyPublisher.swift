@@ -10,7 +10,10 @@ extension NotePublisher {
     }
     func legacy(ids: Set<String>?, afterSnapshot: @Sendable (String) throws -> Void = { _ in }) async throws {
         for path in try FileManager.default.contentsOfDirectory(at: store.outbox, includingPropertiesForKeys: nil).filter({ $0.pathExtension == "legacy" }).sorted(by: { $0.path < $1.path }) {
-            try await sendLegacy(JSONDecoder().decode(LegacyPending.self, from: Data(contentsOf: path)), path: path)
+            let item = try JSONDecoder().decode(LegacyPending.self, from: Data(contentsOf: path))
+            if skipping.contains(item.id) { continue }
+            do { try await sendLegacy(item, path: path) }
+            catch { try failed(item.id, error) }
         }
         var refused: [String] = []
         for note in editedNotes(ids) {
@@ -28,9 +31,11 @@ extension NotePublisher {
                 await reader.markOversized(note.id, generation: generation)
                 refused.append(note.name)
                 continue
-            }
-            try NoteFiles.atomic(JSONEncoder().encode(pending), to: path)
-            try await sendLegacy(pending, path: path)
+            } catch { try failed(note.id, error); continue }
+            do {
+                try NoteFiles.atomic(JSONEncoder().encode(pending), to: path)
+                try await sendLegacy(pending, path: path)
+            } catch { try failed(note.id, error) }
         }
         try await legacyDeletes()
         if !refused.isEmpty { throw LegacyOversized(names: refused) }
@@ -125,7 +130,7 @@ extension NotePublisher {
         guard bytes.count <= Catalog.maxBytes else { throw BackupFormatError.tooManyEntries }; return bytes
     }
     func legacyDeletes() async throws {
-        let tombs = try library.management().deleted
+        let tombs = try library.management().deleted.filter { !skipping.contains($0.key) }
         guard !tombs.isEmpty else { return }
         for attempt in 0..<6 {
             try await Self.pause(after: attempt)

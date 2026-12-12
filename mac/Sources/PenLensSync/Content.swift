@@ -225,6 +225,12 @@ public final class NoteContent: @unchecked Sendable {
         set { lock.lock(); hidden = newValue; lock.unlock() }
     }
 
+    private var carriedInk: (slot: Int, strokes: Set<Int>)?
+    public var hiddenInk: (slot: Int, strokes: Set<Int>)? {
+        get { lock.lock(); defer { lock.unlock() }; return carriedInk }
+        set { lock.lock(); carriedInk = newValue; lock.unlock() }
+    }
+
     private var hiddenPictures: Set<String> = []
     public var hiddenImages: Set<String> {
         get { lock.lock(); defer { lock.unlock() }; return hiddenPictures }
@@ -327,7 +333,12 @@ public final class NoteContent: @unchecked Sendable {
             }
         }
         let (strokes, shapes) = ink(slot: slot)
-        StrokeRenderer.draw(strokes, shapes: shapes, in: context, rect: rect, visible: visible)
+        if let carried = carriedInk, carried.slot == slot, !carried.strokes.isEmpty {
+            let kept = strokes.indices.filter { !carried.strokes.contains($0) }
+            StrokeRenderer.draw(kept.map { strokes[$0] }, shapes: kept.map { shapes[$0] }, in: context, rect: rect, visible: visible)
+        } else {
+            StrokeRenderer.draw(strokes, shapes: shapes, in: context, rect: rect, visible: visible)
+        }
     }
 
     public func image(slot: Int, width: Int, scale: CGFloat = 1, dark: Bool = false) -> CGImage? {

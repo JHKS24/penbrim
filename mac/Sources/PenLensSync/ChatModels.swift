@@ -25,7 +25,8 @@ import Observation
     public func models(for provider: ChatProvider) async throws -> [ChatModel] {
         let revision = credentials.revision(for: provider)
         if let catalog = catalogs[provider], catalog.revision == revision, Date().timeIntervalSince(catalog.at) >= 0,
-           Date().timeIntervalSince(catalog.at) < 86400 { return catalog.models }
+           Date().timeIntervalSince(catalog.at) < 86400,
+           provider != .chatGPT || catalog.models.contains(where: { $0.effortLevels != nil }) { return catalog.models }
         if provider == .compatible { return try await otherModels(revision: revision) }
         let key = try await credentials.authorization(for: provider)
         var models: [ChatModel] = [], seen = Set<String>(), cursors = Set<String>(), cursor: String?
@@ -122,21 +123,43 @@ import Observation
         func string(_ key: String) -> String? { (row[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
         if provider == .chatGPT {
             guard string("visibility") == "list", let id = string("slug"), ChatCapabilities.validID(id) else { return nil }
-            return ChatModel(id: id, label: string("display_name")?.chatPrefix(160), imageInput: ChatCapabilities.knownImage(provider, id) ? true : nil,
-                             contextWindow: (row["context_window"] as? Int).flatMap { $0 > 0 ? $0 : nil })
+            var descriptions: [String: String] = [:]
+            let levels = (row["supported_reasoning_levels"] as? [Any])?.compactMap { item -> String? in
+                guard let level = item as? [String: Any],
+                      let name = (level["effort"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else { return nil }
+                descriptions[name] = (level["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                return name
+            }
+            return ChatModel(id: id, label: string("display_name")?.chatPrefix(160), effortLevels: levels,
+                             imageInput: (row["input_modalities"] as? [String])?.contains("image"),
+                             contextWindow: (row["context_window"] as? Int).flatMap { $0 > 0 ? $0 : nil },
+                             defaultEffort: string("default_reasoning_level"), effortDescriptions: descriptions,
+                             supportsSearchTool: row["supports_search_tool"] as? Bool, webSearchToolType: string("web_search_tool_type"))
         }
         guard let id = string("id"), ChatCapabilities.validID(id) else { return nil }
         if provider != .claude { return ChatModel(id: id) }
         let caps = row["capabilities"] as? [String: Any] ?? [:]
         let effort = caps["effort"] as? [String: Any]
-        let levels = effort.map { effort in effort["supported"] as? Bool != true ? [] : ChatCapabilities.order.filter { (effort[$0] as? [String: Any])?["supported"] as? Bool == true } }
-        let thinking = (caps["thinking"] as? [String: Any])?["types"] as? [String: Any]
+        let levels = effort.map { effort -> [String] in
+            guard effort["supported"] as? Bool == true else { return [] }
+            let order = ChatCapabilities.order
+            return (order + effort.keys.filter { !order.contains($0) }.sorted()).filter {
+                (effort[$0] as? [String: Any])?["supported"] as? Bool == true
+            }
+        }
+        let thinking = caps["thinking"] as? [String: Any]
+        func supportsThinking(_ type: String) -> Bool? {
+            if thinking?["supported"] as? Bool == false { return false }
+            let types = thinking?["types"] as? [String: Any]
+            return (types?[type] as? [String: Any])?["supported"] as? Bool
+        }
         return ChatModel(id: id, label: string("display_name")?.chatPrefix(160), effortLevels: levels,
                          imageInput: (caps["image_input"] as? [String: Any])?["supported"] as? Bool,
-                         adaptiveThinking: (thinking?["adaptive"] as? [String: Any])?["supported"] as? Bool,
+                         adaptiveThinking: supportsThinking("adaptive"),
                          maxOutputTokens: (row["max_tokens"] as? Int).flatMap { $0 > 0 ? $0 : nil }, lifecycle: string("lifecycle"),
                          webSearch: ((caps["server_tools"] as? [String: Any])?["web_search"] as? [String: Any])?["supported"] as? Bool,
-                         contextWindow: (row["max_input_tokens"] as? Int).flatMap { $0 > 0 ? $0 : nil })
+                         contextWindow: (row["max_input_tokens"] as? Int).flatMap { $0 > 0 ? $0 : nil },
+                         enabledThinking: supportsThinking("enabled"))
     }
 }
 

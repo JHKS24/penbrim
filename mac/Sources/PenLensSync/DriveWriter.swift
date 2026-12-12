@@ -1,8 +1,9 @@
 import Foundation
+import CryptoKit
 
 public protocol RemoteDestination: RemoteSource {
     func writerScope() async throws -> String
-    func putImmutable(name: String, file: URL, properties: [String: String], journal: URL) async throws
+    func putImmutable(name: String, file: URL, properties: [String: String], journal: URL) async throws -> RemoteFile?
     func putControl(name: String, data: Data, replacing: RemoteFile?) async throws -> Bool
 }
 
@@ -25,34 +26,48 @@ extension DriveSource: RemoteRemoval {
 extension DriveSource: RemoteDestination {
     public func writerScope() async throws -> String { try await indexScope() }
 
-    public func putImmutable(name: String, file: URL, properties: [String: String], journal: URL) async throws {
+    public func putImmutable(name: String, file: URL, properties: [String: String], journal: URL) async throws -> RemoteFile? {
         guard Self.writeName(name) else { throw DeltaFormat.bad }
-        if try await lookup(name) != nil { return }
         let size = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         var state: [String: String] = (try? Data(contentsOf: journal)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? ["name": name, "size": String(size)]
         guard state["name"] == name, state["size"] == String(size) else { throw DeltaFormat.bad }
         func save() throws { try NoteFiles.atomic(JSONEncoder().encode(state), to: journal) }
         try save()
+        let fields = "id,name,size,version,createdTime,md5Checksum,sha256Checksum"
+        func created(_ data: Data) async throws -> RemoteFile? {
+            guard let response = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let id = response["id"] as? String, Self.isDriveId(id),
+                  let length = (response["size"] as? String).flatMap(Int64.init) ?? (response["size"] as? NSNumber)?.int64Value else { return nil }
+            guard length == size, (response["name"] as? String ?? name) == name else { throw BackupFormatError.hashMismatch }
+            if properties["plType"] == "row-v2" {
+                let bytes = try Data(contentsOf: file)
+                if let sha = response["sha256Checksum"] as? String, sha.lowercased() != DeltaFormat.hash(bytes) { throw BackupFormatError.hashMismatch }
+                if let md5 = response["md5Checksum"] as? String, md5.lowercased() != Insecure.MD5.hash(data: bytes).hex { throw BackupFormatError.hashMismatch }
+            }
+            let item = RemoteFile(id: id, name: name, created: response["createdTime"] as? String ?? "",
+                                  size: length, version: response["version"] as? String, properties: properties)
+            try await DriveChanges.shared.confirm(self, name: name, files: [item])
+            return item
+        }
         let meta = try JSONSerialization.data(withJSONObject: ["name": name, "parents": ["appDataFolder"], "properties": properties])
         if size <= 5_000_000 {
             let boundary = "penlens-\(UUID().uuidString)"
             var data = Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
             data.append(meta); data.append(Data("\r\n--\(boundary)\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
             data.append(try Data(contentsOf: file)); data.append(Data("\r\n--\(boundary)--\r\n".utf8))
-            _ = try await writeRequest("POST", path: "/upload/drive/v3/files?uploadType=multipart&fields=id", data: data,
+            let (reply, _) = try await writeRequest("POST", path: "/upload/drive/v3/files?uploadType=multipart&fields=\(fields)", data: data,
                                        headers: ["Content-Type": "multipart/related; boundary=\(boundary)"])
-            return
+            return try await created(reply)
         }
         var offset: Int64 = 0
         if let sessionPath = state["session"] {
             let (data, response) = try await writeRequest("PUT", path: sessionPath, data: Data(), headers: ["Content-Range": "bytes */\(size)"], accepting: [200,201,308,404,410])
-            if [200,201].contains(response.statusCode) { return }
+            if [200,201].contains(response.statusCode) { return try await created(data) }
             if response.statusCode == 308 { offset = try Self.offset(response, size: size) }
             else { state["session"] = nil; try save() }
-            _ = data
         }
         if state["session"] == nil {
-            let (_, response) = try await writeRequest("POST", path: "/upload/drive/v3/files?uploadType=resumable&fields=id", data: meta,
+            let (_, response) = try await writeRequest("POST", path: "/upload/drive/v3/files?uploadType=resumable&fields=\(fields)", data: meta,
                 headers: ["Content-Type": "application/json", "X-Upload-Content-Type": "application/octet-stream", "X-Upload-Content-Length": String(size)])
             guard let location = response.value(forHTTPHeaderField: "Location"), let url = URLComponents(string: location),
                   url.scheme == "https", url.host == api.host, url.port == api.port, url.user == nil, url.password == nil,
@@ -65,9 +80,9 @@ extension DriveSource: RemoteDestination {
             try input.seek(toOffset: UInt64(offset))
             let count = Int(min(8 << 20, size - offset))
             guard let bytes = try input.read(upToCount: count), bytes.count == count else { throw DeltaFormat.bad }
-            let (_, response) = try await writeRequest("PUT", path: state["session"]!, data: bytes,
+            let (reply, response) = try await writeRequest("PUT", path: state["session"]!, data: bytes,
                 headers: ["Content-Type": "application/octet-stream", "Content-Range": "bytes \(offset)-\(offset + Int64(count) - 1)/\(size)"], accepting: [200,201,308])
-            if response.statusCode != 308 { return }
+            if response.statusCode != 308 { return try await created(reply) }
             let next = try Self.offset(response, size: size)
             guard next > offset else { throw DeltaFormat.bad }; offset = next
         }

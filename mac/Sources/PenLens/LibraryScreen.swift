@@ -199,6 +199,7 @@ struct LibraryScreen: View {
     @Environment(AIModel.self) private var ai
     @Environment(AppModel.self) private var model
     @Environment(Overlays.self) private var overlays
+    @Environment(\.backRouter) private var backRouter
     @Environment(Favorites.self) private var favorites
     @Environment(\.titleInset) private var titleInset
     @Binding var shelf: String
@@ -241,8 +242,8 @@ struct LibraryScreen: View {
         .onChange(of: shelf) { selection.end() }
         .onChange(of: selection.on) { _, on in overlays.noticeLift = on ? 92 : 0 }
         .onDisappear { overlays.noticeLift = 0 }
-        .onAppear { BackRouter.shared.set("library") { stepBack() } }
-        .onDisappear { BackRouter.shared.remove("library") }
+        .onAppear { backRouter?.set("library") { stepBack() } }
+        .onDisappear { backRouter?.remove("library") }
         .background {
             Group {
                 Button("") { stepBack() }.keyboardShortcut("[")
@@ -935,6 +936,7 @@ struct NoteContextMenu: View {
     @Environment(Overlays.self) private var overlays
     @Environment(LibrarySelection.self) private var selection
     @Environment(\.libraryFlows) private var flows
+    @Environment(\.openWindow) private var openWindow
 
     private var notes: [LocalNote] {
         guard selection.on, selection.ids.contains(note.id), selection.ids.count > 1 else { return [note] }
@@ -955,6 +957,10 @@ struct NoteContextMenu: View {
                 for n in notes where favorites.contains(n.id) == allFavorite { favorites.toggle(n.id) }
             }
             if !many {
+                Button(uiText("새 창에서 열기")) {
+                    DriveOnlyFlow(model: model, overlays: overlays).withContent(note) { openWindow(id: "main", value: $0.id) }
+                }
+                Divider()
                 Button(uiText("c.rename")) { flows?.rename(note) }
                 Button(uiText("library.save_pdf")) { DriveOnlyFlow(model: model, overlays: overlays).withContent(note) { PDFSaver.save($0) } }
             }

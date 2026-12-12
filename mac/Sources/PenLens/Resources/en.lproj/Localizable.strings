@@ -1158,6 +1158,10 @@
 "앞으로 가져오기" = "Bring forward";
 "뒤로 보내기" = "Send backward";
 "페이지 관리" = "Manage pages";
+"페이지 목록 보기 (⌃⌘S)" = "Show page list (⌃⌘S)";
+"페이지 목록 숨기기 (⌃⌘S)" = "Hide page list (⌃⌘S)";
+"새 창" = "New Window";
+"새 창에서 열기" = "Open in New Window";
 "선택 끝내기" = "Done selecting";
 "쪽 선택" = "Select pages";
 "%@쪽 선택됨" = "%@ selected";

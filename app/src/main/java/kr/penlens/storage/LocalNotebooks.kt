@@ -199,7 +199,7 @@ class LocalNotebooks(context: Context) : NotebookStore {
     }
 
     internal fun stage(id: String, parent: File, captured: (Notebook) -> Unit = {}, select: ((String, String) -> Boolean)? = null): NotebookStage {
-        flush()
+        inkStore.flush(id = id)
         val copies = NotebookStage.Copies()
         val source = try { synchronized(lock) {
             NoteRecordings(context).recover(id)

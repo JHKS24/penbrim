@@ -76,9 +76,8 @@ internal object ChatGptPlanSse {
                                     synchronized(parts) { dirty = false }
                                     return response
                                 }
-                                "response.failed" -> throw failure(event.optJSONObject("response")?.optJSONObject("error"),
-                                    null, requestId)
-                                "error" -> throw failure(event.optJSONObject("error") ?: event, null, requestId)
+                                "response.failed" -> throw failure(event.optJSONObject("response") ?: event, null, requestId)
+                                "error" -> throw failure(event, null, requestId)
                                 "response.incomplete" -> {
                                     val response = event.optJSONObject("response")
                                     if (onPartial != null && response != null) visibleText(response).takeIf(String::isNotEmpty)?.let {
@@ -144,11 +143,11 @@ internal object ChatGptPlanSse {
                         if (onPartial != null) visibleText(json).takeIf(String::isNotEmpty)?.let(onPartial)
                         throw incomplete(json, requestId)
                     }
-                    "failed" -> throw failure(json.optJSONObject("error"), null, requestId)
+                    "failed" -> throw failure(json, null, requestId)
                     else -> throw ApiProblem("ChatGPT 응답이 완료되지 않았어요.", requestId = requestId)
                 }
             }
-            if (json.optJSONObject("error") != null || json.has("detail")) throw failure(json.optJSONObject("error") ?: json, 200, requestId)
+            if (json.optJSONObject("error") != null || json.has("detail")) throw failure(json, 200, requestId)
         }
         val named = type?.takeIf { it.matches(Regex("[A-Za-z0-9!#$&^_.+/-]{1,80}(;.{0,80})?")) } ?: "형식 표시 없음"
         throw ApiProblem("ChatGPT가 읽을 수 없는 형식($named)으로 답했어요. 잠시 뒤 다시 시도해 주세요.", requestId = requestId)
@@ -177,31 +176,43 @@ internal object ChatGptPlanSse {
         }
     }.joinToString("\n\n")
 
-    fun failure(error: JSONObject?, status: Int?, requestId: String? = null): ApiProblem {
-        val code = error?.optString("code")?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,100}")) }
-        val message = when (code) {
+    fun failure(body: JSONObject, status: Int?, requestId: String? = null): ApiProblem {
+        val error = body.optJSONObject("error") ?: body
+        val code = (error.opt("code") as? String)?.takeIf { it.matches(Regex("[a-zA-Z0-9_.-]{1,100}")) }
+        fun line(value: Any?) = (value as? String)?.trim()?.lineSequence()?.firstOrNull()?.trimEnd()?.take(160)?.takeIf(String::isNotEmpty)
+        val param = line(error.opt("param"))
+        var diagnose = status == 400
+        var message = when (code) {
             "subscription_sharing_usage_limit_exceeded" -> "ChatGPT 플랜 사용 한도에 도달했어요. ChatGPT 사용량 설정을 확인해 주세요."
             "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable" ->
                 "ChatGPT 사용 가능 상태를 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요."
             "subscription_sharing_user_not_eligible" -> "현재 계정 또는 워크스페이스에서는 ChatGPT 플랜 연결을 사용할 수 없어요."
-            "subscription_sharing_unsupported_capability" -> when (error?.optString("param").orEmpty().substringBefore('[').substringBefore('.')) {
+            "subscription_sharing_unsupported_capability" -> when (param?.substringBefore('[')?.substringBefore('.')) {
                 "input" -> "현재 ChatGPT 모델에서 이 입력을 처리할 수 없어요. 입력 형식이나 모델을 바꿔 주세요."
                 "model" -> "현재 ChatGPT 연결에서 이 모델을 사용할 수 없어요. 모델을 다시 선택해 주세요."
                 "reasoning" -> "현재 ChatGPT 모델이 이 추론 설정을 지원하지 않아요. 자동으로 바꿔 주세요."
-                else -> "현재 ChatGPT 연결에서 이 요청의 일부 기능을 사용할 수 없어요."
+                else -> {
+                    diagnose = true
+                    "현재 ChatGPT 연결에서 이 요청의 일부 기능을 사용할 수 없어요."
+                }
             }
             "subscription_sharing_route_not_supported" -> "현재 ChatGPT 연결이 이 요청 경로를 허용하지 않아요."
             "subscription_sharing_invalid_user" -> "ChatGPT 계정 연결을 확인하지 못했어요. 설정에서 계정 상태를 확인해 주세요."
             "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context" ->
                 "현재 연결에 ChatGPT 플랜을 사용할 권한이 없어요. 승인 상태를 확인해 주세요."
-            else -> when (status ?: 0) {
-                401 -> "ChatGPT 로그인 또는 허용 권한을 확인해 주세요."
-                403 -> "현재 ChatGPT 계정이나 정책에서 이 요청을 허용하지 않아요."
-                429 -> "ChatGPT 요청 한도에 도달했어요. 사용량 설정을 확인해 주세요."
-                in 500..599 -> "ChatGPT에 일시적으로 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요."
-                else -> "ChatGPT 요청을 완료하지 못했어요."
+            else -> {
+                diagnose = true
+                when (status ?: 0) {
+                    401 -> "ChatGPT 로그인 또는 허용 권한을 확인해 주세요."
+                    403 -> "현재 ChatGPT 계정이나 정책에서 이 요청을 허용하지 않아요."
+                    429 -> "ChatGPT 요청 한도에 도달했어요. 사용량 설정을 확인해 주세요."
+                    in 500..599 -> "ChatGPT에 일시적으로 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요."
+                    else -> "ChatGPT 요청을 완료하지 못했어요."
+                }
             }
         }
+        if (diagnose) (line(error.opt("message")) ?: line(body.opt("detail")))?.let { message += " 서버: $it" }
+        if (param != null) message += " (param=$param)"
         val usageUrl = USAGE_URL.takeIf { code == "subscription_sharing_usage_limit_exceeded" || status == 429 }
         return ApiProblem(message, code, usageUrl, requestId)
     }

@@ -58,6 +58,7 @@ object AutoSync {
     private var alarm: ScheduledFuture<*>? = null
     private var foreground = false
     private var queued = false
+    private var delayed = false
     private var queuedExpedited = false
     private var running = false
     private var urgent = false
@@ -258,7 +259,7 @@ object AutoSync {
         if (!foreground || !incremental || !onIdle || !available()) return
         val interval = if (connection.target(connectionVersion) is WebDavConfig) 30000L else 10000L
         poll = timer.scheduleWithFixedDelay({ synchronized(guard) {
-            if (foreground && available() && !running && !queued) request(checkRemote = true)
+            if (foreground && available() && !running && (!queued || delayed)) request(checkRemote = true)
         } }, interval, interval, TimeUnit.MILLISECONDS)
     }
     private fun idle() = State.Idle(connection.lastSuccess, if (policy.nextAt() == null) policy.pending else 0)
@@ -290,7 +291,7 @@ object AutoSync {
         this.urgent = this.urgent || urgent
         this.manual = this.manual || manual
         pull = pull || checkRemote
-        if (!this.manual && event == null && policy.nextAt()?.let { it > SystemClock.elapsedRealtime() } == true) { schedule(); return }
+        if (!pull && !this.manual && event == null && policy.nextAt()?.let { it > SystemClock.elapsedRealtime() } == true) { schedule(); return }
         if (waitingForWifi()) {
             emit(State.WaitingForWifi)
             if (this.manual) prefs.edit().putBoolean("waitingManual", true).apply()
@@ -300,7 +301,7 @@ object AutoSync {
         }
         if (running) return
         if (queued) {
-            if (urgent && !queuedExpedited && retryWait() == 0L) enqueue(replace = true)
+            if ((urgent && !queuedExpedited || pull && delayed) && retryWait() == 0L) enqueue(replace = true)
             return
         }
         if (!this.manual && retryWait() > 0) {
@@ -324,6 +325,7 @@ object AutoSync {
     }
     private fun enqueue(replace: Boolean = false, delay: Long = 0) {
         queued = true
+        delayed = delay > 0
         queuedExpedited = urgent
         val request = OneTimeWorkRequest.Builder(AutoSyncWorker::class.java).setConstraints(network())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, SyncRetry.INITIAL_MS, TimeUnit.MILLISECONDS)
@@ -337,14 +339,14 @@ object AutoSync {
 
     internal enum class Outcome { DONE, RETRY, BLOCKED, YIELDED }
     internal fun perform(explicit: Boolean, immediate: Boolean, periodic: Boolean, attempt: Int, workerEvent: String? = null): Outcome = SyncGate.background pass@{
-        val batch: Map<String, Long>
+        val batch: Map<String, SyncPolicy.Ticket>
         val version: Long
         val excluded: Set<String>
         val showCheck: Boolean
         val passEvent: String?
         val passManual: Boolean
         synchronized(guard) {
-            if (!periodic) { queued = false; queuedExpedited = false }
+            if (!periodic) { queued = false; queuedExpedited = false; delayed = false }
             if (!available(explicit || manual)) return@pass Outcome.DONE
             if (immediate && event == null && workerEvent != null && prefs.getBoolean(workerEvent, false)) event = workerEvent
             if (!explicit && !manual && event == null && !onIdle) return@pass Outcome.DONE
@@ -359,7 +361,7 @@ object AutoSync {
             val now = SystemClock.elapsedRealtime()
             val forced = explicit || manual || event != null
             val selected = policy.eligible(now, forced)
-            if (!forced && selected.isEmpty() && policy.nextAt()?.let { it > now } == true) { schedule(); return@pass Outcome.DONE }
+            if (!pull && !periodic && !forced && selected.isEmpty() && policy.nextAt()?.let { it > now } == true) { schedule(); return@pass Outcome.DONE }
             running = true
             version = connectionVersion
             excluded = policy.ids - selected
@@ -384,7 +386,6 @@ object AutoSync {
                 before = books.mapTo(mutableSetOf()) { it.id }
                 beforeTrash = storage.trashed().keys
                 if (showCheck) emit(State.Running(0, books.size, false))
-                storage.flush()
                 PageManagement(context, storage, TypedBlocks(context)).recover()
             }) { done, total, uploading ->
                 emit(State.Running(done, total, uploading))
@@ -407,11 +408,14 @@ object AutoSync {
                 }
                 foregroundFailures = 0
                 startPolling()
-                policy.complete(batch, if (result.incremental) result.heldUploads else result.deferred)
-                if (batch.isNotEmpty()) persistDirty()
+                policy.complete(batch, if (result.incremental) result.heldUploads else result.deferred,
+                    failed = result.failed.keys, now = SystemClock.elapsedRealtime())
+                if (batch.isNotEmpty() || result.failed.isNotEmpty()) persistDirty()
                 if (retryAt != 0L || blocked) prefs.edit().putBoolean("blocked", false).remove("retryAt").apply()
                 retryAt = 0
-                emit(if (policy.pending > 0 && policy.nextAt() != null) State.Pending(policy.pending) else idle())
+                val issue = result.failed.values.firstOrNull()
+                if (issue != null) emit(State.Failed(issue, false, now + ((policy.nextAt() ?: 0) - SystemClock.elapsedRealtime()).coerceAtLeast(0)))
+                else emit(if (policy.pending > 0 && policy.nextAt() != null) State.Pending(policy.pending) else idle())
             }
         } catch (_: SyncGate.Yield) {
             outcome = Outcome.YIELDED

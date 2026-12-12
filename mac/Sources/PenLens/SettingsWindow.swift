@@ -274,12 +274,15 @@ private struct SuggestSettings: View {
         if let choice = ai.suggestChoice {
             let levels = ai.suggestEfforts(choice)
             if levels.contains(where: { $0 != "auto" }) {
-                Picker(uiText("추론"), selection: Binding(get: { choice.effort ?? "auto" }, set: { level in
+                let info = ai.metadata(choice.provider, model: choice.model)
+                let selected = choice.effort.flatMap { levels.contains($0) ? $0 : nil } ?? "auto"
+                Picker(uiText("추론"), selection: Binding(get: { selected }, set: { level in
                     ai.suggestChoice = ChatSuggestChoice(provider: choice.provider, model: choice.model, effort: level == "auto" ? nil : level)
                 })) {
-                    ForEach(levels, id: \.self) { Text(AIModel.effortName($0)).tag($0) }
+                    ForEach(levels, id: \.self) { Text(AIModel.effortName($0, model: info)).tag($0) }
                 }
                 .labelsHidden().pickerStyle(.menu).fixedSize()
+                .help(AIModel.effortHelp(selected, model: info))
             } else {
                 Text(uiText("자동 (조절 안 됨)")).font(.system(size: 13)).foregroundStyle(Pal.quiet)
             }
@@ -347,12 +350,15 @@ private struct NameSettings: View {
         if let choice = ai.nameChoice {
             let levels = ai.nameEfforts(choice)
             if levels.contains(where: { $0 != "auto" }) {
-                Picker(uiText("추론"), selection: Binding(get: { choice.effort ?? "auto" }, set: { level in
+                let info = ai.metadata(choice.provider, model: choice.model)
+                let selected = choice.effort.flatMap { levels.contains($0) ? $0 : nil } ?? "auto"
+                Picker(uiText("추론"), selection: Binding(get: { selected }, set: { level in
                     ai.nameChoice = ChatSuggestChoice(provider: choice.provider, model: choice.model, effort: level == "auto" ? nil : level)
                 })) {
-                    ForEach(levels, id: \.self) { Text(AIModel.effortName($0)).tag($0) }
+                    ForEach(levels, id: \.self) { Text(AIModel.effortName($0, model: info)).tag($0) }
                 }
                 .labelsHidden().pickerStyle(.menu).fixedSize()
+                .help(AIModel.effortHelp(selected, model: info))
             } else {
                 Text(uiText("자동 (조절 안 됨)")).font(.system(size: 13)).foregroundStyle(Pal.quiet)
             }

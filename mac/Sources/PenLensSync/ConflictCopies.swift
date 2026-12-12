@@ -163,51 +163,54 @@ extension NotePublisher {
         for family in families {
             try await ReaderGate.checkpoint()
             let root = family.original, originalHeads = heads(root.id)
-            guard originalHeads.count == 1, !originalHeads[0].deleted,
-                  library.deltaHeads(id: root.id) == originalHeads.map(\.name),
-                  library.note(id: root.id)?.sha == root.sha, library.note(id: root.id)?.edited == false else { continue }
-            let copies = family.copies.sorted {
-                ($0.source.values.reduce(0, +), $0.note.id) < ($1.source.values.reduce(0, +), $1.note.id)
-            }
-            guard copies.allSatisfy({ b in
-                let live = heads(b.note.id)
-                if live.isEmpty { return library.deltaHeads(id: b.note.id)?.first?.hasPrefix("conflict:") == true }
-                return live.count == 1 && !live[0].deleted && library.deltaHeads(id: b.note.id) == live.map(\.name)
-            }) else { continue }
-
-            try library.archiveForRecovery(root, parent: root.id)
-            for b in copies { try library.archiveForRecovery(b.note, parent: root.id) }
-            if !family.added.isEmpty {
-                var merged = family.manifest
-                _ = try await fetch(merged)
-                var clock = try DeltaFormat.join([merged.clock] + copies.map(\.source))
-                let seq = try store.allocate()
-                clock[try store.host] = seq
-                for file in family.added {
-                    guard let copy = copies.first(where: { $0.manifest.byPath[file.path]?.sha256 == file.ref.sha256 }),
-                          let slot = Int(file.path.text.dropFirst(4).dropLast(5)) else { throw DeltaFormat.bad }
-                    let ref = try store.intern(copy.note.directory.appending(path: file.path.text), generation: generation)
-                    guard ref.sha256 == file.ref.sha256 else { throw BackupFormatError.hashMismatch }
-                    merged.files.append(.init(path: file.path, ref: ref))
-                    let prior = merged.slots[slot]
-                    merged.slots[slot] = .init(slot: slot, birth: prior.birth, v: clock)
+            if skipping.contains(root.id) || family.copies.contains(where: { skipping.contains($0.note.id) }) { continue }
+            do {
+                guard originalHeads.count == 1, !originalHeads[0].deleted,
+                      library.deltaHeads(id: root.id) == originalHeads.map(\.name),
+                      library.note(id: root.id)?.sha == root.sha, library.note(id: root.id)?.edited == false else { continue }
+                let copies = family.copies.sorted {
+                    ($0.source.values.reduce(0, +), $0.note.id) < ($1.source.values.reduce(0, +), $1.note.id)
                 }
-                merged.clock = clock
-                let row = try await publish(merged, id: root.id, clock: clock, seq: seq)
-                try await installPublished(row)
-                guard library.deltaHeads(id: root.id) == [row.name] else { continue }
-            }
-            guard try await ChatConversations.mergeNoteCopies(original: root.id, copies: copies.map(\.note.id), libraryRoot: library.root) else { continue }
-            if library.note(id: root.id)?.edited == true { changedIDs.insert(root.id); continue }
-            for b in copies {
-                try await ReaderGate.checkpoint()
-                guard let local = library.note(id: b.note.id), !local.edited, local.sha == b.note.sha else { continue }
-                let seq = try store.allocate()
-                var clock = try DeltaFormat.join([b.manifest.clock] + heads(b.note.id).map(\.clock))
-                clock[try store.host] = seq
-                _ = try await publish(nil, id: b.note.id, clock: clock, seq: seq, recoveredInto: root.id)
-                if try library.receiveDeletion(id: b.note.id) { changedIDs.insert(b.note.id) }
-            }
+                guard copies.allSatisfy({ b in
+                    let live = heads(b.note.id)
+                    if live.isEmpty { return library.deltaHeads(id: b.note.id)?.first?.hasPrefix("conflict:") == true }
+                    return live.count == 1 && !live[0].deleted && library.deltaHeads(id: b.note.id) == live.map(\.name)
+                }) else { continue }
+
+                try library.archiveForRecovery(root, parent: root.id)
+                for b in copies { try library.archiveForRecovery(b.note, parent: root.id) }
+                if !family.added.isEmpty {
+                    var merged = family.manifest
+                    _ = try await fetch(merged)
+                    var clock = try DeltaFormat.join([merged.clock] + copies.map(\.source))
+                    let seq = try store.allocate()
+                    clock[try store.host] = seq
+                    for file in family.added {
+                        guard let copy = copies.first(where: { $0.manifest.byPath[file.path]?.sha256 == file.ref.sha256 }),
+                              let slot = Int(file.path.text.dropFirst(4).dropLast(5)) else { throw DeltaFormat.bad }
+                        let ref = try store.intern(copy.note.directory.appending(path: file.path.text), generation: generation)
+                        guard ref.sha256 == file.ref.sha256 else { throw BackupFormatError.hashMismatch }
+                        merged.files.append(.init(path: file.path, ref: ref))
+                        let prior = merged.slots[slot]
+                        merged.slots[slot] = .init(slot: slot, birth: prior.birth, v: clock)
+                    }
+                    merged.clock = clock
+                    let row = try await publish(merged, id: root.id, clock: clock, seq: seq)
+                    try await installPublished(row)
+                    guard library.deltaHeads(id: root.id) == [row.name] else { continue }
+                }
+                guard try await ChatConversations.mergeNoteCopies(original: root.id, copies: copies.map(\.note.id), libraryRoot: library.root) else { continue }
+                if library.note(id: root.id)?.edited == true { changedIDs.insert(root.id); continue }
+                for b in copies {
+                    try await ReaderGate.checkpoint()
+                    guard let local = library.note(id: b.note.id), !local.edited, local.sha == b.note.sha else { continue }
+                    let seq = try store.allocate()
+                    var clock = try DeltaFormat.join([b.manifest.clock] + heads(b.note.id).map(\.clock))
+                    clock[try store.host] = seq
+                    _ = try await publish(nil, id: b.note.id, clock: clock, seq: seq, recoveredInto: root.id)
+                    if try library.receiveDeletion(id: b.note.id) { changedIDs.insert(b.note.id) }
+                }
+            } catch { try failed(root.id, error) }
         }
     }
 }

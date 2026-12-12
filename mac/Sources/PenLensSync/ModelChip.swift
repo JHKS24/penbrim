@@ -24,7 +24,8 @@ public enum ModelChip {
         switch value {
         case "", "auto": nil
         case "xhigh": "XHigh"
-        default: value.prefix(1).uppercased() + value.dropFirst()
+        case "none", "minimal", "low", "medium", "high", "max": value.prefix(1).uppercased() + value.dropFirst()
+        default: value
         }
     }
 

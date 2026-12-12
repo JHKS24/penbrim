@@ -77,7 +77,7 @@ struct ChatSSE {
                 response["output"] = [["content": content]]
             }
             completed = response
-        case "response.failed": throw ChatFailures.api(nil, body: event["response"] as? [String: Any] ?? [:], provider: provider, requestId: requestId)
+        case "response.failed": throw ChatFailures.api(nil, body: event["response"] as? [String: Any] ?? event, provider: provider, requestId: requestId)
         case "error": throw ChatFailures.api(nil, body: event, provider: provider, requestId: requestId)
         case "response.incomplete":
             var response = event["response"] as? [String: Any] ?? [:]

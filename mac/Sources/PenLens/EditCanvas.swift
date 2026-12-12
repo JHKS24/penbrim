@@ -169,6 +169,7 @@ final class EditablePageStack: PageStack {
 
     @objc private func saveTyping() {
         if textView != nil { finishText() }
+        notesLayer.flush()
     }
 
     @objc private func windowClosing(_ note: Notification) {
@@ -179,6 +180,7 @@ final class EditablePageStack: PageStack {
         guard next !== editor else { return }
         next.content.hiddenTexts = content.hiddenTexts
         next.content.hiddenImages = content.hiddenImages
+        next.content.hiddenInk = content.hiddenInk
         editor = next
         notesLayer.load(next.content.note.pageNotes())
         locks = next.content.note.locks()
@@ -521,10 +523,7 @@ final class EditablePageStack: PageStack {
             let offset = CGSize(width: p.x - start.x, height: p.y - start.y)
             if !lifted, hypot(offset.width, offset.height) > 3 {
                 lifted = true
-                if !picked.isEmpty {
-                    let rest = original.enumerated().filter { !picked.contains($0.offset) }.map(\.element)
-                    try? editor.setStrokes(rest, slot: slot)
-                }
+                if !picked.isEmpty { content.hiddenInk = (slot, picked) }
                 content.hiddenImages.formUnion(images)
                 content.hiddenTexts.formUnion(boxes.map(\.id))
                 if let f = frame(of: slot) { setNeedsDisplay(f) }
@@ -572,6 +571,7 @@ final class EditablePageStack: PageStack {
         case .move(let slot, let picked, let images, _, let offset, let lifted, let original, let carried, let rows, let boxes):
             overlay.needsDisplay = true
             if lifted {
+                content.hiddenInk = nil
                 content.hiddenImages.subtract(images)
                 content.hiddenTexts.subtract(boxes.map(\.id))
                 redraw([slot])
@@ -584,16 +584,18 @@ final class EditablePageStack: PageStack {
         }
     }
 
-    private func change(_ pages: [Int: [InkStroke]], from old: [Int: [InkStroke]], name: String) {
+    @discardableResult
+    private func change(_ pages: [Int: [InkStroke]], from old: [Int: [InkStroke]], name: String) -> Bool {
         do {
             for (slot, strokes) in pages { try editor.setStrokes(strokes, slot: slot) }
         } catch {
             notify(uiError(error))
             for (slot, strokes) in old { try? editor.setStrokes(strokes, slot: slot) }
             redraw(old.keys)
-            return
+            return false
         }
         recordUndo(pages, from: old, name: name)
+        return true
     }
 
     private func recordUndo(_ pages: [Int: [InkStroke]], from old: [Int: [InkStroke]], name: String) {
@@ -725,12 +727,12 @@ final class EditablePageStack: PageStack {
     private func drop(_ selection: InkSelection, offset: CGSize, lifted: Bool, original: [InkStroke], carried: [InkStroke],
                       rows: [PageImageRow], boxes: [TypedBlock]) {
         guard let from = frame(of: selection.slot) else {
-            if lifted { try? editor.setStrokes(original, slot: selection.slot); redraw([selection.slot]) }
+            if lifted { redraw([selection.slot]) }
             return
         }
         let moved = hypot(offset.width, offset.height) > 3
         if !moved {
-            if lifted { try? editor.setStrokes(original, slot: selection.slot); redraw([selection.slot]) }
+            if lifted { redraw([selection.slot]) }
             return
         }
         let rest = original.enumerated().filter { !selection.strokes.contains($0.offset) }.map(\.element)
@@ -773,12 +775,14 @@ final class EditablePageStack: PageStack {
             texts = texts.map { ($0.0, $0.1.offsetBy(dx: CGFloat(sx), dy: CGFloat(sy))) }
         }
         if !carried.isEmpty {
+            let done: Bool
             if target == selection.slot {
-                change([target: rest + landed], from: [target: original], name: uiText("edit.move"))
+                done = change([target: rest + landed], from: [target: original], name: uiText("edit.move"))
             } else {
                 let there = editor.strokes(slot: target)
-                change([selection.slot: rest, target: there + landed], from: [selection.slot: original, target: there], name: uiText("edit.move"))
+                done = change([selection.slot: rest, target: there + landed], from: [selection.slot: original, target: there], name: uiText("edit.move"))
             }
+            guard done else { self.selection = selection; return }
         }
         if across {
             for (row, bounds) in pictures { carryPicture(row.id, from: selection.slot, to: target, bounds: bounds, back: row.bounds) }

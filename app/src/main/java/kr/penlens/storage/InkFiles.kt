@@ -206,8 +206,11 @@ internal class InkStore(private val root: File, private val legacy: android.cont
         } finally { temp.delete() }
     }
 
-    fun flush(timeoutMs: Long = 15_000) {
-        val retry = synchronized(lock) { pending.keys.filter { it !in scheduled }.onEach { scheduled.add(it) } }
+    fun flush(timeoutMs: Long = 15_000, id: String? = null) {
+        val retry = synchronized(lock) {
+            if (id != null && pending.keys.none { it.startsWith("$id/") }) return
+            pending.keys.filter { it !in scheduled && (id == null || it.startsWith("$id/")) }.onEach { scheduled.add(it) }
+        }
         for (key in retry) {
             val id = key.substringBeforeLast('/')
             val slot = key.substringAfterLast('/').toInt()
@@ -216,7 +219,7 @@ internal class InkStore(private val root: File, private val legacy: android.cont
         val done = java.util.concurrent.CountDownLatch(1)
         writer.execute { done.countDown() }
         if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) throw IOException("필기를 저장하는 데 시간이 오래 걸려요.")
-        if (synchronized(lock) { failed.any { it in pending } }) throw IOException("필기를 저장하지 못했어요.", lastError)
+        if (synchronized(lock) { failed.any { it in pending && (id == null || it.startsWith("$id/")) } }) throw IOException("필기를 저장하지 못했어요.", lastError)
     }
 
     fun hasPending(): Boolean = synchronized(lock) { pending.isNotEmpty() || scheduled.isNotEmpty() }

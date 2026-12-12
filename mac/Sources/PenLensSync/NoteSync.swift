@@ -50,8 +50,18 @@ public struct MacSyncSettings: Codable, Equatable {
     private var lastReview = Date.distantPast
     static let quietFailures = 6
     struct Timing {
+        var first: Date
         var last: Date
-        func eligible(after delay: TimeInterval) -> Date { last.addingTimeInterval(delay) }
+        var attempts = 0
+        var retry: Date?
+        init(last: Date) { first = last; self.last = last }
+        func eligible(after delay: TimeInterval) -> Date {
+            retry ?? min(last.addingTimeInterval(delay), first.addingTimeInterval(max(60, delay)))
+        }
+        mutating func failed(at now: Date) {
+            retry = now.addingTimeInterval(min(pow(2, Double(min(attempts, 6))) + Double.random(in: 0...1), 64))
+            attempts += 1
+        }
     }
     public init(source: any RemoteDestination, library: NoteLibrary, keys: any KeyStore, idleDelay: TimeInterval? = 30,
                 onPublished: @escaping @MainActor @Sendable (Set<String>) -> Void = { _ in },
@@ -62,7 +72,13 @@ public struct MacSyncSettings: Codable, Equatable {
             guard let root = notification.userInfo?["root"] as? String, let id = notification.userInfo?["id"] as? String else { return }
             Task { @MainActor [weak self] in guard let self, self.library.root.path == root else { return }; self.changed(id) }
         }
-        for note in library.allNotes() where note.edited { dirty[note.id] = Timing(last: Date()) }
+        for note in library.allNotes() where note.edited {
+            var timing = Timing(last: min(note.editedHere ?? Date(), Date()))
+            if let edit = try? LocalEdits.read(in: note.directory) {
+                timing.first = min(timing.last, Date(timeIntervalSince1970: Double(edit.since) / 1000))
+            }
+            dirty[note.id] = timing
+        }
         for id in (try? library.management().deleted.keys.map { $0 }) ?? [] { dirty[id] = Timing(last: Date()) }
         if idleDelay != nil { poll() }
     }
@@ -101,7 +117,8 @@ public struct MacSyncSettings: Codable, Equatable {
     public func retry() { retryAfter = .distantPast; failures = 0; poll() }
     private func changed(_ id: String) {
         guard !stopped else { return }
-        dirty[id] = Timing(last: Date())
+        let now = Date()
+        dirty[id, default: Timing(last: now)].last = now
         schedule()
     }
     private func schedule() {
@@ -121,14 +138,28 @@ public struct MacSyncSettings: Codable, Equatable {
         let ready: Set<String>
         if let idleDelay, !all { ready = Set(dirty.filter { $0.value.eligible(after: idleDelay) <= now }.keys) }
         else { ready = Set(dirty.keys) }
+        let skipping: Set<String> = all ? [] : Set(dirty.filter { ($0.value.retry ?? .distantPast) > now }.keys)
         let reviewLibrary = all || reviewPending || now.timeIntervalSince(lastReview) >= 3600
         reviewPending = false
         pollPending = false
         running = Task { [weak self, reader] in
             defer { self?.running = nil; self?.schedule() }
             do {
-                try await reader.publishEdits(ids: all ? nil : ready, reviewLibrary: reviewLibrary, onPublished: { [weak self] ids in
+                try await reader.publishEdits(ids: all ? nil : ready, reviewLibrary: reviewLibrary, skipping: skipping, additional: { [weak self] finished, started in
+                    guard let self, !all, !self.paused, !self.stopped, let delay = self.idleDelay else { return [] }
+                    self.completed(finished, started: started)
+                    let at = Date()
+                    return Set(self.dirty.filter { $0.value.eligible(after: delay) <= at }.keys)
+                }, onFailures: { [weak self] issues in
                     guard let self, !self.stopped else { return }
+                    let at = Date()
+                    for (id, message) in issues {
+                        self.dirty[id, default: Timing(last: at)].failed(at: at)
+                        if all || self.dirty[id]?.attempts == Self.quietFailures { self.onError(message) }
+                    }
+                }, onPublished: { [weak self] ids in
+                    guard let self, !self.stopped else { return }
+                    self.completed(ids, started: now)
                     self.onPublished(ids)
                     if reviewLibrary { self.reviewPending = true }
                 })
@@ -136,7 +167,8 @@ public struct MacSyncSettings: Codable, Equatable {
                 if reviewLibrary { self.lastReview = now }
                 self.failures = 0; self.retryAfter = .distantPast
                 let deleted = (try? self.library.management().deleted) ?? [:]
-                for id in ready where self.library.note(id: id)?.edited != true && deleted[id] == nil { self.dirty[id] = nil }
+                for id in ready where (self.dirty[id]?.retry ?? .distantPast) <= now &&
+                    self.library.note(id: id)?.edited != true && deleted[id] == nil { self.dirty[id] = nil }
             } catch is CancellationError { throw CancellationError() }
             catch {
                 guard let self, !self.stopped else { return }
@@ -157,6 +189,21 @@ public struct MacSyncSettings: Codable, Equatable {
                     self.onError("맥에서 고친 내용을 아직 올리지 못했어요. 연결되면 저절로 올려요. (\(describe(error)))")
                 }
                 throw error
+            }
+        }
+    }
+
+    private func completed(_ ids: Set<String>, started: Date) {
+        guard !ids.isEmpty else { return }
+        let deleted = (try? library.management().deleted) ?? [:]
+        for id in ids {
+            guard var timing = dirty[id] else { continue }
+            if library.note(id: id)?.edited != true && deleted[id] == nil { dirty[id] = nil }
+            else {
+                timing.first = max(timing.first, started)
+                timing.retry = nil
+                timing.attempts = 0
+                dirty[id] = timing
             }
         }
     }

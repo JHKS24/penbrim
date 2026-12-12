@@ -27,6 +27,7 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
         private set(value) { installation.put("host", value); installation.put("seq", 1); atomic(stateFile, DeltaFormat.canonical(installation)) }
     fun sequence(): Long = DeltaFormat.integer(installation.get("seq"))
     fun allocate(): Long = (sequence() + 1).also {
+        SyncGate.invalidatePass()
         if (it > DeltaFormat.MAX_COUNTER) DeltaFormat.bad()
         installation.put("seq", it); atomic(stateFile, DeltaFormat.canonical(installation))
     }
@@ -228,7 +229,7 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
                 if (n < 5 || !String(prefix, 0, n, Charsets.ISO_8859_1).contains("%PDF-")) DeltaFormat.bad()
             }
             val prepared = storage.inkStore.prepare(ready.resolve("ink"), directory.resolve("binary"))
-            storage.flush()
+            storage.inkStore.flush(id = id)
             synchronized(NotebookChanges.lock) {
                 if (NotebookChanges.isOpen(context.filesDir, id) || (!allowAway && DriveOnlyNotes(context).has(id)) ||
                     (expected != null && NotebookChanges.revision(context.filesDir, id) != expected)) return false

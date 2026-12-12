@@ -46,7 +46,7 @@ public enum RemoteError: Error, Equatable, CustomStringConvertible {
 
 extension RemoteError {
     var stopsPass: Bool {
-        switch self { case .signedOut, .retryAfter, .blocked: true; default: false }
+        switch self { case .signedOut, .retryAfter, .blocked, .offline: true; default: false }
     }
 }
 

@@ -108,7 +108,7 @@ enum AIShareFormat {
         case "openaiKeepLength": guard let text = value.string, OpenAIKeepLength(rawValue: text) != nil else { throw bad }
         default:
             guard let model = value["model"]?.string, model.isEmpty || ChatCapabilities.validID(model),
-                  let effort = value["effort"]?.string, ["auto", "none", "minimal", "low", "medium", "high", "xhigh", "max"].contains(effort) else { throw bad }
+                  let effort = value["effort"]?.string, !effort.chatBlank else { throw bad }
         }
     }
     static func winner(_ a: Field?, _ b: Field) -> Field {

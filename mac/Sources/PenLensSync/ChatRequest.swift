@@ -18,8 +18,9 @@ struct ChatPDF: Sendable {
 }
 
 enum ChatRequestBuilder {
-    static func cacheKey(space: String, conversation: String) -> String {
-        SHA256.hash(data: Data("penlens-chat:\(space):\(conversation)".utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    static func cacheKey(space: String, conversation: String, sourceNoteID: String? = nil) -> String {
+        let seed = "penlens-chat:\(ChatConversations.normalizedSpace(space)):\(conversation)" + (sourceNoteID.map { ":pdf:" + $0 } ?? "")
+        return SHA256.hash(data: Data(seed.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
     }
     static func jpeg(_ image: CGImage, edge: Double = 1440) throws -> String {
         let scale = min(1, edge / Double(max(image.width, image.height)))
@@ -52,11 +53,11 @@ enum ChatRequestBuilder {
             throw ChatProblem("이 모델의 웹 검색 지원을 확인하지 못했어요. 다른 모델을 선택하거나 웹 검색을 꺼 주세요.")
         }
         let pictured = imageJPEG != nil || !pictures.isEmpty
-        if pictured && provider == .chatGPT && !ChatCapabilities.knownImage(provider, model) {
-            throw ChatProblem("이 ChatGPT 모델의 이미지 입력 지원을 확인하지 못했어요. 다른 모델을 골라 주세요.")
-        }
         if (pictured || pdf != nil || !files.isEmpty) && metadata?.imageInput == false && provider != .compatible {
             throw ChatProblem("이 모델은 이미지와 PDF를 받지 않아요. 다른 모델을 선택해 주세요.")
+        }
+        if pictured && provider == .chatGPT && !ChatCapabilities.seesPictures(provider, model, metadata) {
+            throw ChatProblem("이 ChatGPT 모델의 이미지 입력 지원을 확인하지 못했어요. 다른 모델을 골라 주세요.")
         }
         if !files.isEmpty && provider == .compatible { throw ChatProblem("이 연결은 PDF를 받지 않아요. 첨부한 PDF를 빼거나 다른 AI를 골라 주세요.") }
         let keeping = keep && provider == .openAI
@@ -75,18 +76,20 @@ enum ChatRequestBuilder {
         let efforts = ChatCapabilities.efforts(provider, model, metadata)
         let chosen = effort.flatMap { efforts.contains($0) ? $0 : nil }
         let budget = ChatCapabilities.outputBudget(provider, efforts, chosen, metadata)
-        let extra = (memos.chatBlank ? [] : [memos]) + (tutorDirections.map { ["Directions for this question:\n" + $0] } ?? []) + (web ? [ChatInstructions.web.trimmingCharacters(in: .whitespacesAndNewlines)] : [])
+        var extra = (memos.chatBlank ? [] : [memos]) + (tutorDirections.map { ["Directions for this question:\n" + $0] } ?? []) + (web ? [ChatInstructions.web.trimmingCharacters(in: .whitespacesAndNewlines)] : [])
         let pdfNote = pdf?.selection?.contextLine ?? (cache ? ChatInstructions.pdf : ChatInstructions.pdfNow)
         func turnText(_ q: String, _ c: String?) -> String {
             q + (c.flatMap { $0.chatBlank ? nil : "\n\nOCR reference (may contain errors):\n" + $0.chatPrefix(8000) } ?? "")
         }
+        let current = turnText(question, tutorDirections == nil ? context : nil)
+        if tutorDirections != nil, let context, !context.chatBlank { extra.append(turnText("", context)) }
         if provider == .compatible {
             var messages: [[String: Any]] = [["role": "system", "content": instruction]]
             for turn in old {
                 messages.append(["role": "user", "content": turnText(turn.question, turn.context)])
                 messages.append(["role": "assistant", "content": turn.answer])
             }
-            let text = ([turnText(question, context) + attachedText] + extra).joined(separator: "\n\n")
+            let text = ([current + attachedText] + extra).joined(separator: "\n\n")
             let images = metadata?.imageInput == false ? [] : (imageJPEG.map { [$0] } ?? []) + pictures
             if !images.isEmpty {
                 messages.append(["role": "user", "content": [["type": "text", "text": text]] + images.map { ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + $0]] }])
@@ -95,12 +98,24 @@ enum ChatRequestBuilder {
         }
         if provider != .claude {
             func text(_ s: String) -> [String: Any] { ["type": "input_text", "text": s] }
+            let version = model.wholeMatch(of: #/gpt-([0-9]+)(?:\.([0-9]+))?(?:-.*)?/#)
+            let major = Int(version?.1 ?? "") ?? 0
+            let minor = Int(version?.2 ?? "") ?? 0
+            let mark = provider == .openAI && cache && (major > 5 || (major == 5 && minor >= 6))
+            func reusable(_ s: String) -> [String: Any] {
+                var part = text(s)
+                if mark { part["prompt_cache_breakpoint"] = ["mode": "explicit"] }
+                return part
+            }
             var input: [[String: Any]] = []
-            for turn in old {
-                input.append(["role": "user", "content": [text(turnText(turn.question, turn.context))]])
+            for (index, turn) in old.enumerated() {
+                let question = turnText(turn.question, turn.context)
+                input.append(["role": "user", "content": [index == old.count - 1 ? reusable(question) : text(question)]])
                 input.append(["type": "message", "role": "assistant", "content": [["type": "output_text", "text": turn.answer]]])
             }
-            var parts: [[String: Any]] = [text(turnText(question, context) + attachedText)] + extra.map(text)
+            var parts = [reusable(current)]
+            if !attachedText.isEmpty { parts.append(text(attachedText)) }
+            parts += extra.map(text)
             for picture in (imageJPEG.map { [$0] } ?? []) + pictures {
                 parts.append(["type": "input_image", "image_url": "data:image/jpeg;base64," + picture, "detail": "auto"])
             }
@@ -110,7 +125,7 @@ enum ChatRequestBuilder {
             input.append(["role": "user", "content": parts])
             if let document {
                 var first = input[0]["content"] as! [[String: Any]]
-                first.insert(contentsOf: [["type": "input_file", "filename": "note.pdf", "file_data": "data:application/pdf;base64," + document.data.base64EncodedString()], text(pdfNote)], at: 0)
+                first.insert(contentsOf: [["type": "input_file", "filename": "note.pdf", "file_data": "data:application/pdf;base64," + document.data.base64EncodedString()], reusable(pdfNote)], at: 0)
                 input[0]["content"] = first
             }
             var body: [String: Any] = ["model": model, "store": keeping, "instructions": instruction, "input": input]
@@ -119,7 +134,8 @@ enum ChatRequestBuilder {
             if let chosen { body["reasoning"] = ["effort": chosen] }
             if web {
                 body["tools"] = [["type": "web_search", "search_context_size": "medium"]]
-                body["tool_choice"] = "required"; body["max_tool_calls"] = ChatLimits.webSearches
+                body["tool_choice"] = "required"
+                if provider == .openAI { body["max_tool_calls"] = ChatLimits.webSearches }
             }
             return body
         }
@@ -129,7 +145,8 @@ enum ChatRequestBuilder {
             messages.append(["role": "user", "content": [text(turnText(turn.question, turn.context))]])
             messages.append(["role": "assistant", "content": [text(turn.answer)]])
         }
-        var parts: [[String: Any]] = []
+        var parts = [text(current)]
+        if !attachedText.isEmpty { parts.append(text(attachedText)) }
         for picture in (imageJPEG.map { [$0] } ?? []) + pictures {
             parts.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": picture]])
         }
@@ -137,7 +154,8 @@ enum ChatRequestBuilder {
             parts.append(["type": "document", "title": safeName(file.name),
                           "source": ["type": "base64", "media_type": "application/pdf", "data": file.data.base64EncodedString()]])
         }
-        parts.append(text(turnText(question, context) + attachedText)); parts += extra.map(text)
+        parts += extra.map(text)
+        if cache && parts.count > 1 { parts[0]["cache_control"] = ["type": "ephemeral"] }
         messages.append(["role": "user", "content": parts])
         if let document {
             var first = messages[0]["content"] as! [[String: Any]]
@@ -151,7 +169,7 @@ enum ChatRequestBuilder {
         if let chosen {
             body["output_config"] = ["effort": chosen]
             if ChatCapabilities.adaptive(provider, model, metadata) { body["thinking"] = ["type": "adaptive"] }
-            else if ["claude-opus-4-5", "claude-opus-4-5-20251101"].contains(model) {
+            else if metadata?.enabledThinking ?? ["claude-opus-4-5", "claude-opus-4-5-20251101"].contains(model) {
                 let thinking = chosen == "high" ? 8192 : chosen == "medium" ? 4096 : 2048
                 if thinking < budget { body["thinking"] = ["type": "enabled", "budget_tokens": thinking] }
             }
