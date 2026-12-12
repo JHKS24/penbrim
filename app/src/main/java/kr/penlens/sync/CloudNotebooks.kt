@@ -437,7 +437,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                     if (pull && gone != null && base != null && local == base && (gone.isEmpty() || gone == base)) {
                         val applied = synchronized(NotebookChanges.lock) {
                             if (NotebookChanges.isOpen(context.filesDir, book.id)) return@synchronized false
-                            if (signature(storage.notebooks().first { it.id == book.id }) !=
+                            if (snapshotSignature(storage.notebooks().first { it.id == book.id }, dav is EncryptedFolder) !=
                                 prefs.getString("snap/${book.id}", null)?.substringBefore('\n')) throw Contention()
                             if (book.id !in trashed) {
                                 storage.moveToTrash(book.id)
@@ -580,9 +580,9 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     private fun localHash(book: Notebook, stage: File, zips: MutableMap<String, File>, sealed: Boolean): String {
-        val signature = sealed.toString() + synchronized(NotebookChanges.lock) {
+        val signature = synchronized(NotebookChanges.lock) {
             NoteRecordings(context).recover(book.id)
-            signature(storage.notebooks().first { it.id == book.id })
+            snapshotSignature(storage.notebooks().first { it.id == book.id }, sealed)
         }
         prefs.getString("snap/${book.id}", null)?.let { cached ->
             val (sig, hash) = cached.split('\n', limit = 2).let { it.getOrNull(0) to it.getOrNull(1) }
@@ -590,7 +590,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         }
         val out = stage.resolve("push-${book.id}.zip")
         var captured = signature
-        val hash = snapshot(book, out, sealed) { captured = sealed.toString() + signature(it) }
+        val hash = snapshot(book, out, sealed) { captured = snapshotSignature(it, sealed) }
         zips[book.id] = out
         prefs.edit().putString("snap/${book.id}", "$captured\n$hash").apply()
         return hash
@@ -602,6 +602,8 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             if (!target.exists()) { staged.mkdirs(); it.copyTo(target) }
         }
     }
+
+    private fun snapshotSignature(book: Notebook, sealed: Boolean): String = sealed.toString() + signature(book)
 
     private fun signature(book: Notebook): String {
         fun list(dir: File, keep: (File) -> Boolean) = dir.listFiles().orEmpty().filter { it.isFile && keep(it) }
@@ -724,7 +726,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                         if (NotebookChanges.isOpen(context.filesDir, book.id)) return@download false
                         val hashed = prefs.getString("snap/${book.id}", null)?.substringBefore('\n')
                         val now = storage.notebooks().firstOrNull { it.id == book.id }
-                        if (hashed == null || now == null || signature(now) != hashed) throw Contention()
+                        if (hashed == null || now == null || snapshotSignature(now, dav is EncryptedFolder) != hashed) throw Contention()
                         val pdf = storage.pdf(book.id)
                         val attachments = documents.resolve("${book.id}-attachments")
                         publishing = true
@@ -796,7 +798,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 val pages = shown(book).coerceIn(1, PAGE_MAX)
                 val image = try { cover(book) } catch (_: Exception) { continue }
                 synchronized(NotebookChanges.lock) {
-                    if (NotebookChanges.isOpen(context.filesDir, book.id) || signature(book) != before ||
+                    if (NotebookChanges.isOpen(context.filesDir, book.id) || kr.penlens.context.ConversationStore.inFlight(context.filesDir, book.id) || signature(book) != before ||
                         storage.notebooks().firstOrNull { it.id == book.id } != book) return@synchronized
                     driveOnly.write(DriveOnlyNotes.Record(book.id, hash, scope, pages, System.currentTimeMillis()), image)
                     removeContent(book)
@@ -837,7 +839,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             }
             val erased = readDeletions(dav).rows[id]?.first
             if (newest == null && erased != null && (erased.isEmpty() || erased == record.hash)) {
-                drop(id, scope)
+                drop(record, scope)
                 throw DriveOnlyErased()
             }
             throw IOException("Drive에서 이 노트를 찾지 못했어요.")
@@ -862,7 +864,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             val gone = deletions.rows[record.id]?.first
             when {
                 came != null -> if (came != record.hash) fresh += record.id
-                remote == null && gone != null && (gone.isEmpty() || gone == record.hash) -> { drop(record.id, scope); erased++ }
+                remote == null && gone != null && (gone.isEmpty() || gone == record.hash) -> { drop(record, scope); erased++ }
             }
         }
         return stayed to erased
@@ -960,18 +962,21 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
 
             storage.inkStore.deleteNote(book.id)
             storage.pdf(book.id).delete()
-            documents.resolve("${book.id}-attachments").listFiles().orEmpty()
-                .forEach { it.deleteRecursively() }
+            documents.resolve("${book.id}-attachments").deleteRecursively()
             recordings.resolve(book.id).listFiles().orEmpty().filter { it.isFile && RECORDING.matches(it.name) }.forEach { it.delete() }
 
         }
     }
 
-    private fun drop(id: String, scope: String) = synchronized(NotebookChanges.lock) {
-        if (NotebookChanges.isOpen(context.filesDir, id)) throw Contention()
-        storage.purge(id)
-        driveOnly.clear(id)
-        prefs.edit().remove("base/$scope/$id").remove("imported/$scope/$id").remove("mine/$scope/$id").remove("snap/$id").apply()
+    private fun drop(record: DriveOnlyNotes.Record, scope: String) {
+        val id = record.id
+        storage.inkStore.settle(id)
+        synchronized(NotebookChanges.lock) {
+            if (NotebookChanges.isOpen(context.filesDir, id) || driveOnly.record(id) != record) throw Contention()
+            storage.purgeSettled(id)
+            driveOnly.clear(id)
+            prefs.edit().remove("base/$scope/$id").remove("imported/$scope/$id").remove("mine/$scope/$id").remove("snap/$id").apply()
+        }
     }
 
     private fun pullHistory(dav: RemoteFolder, stage: File, scope: String): RestoreResult {
@@ -1078,15 +1083,16 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             deleted + RecordingDeletions.read(staged.attachments), stage)
         val result = Notebook(id, if (conflict) staged.name.take(488) + " (클라우드 사본)" else staged.name,
             staged.kind, staged.folder, staged.pages, 0, System.currentTimeMillis())
+        val prepared = storage.inkStore.prepare(staged.ink, staged.ink.resolveSibling("${staged.ink.name}-binary"))
         synchronized(NotebookChanges.lock) {
-            commit(result, staged.pdf, staged.attachments, staged.recordings, staged.ink)
+            commit(result, staged.pdf, staged.attachments, staged.recordings, staged.ink, prepared)
             NoteRecordings(context).recover(result.id)
         }
         return result
     }
 
     private fun commit(book: Notebook, stagedPdf: File, stagedAttachments: File,
-                       stagedRecordings: File, stagedInk: File) {
+                       stagedRecordings: File, stagedInk: File, preparedInk: File) {
 
         val pdf = storage.pdf(book.id)
         val attachments = documents.resolve("${book.id}-attachments")
@@ -1114,8 +1120,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 }
                 val slots = stagedInk.listFiles().orEmpty().map { "ink/${it.nameWithoutExtension.toInt()}.json" }
                 if (slots.isNotEmpty()) {
-                    val prepared = storage.inkStore.prepare(stagedInk, stagedInk.resolveSibling("${stagedInk.name}-binary"))
-                    storage.inkStore.install(book.id, prepared, stagedInk.resolveSibling("${stagedInk.name}-old"))
+                    storage.inkStore.install(book.id, preparedInk, stagedInk.resolveSibling("${stagedInk.name}-old"))
                     NotebookChanges.willChange(context.filesDir, book.id, *slots.toTypedArray())
                     NotebookChanges.changed(context.filesDir, book.id, *slots.toTypedArray())
                 }

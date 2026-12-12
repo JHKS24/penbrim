@@ -230,4 +230,5 @@ cd mac && ./build-app.sh
 
 - Lucide 아이콘: `Lucide-LICENSE.txt`
 - KaTeX, markdown-it, mermaid 등 답 화면 라이브러리: `app/src/main/assets/answer/THIRD-PARTY-LICENSES.txt`
+- 맥의 수식 그리기(SwiftMath)와 수식 글꼴: `mac/Vendor/SwiftMath/LICENSE`, `mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/`
 - 그 밖의 고지: `app/src/main/assets/licenses/`

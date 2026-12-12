@@ -109,6 +109,7 @@
     <string name="set2_connect_first">"AI 연결에서 먼저 연결해 주세요."</string>
     <string name="set2_ai_for_task">"%1$s에 쓸 AI"</string>
     <string name="set2_translate_d_ai">"번역해서 보기에 써요. 쪽의 글자를 고른 AI로 보내 번역해요."</string>
+    <string name="set2_translate_d_google">"번역해서 보기와 단어 찾기에 써요. 인터넷으로 Google 번역에 보내 번역하고, 인터넷이 안 되면 이 기기에서 번역해요."</string>
     <string name="set2_translate_d_device">"번역해서 보기에 써요. 이 기기에서 인터넷 없이 무료로 번역해요 (Google ML Kit)."</string>
     <string name="set2_translate_d_ask">"번역해서 보기에 써요. 번역을 켤 때 고를 수도 있어요."</string>
     <string name="set2_summary_d">"놓친 부분 정리와 노트 도우미에 써요. 가벼운 모델을 따로 두면 빠르고 요금이 줄어요."</string>

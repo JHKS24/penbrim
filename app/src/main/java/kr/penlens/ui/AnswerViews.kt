@@ -34,6 +34,7 @@ internal class AnswerViews(
     private val context: Context,
     private val onQuote: (String) -> Unit = {},
     private val onResize: () -> Unit = {},
+    private val light: Boolean = false,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val heights = HashMap<WebView, Int>()
@@ -214,6 +215,8 @@ internal class AnswerViews(
 
     private fun theme(): String {
         fun hex(color: Int) = String.format("#%06X", color and 0xFFFFFF)
+        if (light) return "<style>:root{--ink:#1F2330;--muted:#51596A;--accent:#364D9B;--neutral:#F4F5F8;--border:#C9CDD6}" +
+            "pre,.table,.katex-display{color-scheme:light}</style>"
         return "<style>:root{--ink:${hex(Palette.ink)};--muted:${hex(Palette.muted)};--accent:${hex(Palette.accent)};" +
             "--neutral:${hex(Palette.neutral)};--border:${hex(Palette.border)}}</style>"
     }
@@ -235,45 +238,8 @@ internal class AnswerViews(
         }
     }
 
-    private fun enlarge(source: String, copy: () -> Unit) {
-        val data = android.text.TextUtils.htmlEncode(source)
-        val alt = android.text.TextUtils.htmlEncode(context.getString(R.string.answer_picture_alt))
-        val html = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=8\">" +
-            "<style>html,body{margin:0;background:#fff}img{width:100%;height:auto;display:block}</style></head>" +
-            "<body><img alt=\"$alt\" src=\"$data\"></body></html>"
-        val view = WebView(context).apply {
-            setBackgroundColor(Color.WHITE)
-            with(settings) {
-                javaScriptEnabled = false
-                allowFileAccess = false
-                allowContentAccess = false
-                blockNetworkLoads = true
-                setSupportZoom(true)
-                builtInZoomControls = true
-                displayZoomControls = false
-            }
-            loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
-        }
-        val frame = FrameLayout(context).apply {
-            addView(view, ViewGroup.LayoutParams.MATCH_PARENT, (context.resources.displayMetrics.heightPixels * .6f).roundToInt())
-        }
-        PenDialog.Builder(context).setTitle(context.getString(R.string.answer_picture_title)).setWidth(PenDialog.ROOMY).setView(frame)
-            .setPositiveButton(context.getString(R.string.answer_copy_image)) { _, _ -> copy() }
-            .setNegativeButton(context.getString(R.string.c_close), null).create().apply {
-                val dialog = this
-                var gone = false
-                view.webViewClient = object : WebViewClient() {
-                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                        gone = true
-                        frame.removeView(view); view.destroy()
-                        main.post { if (dialog.isShowing) dialog.dismiss() }
-                        return true
-                    }
-                }
-                setOnDismissListener { if (!gone) view.destroy() }
-                show()
-            }
-    }
+    private fun enlarge(source: String, copy: () -> Unit) =
+        enlargePicture(context, source, context.getString(R.string.answer_picture_title), context.getString(R.string.answer_copy_image), copy)
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
 
@@ -287,4 +253,45 @@ internal class AnswerViews(
             .bufferedReader().use { it.readText() }.also { cached = it }
 
     }
+}
+
+internal fun enlargePicture(context: Context, source: String, title: String, action: String, act: () -> Unit) {
+    val main = Handler(Looper.getMainLooper())
+    val data = android.text.TextUtils.htmlEncode(source)
+    val alt = android.text.TextUtils.htmlEncode(context.getString(R.string.answer_picture_alt))
+    val html = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=8\">" +
+        "<style>html,body{margin:0;background:#fff}img{width:100%;height:auto;display:block}</style></head>" +
+        "<body><img alt=\"$alt\" src=\"$data\"></body></html>"
+    val view = WebView(context).apply {
+        setBackgroundColor(Color.WHITE)
+        with(settings) {
+            javaScriptEnabled = false
+            allowFileAccess = false
+            allowContentAccess = false
+            blockNetworkLoads = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
+        }
+        loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+    }
+    val frame = FrameLayout(context).apply {
+        addView(view, ViewGroup.LayoutParams.MATCH_PARENT, (context.resources.displayMetrics.heightPixels * .6f).roundToInt())
+    }
+    PenDialog.Builder(context).setTitle(title).setWidth(PenDialog.ROOMY).setView(frame)
+        .setPositiveButton(action) { _, _ -> act() }
+        .setNegativeButton(context.getString(R.string.c_close), null).create().apply {
+            val dialog = this
+            var gone = false
+            view.webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                    gone = true
+                    frame.removeView(view); view.destroy()
+                    main.post { if (dialog.isShowing) dialog.dismiss() }
+                    return true
+                }
+            }
+            setOnDismissListener { if (!gone) view.destroy() }
+            show()
+        }
 }

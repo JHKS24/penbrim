@@ -36,9 +36,9 @@
     <string name="ai_usage_limits_title">What one question carries</string>
     <string name="ai_limit_question">Question: up to %1$,d characters</string>
     <string name="ai_limit_note">Note text (page in view, text boxes, recognized text): up to %1$,d characters</string>
-    <string name="ai_limit_history">Earlier turns: every turn stays in the conversation, and a question carries the last %1$d. Past that, the oldest drop out %2$d at a time so the cache keeps matching. Each answer up to 11,000 characters</string>
+    <string name="ai_limit_history">Earlier turns: every turn stays in the conversation. A question carries the latest turns up to about %1$s tokens for this model, and anything earlier goes first as a short digest. The oldest drop out %2$d at a time so the cache keeps matching. Each answer up to 11,000 characters</string>
     <string name="ai_limit_memos">Checked memos: up to %1$,d characters together</string>
-    <string name="ai_limit_pdf">Note PDF and attached PDFs: %1$d pages, %2$d MB together</string>
+    <string name="ai_limit_pdf">Note PDF and attached PDFs: %1$d pages, %2$d MB together. A larger note goes as the pages around the one asked about</string>
     <string name="ai_limit_attach">Attachments: %1$d photos (scaled to %2$d px), %3$d files, text files up to %4$,d characters</string>
     <string name="ai_limit_web">Web search: up to %1$d searches per answer</string>
     <string name="ai_compact">Summarize into a new chat</string>

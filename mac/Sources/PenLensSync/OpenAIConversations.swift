@@ -40,6 +40,17 @@ struct OpenAIConversationDeletions: Sendable {
         guard let id = reply.body["id"] as? String else { throw ChatProblem("OpenAI 대화를 만들지 못했어요.") }
         return id
     }
+    static func archive(_ id: String, question: String, context: String, answer: String, key: String, http: ChatHTTP) async throws -> Bool {
+        let items: [[String: Any]] = [
+            ["type": "message", "role": "user", "content": [["type": "input_text", "text": question + (context.isEmpty ? "" : "\n\n" + context)]]],
+            ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": answer]]]
+        ]
+        let body = try JSONSerialization.data(withJSONObject: ["items": items])
+        let reply = try await http.json(ChatHTTP.request(provider: .openAI, path: "/conversations/" + ChatModels.encode(id) + "/items", key: key, body: body))
+        if reply.status == 404 { return false }
+        guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: .openAI) }
+        return true
+    }
     static func delete(_ id: String, key: String, http: ChatHTTP) async throws {
         let path = "/conversations/" + ChatModels.encode(id)
         func send(_ path: String, method: String) async throws -> ChatHTTPReply {

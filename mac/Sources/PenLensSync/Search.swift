@@ -71,20 +71,34 @@ extension NoteContent {
     }
 
     public func exportPDF(to url: URL) throws {
-        lock.lock(); defer { lock.unlock() }
-        var first = CGRect(origin: .zero, size: exportSize(slot: order.first ?? 0))
-        guard let context = CGContext(url as CFURL, mediaBox: &first, [kCGPDFContextTitle as String: note.name] as CFDictionary) else {
+        try exportPDF(to: url, beforeRender: { _ in })
+    }
+
+    func exportPDF(to url: URL, beforeRender: (Int) throws -> Void) throws {
+        try Task.checkCancellation()
+        let snapshot = try exportSnapshot()
+        var first = CGRect(origin: .zero, size: snapshot.exportSize(slot: snapshot.order.first ?? 0))
+        guard let context = CGContext(url as CFURL, mediaBox: &first, [kCGPDFContextTitle as String: snapshot.note.name] as CFDictionary) else {
             throw BackupFormatError.damagedNote("PDF 파일을 만들지 못했어요.")
         }
-        for slot in order {
-            var box = CGRect(origin: .zero, size: exportSize(slot: slot))
+        var complete = false
+        defer {
+            context.closePDF()
+            if !complete { try? FileManager.default.removeItem(at: url) }
+        }
+        for slot in snapshot.order {
+            try Task.checkCancellation()
+            try beforeRender(slot)
+            try Task.checkCancellation()
+            var box = CGRect(origin: .zero, size: snapshot.exportSize(slot: slot))
             let info = [kCGPDFContextMediaBox as String: Data(bytes: &box, count: MemoryLayout<CGRect>.size)] as CFDictionary
             context.beginPDFPage(info)
             context.translateBy(x: 0, y: box.height)
             context.scaleBy(x: 1, y: -1)
-            draw(slot: slot, in: context, rect: box)
+            snapshot.draw(slot: slot, in: context, rect: box)
             context.endPDFPage()
         }
-        context.closePDF()
+        try Task.checkCancellation()
+        complete = true
     }
 }

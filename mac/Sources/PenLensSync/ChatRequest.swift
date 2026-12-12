@@ -8,20 +8,12 @@ import PDFKit
 struct ChatPDF: Sendable {
     let data: Data
     let digest: String
-    static func limit(_ provider: ChatProvider) -> Int { (provider == .claude ? 20 : 45) * 1024 * 1024 }
+    var selection: ChatPDFSelection? = nil
+    static func limit(_ provider: ChatProvider) -> Int { provider == .claude ? 80_000_000 : 45 * 1024 * 1024 }
     static let pageLimit = 600
     static func load(_ url: URL, provider: ChatProvider) throws -> (ChatPDF?, String?) {
-        guard url.isFileURL else { throw ChatProblem("노트 PDF 파일을 확인해 주세요.") }
-        var refreshed = url
-        refreshed.removeAllCachedResourceValues()
-        let size = try refreshed.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-        let limit = limit(provider)
-        if size > limit { return (nil, "노트 PDF가 \(limit / (1024 * 1024))MB를 넘어 PDF 없이 보냈어요.") }
-        guard size > 0, let document = PDFDocument(url: url) else { throw ChatProblem("노트 PDF를 읽지 못했어요.") }
-        if document.pageCount > pageLimit { return (nil, "노트가 \(pageLimit)쪽을 넘어 PDF 없이 보냈어요.") }
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        if data.count > limit { return (nil, "노트 PDF가 \(limit / (1024 * 1024))MB를 넘어 PDF 없이 보냈어요.") }
-        return (ChatPDF(data: data, digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()), nil)
+        let result = try prepare(url, provider: provider)
+        return (result.pdf, result.notice)
     }
 }
 
@@ -68,10 +60,8 @@ enum ChatRequestBuilder {
         }
         if !files.isEmpty && provider == .compatible { throw ChatProblem("이 연결은 PDF를 받지 않아요. 첨부한 PDF를 빼거나 다른 AI를 골라 주세요.") }
         let keeping = keep && provider == .openAI
-        let server = keeping ? conversation : nil
-        let chain = (server == nil ? previous : nil).flatMap { keeping && $0.chatMatches("[A-Za-z0-9_-]{1,200}") ? $0 : nil }
-        let old = chain == nil && !(server != nil && conversationHasHistory) ? history : []
-        let document = chain == nil && !(server != nil && pdfUnchanged) ? pdf : nil
+        let old = history
+        let document = pdf
         if let document, document.data.isEmpty || document.data.count > ChatPDF.limit(provider) { throw ChatProblem("노트 PDF가 너무 커서 보낼 수 없어요.") }
         if files.contains(where: { $0.data.isEmpty }) || files.reduce(document?.data.count ?? 0, { $0 + $1.data.count }) > ChatPDF.limit(provider) {
             throw ChatProblem("첨부한 PDF가 너무 커서 보낼 수 없어요. 노트 PDF와 합쳐 \(ChatPDF.limit(provider) / (1024 * 1024))MB까지 보낼 수 있어요.")
@@ -86,7 +76,7 @@ enum ChatRequestBuilder {
         let chosen = effort.flatMap { efforts.contains($0) ? $0 : nil }
         let budget = ChatCapabilities.outputBudget(provider, efforts, chosen, metadata)
         let extra = (memos.chatBlank ? [] : [memos]) + (tutorDirections.map { ["Directions for this question:\n" + $0] } ?? []) + (web ? [ChatInstructions.web.trimmingCharacters(in: .whitespacesAndNewlines)] : [])
-        let pdfNote = cache ? ChatInstructions.pdf : ChatInstructions.pdfNow
+        let pdfNote = pdf?.selection?.contextLine ?? (cache ? ChatInstructions.pdf : ChatInstructions.pdfNow)
         func turnText(_ q: String, _ c: String?) -> String {
             q + (c.flatMap { $0.chatBlank ? nil : "\n\nOCR reference (may contain errors):\n" + $0.chatPrefix(8000) } ?? "")
         }
@@ -110,8 +100,8 @@ enum ChatRequestBuilder {
                 input.append(["role": "user", "content": [text(turnText(turn.question, turn.context))]])
                 input.append(["type": "message", "role": "assistant", "content": [["type": "output_text", "text": turn.answer]]])
             }
-            var parts: [[String: Any]] = [text(turnText(question, server != nil && materialUnchanged ? nil : context) + attachedText)] + extra.map(text)
-            for picture in ((server != nil && materialUnchanged ? nil : imageJPEG).map { [$0] } ?? []) + pictures {
+            var parts: [[String: Any]] = [text(turnText(question, context) + attachedText)] + extra.map(text)
+            for picture in (imageJPEG.map { [$0] } ?? []) + pictures {
                 parts.append(["type": "input_image", "image_url": "data:image/jpeg;base64," + picture, "detail": "auto"])
             }
             for file in files {
@@ -124,8 +114,6 @@ enum ChatRequestBuilder {
                 input[0]["content"] = first
             }
             var body: [String: Any] = ["model": model, "store": keeping, "instructions": instruction, "input": input]
-            if let server { body["conversation"] = server }
-            if let chain { body["previous_response_id"] = chain }
             if cache, let cacheKey { body["prompt_cache_key"] = cacheKey }
             if provider == .chatGPT { body["stream"] = true } else { body["max_output_tokens"] = budget }
             if let chosen { body["reasoning"] = ["effort": chosen] }

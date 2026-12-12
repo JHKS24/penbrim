@@ -78,11 +78,11 @@ class NoteRecordings(context: Context) {
         } finally { RecordingSessions.release(raw, owner) }
     }
 
-    internal fun recover(noteId: String) = synchronized(lock) {
+    internal fun recover(noteId: String, installed: Boolean = false) = synchronized(lock) {
         checkId(noteId)
         if (File(attachments(noteId), RecordingDeletions.NAME).exists() ||
             File(context.filesDir, "recording-deletions/$noteId").listFiles().orEmpty().isNotEmpty() ||
-            File(context.filesDir, "recording-imports/$noteId").listFiles().orEmpty().isNotEmpty()) load(noteId)
+            File(context.filesDir, "recording-imports/$noteId").listFiles().orEmpty().isNotEmpty()) load(noteId, installed)
         Unit
     }
     internal fun mergeDeletions(noteId: String, incoming: Set<String>) = synchronized(lock) {
@@ -149,8 +149,8 @@ class NoteRecordings(context: Context) {
         name
     }
 
-    private fun load(id: String): RecordingNames.Index {
-        if (File(context.filesDir, "drive-only/$id.json").exists()) throw IOException("Drive에만 둔 노트를 먼저 받아 주세요.")
+    private fun load(id: String, installed: Boolean = false): RecordingNames.Index {
+        if (!installed && File(context.filesDir, "drive-only/$id.json").exists()) throw IOException("Drive에만 둔 노트를 먼저 받아 주세요.")
         val pending = File(context.filesDir, "recording-deletions/$id").listFiles().orEmpty().filter { it.name.matches(Regex("[0-9]{10,19}[.]json")) }
         for (journal in pending) {
             val row = RecordingNames.parse(RecordingNames.read(journal)).recordings.single()

@@ -40,6 +40,19 @@ internal object TutorFake {
         "<text x=\"222\" y=\"114\" font-size=\"13\" text-anchor=\"end\" fill=\"#4D5361\">x</text>" +
         "<text x=\"24\" y=\"30\" font-size=\"13\" fill=\"#4D5361\">y = x\u00B2</text></svg>\n```"
 
+    fun chat(request: kr.penlens.provider.ChatRequest): kr.penlens.provider.ChatAnswer {
+        val along = request.pictures.size + request.files.size + request.texts.size
+        val text = "시험 답이에요. 질문: " + request.question.take(40) + "\n\n함께 온 첨부 " + along + "개를 받았어요." +
+            "\n\n에너지는 \$E = mc^2\$ 이고 가격은 \\\$5 예요.\n\$\$\n\\frac{d^2x}{dt^2} + \\omega^2 x = 0\n\$\$\n" +
+            "| 물질 | \$c_p\$ | 비고 |\n|---|:-:|--:|\n| 물 | 4.18 | 액체 |\n| 공기 | \$1.005\$ | 기체 |"
+        for (piece in pieces(text, 6)) {
+            if (request.stop?.isDone == true) break
+            Thread.sleep(120)
+            request.onPartial?.invoke(piece)
+        }
+        return kr.penlens.provider.ChatAnswer(listOf(text), null)
+    }
+
     fun pieces(text: String, size: Int = 14): List<String> =
         (size until text.length step size).map { text.substring(0, it) } + text
 }

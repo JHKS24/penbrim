@@ -101,6 +101,8 @@
     <string name="memo2_title_hint">"제목"</string>
     <string name="memo2_title">"메모지 제목"</string>
     <string name="memo2_collapse">"메모지 접기"</string>
+    <string name="chat_delete_failed">지우지 못했어요. 잠시 뒤 다시 해 주세요.</string>
+    <string name="memo2_edit">"메모지 고치기"</string>
     <string name="memo2_body_hint">"메모를 쓰세요"</string>
     <string name="memo2_body">"메모지 내용"</string>
     <string name="memo2_color_named">"메모지 색 %1$s"</string>
@@ -138,4 +140,8 @@
     <string name="memo2_put">"메모지로 붙이기"</string>
     <string name="memo2_put_on_page">"이 쪽에 메모지로 넣기"</string>
     <string name="memo2_ai_answer">"AI 답"</string>
+    <string name="ai_turn_picture_desc">"함께 보낸 사진 %1$s"</string>
+    <string name="ai_turn_file_desc">"함께 보낸 파일 %1$s"</string>
+    <string name="ai_turn_file_missing">"이 첨부는 아직 이 기기에 없어요. 동기화가 끝나면 열 수 있어요."</string>
+    <string name="ai_turn_open_elsewhere">"다른 앱으로 열기"</string>
 </resources>

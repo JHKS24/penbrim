@@ -179,6 +179,13 @@
 "edit.green" = "초록";
 "edit.handwriting" = "필기";
 "edit.insert_photo" = "사진 넣기";
+"edit.lock" = "잠그기";
+"edit.unlock" = "잠금 풀기";
+"edit.locked" = "잠긴 항목이에요. 잠금을 풀면 옮기거나 지울 수 있어요.";
+"edit.locked_done" = "잠갔어요. 이제 옮기거나 크기를 바꾸거나 지울 수 없어요.";
+"edit.unlocked_done" = "잠금을 풀었어요.";
+"edit.lock_failed" = "잠금을 저장하지 못했어요.";
+"edit.resize" = "크기 바꾸기";
 "edit.move" = "옮기기";
 "edit.move_photo" = "사진 옮기기";
 "edit.pages_added_unreadable_files_skipped" = "%@쪽을 추가했어요. 읽지 못한 %@개는 넣지 않았어요.";

@@ -399,8 +399,16 @@ struct LibraryScreen: View {
                 }
                 .buttonStyle(PressStyle(radius: 32))
                 .keyboardShortcut("n")
-                .help(uiText("library.new_note_n"))
+                .help(uiText("library.new_note_n") + "\n" + uiText("오른쪽 클릭이나 ⇧⌘N으로 용지와 넘기는 방향을 골라 만들어요."))
                 .accessibilityLabel(uiText("library.new_note"))
+                .accessibilityAction(named: uiText("새 노트 스타일")) { flows.newNoteStyled() }
+                .contextMenu {
+                    Button(uiText("library.new_note")) { flows.newNote() }
+                    Button(uiText("새 노트 스타일")) { flows.newNoteStyled() }
+                }
+                .background {
+                    Button("") { flows.newNoteStyled() }.keyboardShortcut("n", modifiers: [.command, .shift]).hidden()
+                }
                 .padding(.trailing, 28).padding(.bottom, 28)
             }
         }

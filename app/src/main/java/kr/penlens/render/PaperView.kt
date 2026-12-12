@@ -369,6 +369,8 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     private fun activeInk(): List<Stroke> = moveRest ?: remaining ?: editor.strokes
 
+    private fun selectedInkNow(): List<Stroke> = (if (lassoBase != null) remaining else null) ?: editor.strokes
+
     fun pageChanged(slot: Int = editor.notebook.page) {
         clearSelection(notify = false)
         pages[slot]?.let { st ->
@@ -612,8 +614,11 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     private fun drawPageContent(c: Canvas, st: PageState, rect: RectF, units: Boolean, ink: List<Stroke> = st.ink,
                                 screen: Boolean = true) {
-        val shown = (if (st.slot == editor.notebook.page) liveImages else null) ?: st.images
-        val all = (if (st.slot == editor.notebook.page) liveText else null) ?: st.text
+        val carrying = st.slot == editor.notebook.page && carrying()
+        val shown = ((if (st.slot == editor.notebook.page) liveImages else null) ?: st.images)
+            .let { list -> if (carrying) list.filter { it.id !in imageSelection } else list }
+        val all = ((if (st.slot == editor.notebook.page) liveText else null) ?: st.text)
+            .let { list -> if (carrying) list.filter { it.id !in boxSelection } else list }
         val text = hiddenText?.let { id -> all.filter { it.id != id } } ?: all
         val lightCopy = if (!screen && st.dark) st.bitmap?.let { NoteColors.darkCopy(it) } else null
         val pdf = if (screen) st.bitmap else lightCopy ?: st.bitmap
@@ -915,17 +920,17 @@ internal class PaperView(context: Context, private val editor: Editor, private v
             canvas.translate(r.left, r.top)
             val s = r.width() / StrokeRenderer.UNIT
             canvas.scale(s, s)
-            StrokeRenderer.paint(paint, stroke, shape, darkInk)
-            canvas.drawPath(shape.path, paint)
+            StrokeRenderer.drawStroke(canvas, paint, stroke, shape, darkInk)
             canvas.restore()
             paint.reset(); paint.isAntiAlias = true
         }
+        if (carrying()) drawCarried(canvas, r)
         moveShapes?.takeIf { lassoMode == LassoMode.MOVE }?.let { shapes ->
             canvas.save()
             canvas.translate(r.left + moveDx * r.width(), r.top + moveDy * r.height())
             val s = r.width() / StrokeRenderer.UNIT
             canvas.scale(s, s)
-            for ((stroke, shape) in shapes) { StrokeRenderer.paint(paint, stroke, shape, darkInk); canvas.drawPath(shape.path, paint) }
+            for ((stroke, shape) in shapes) StrokeRenderer.drawStroke(canvas, paint, stroke, shape, darkInk)
             canvas.restore()
             paint.reset(); paint.isAntiAlias = true
         }
@@ -1224,6 +1229,8 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         origin = null; drawing = null; predicted = emptyList(); remaining = null; brushAtDown = null
         erasePrevious = null; lassoPath = null; lassoMode = LassoMode.NONE; lassoBase = null
         moveShapes = null; moveRest = null; removeCallbacks(edgeRoll); rollSince = 0L
+        if (liveImages != null || liveText != null) { liveImages = null; liveText = null; pages[editor.notebook.page]?.dirty = true; dryDirty = true }
+        imageBase = null; textBase = null; rotation = 0f
         activePointer = -1; activePen = false; panning = false; pinching = false; handle = -1; lensFocus = null
         correction = null; holdPoint = null; removeCallbacks(holdCheck)
         parent?.requestDisallowInterceptTouchEvent(false)
@@ -1572,7 +1579,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
     override fun performClick(): Boolean = super.performClick()
 
     private fun startDrawing(tool: Tool, point: Point) {
-        brushAtDown = InkSettings.Preset(tool, editor.color, editor.thickness, editor.brush, editor.opacity)
+        brushAtDown = InkSettings.Preset(tool, editor.color, editor.thickness, editor.brush, editor.opacity, editor.gradient)
         strokeAt = source.recordingClock()
         smoothing = input.stabilization
         drawing = mutableListOf(point)
@@ -1582,12 +1589,14 @@ internal class PaperView(context: Context, private val editor: Editor, private v
     private var smoothing = 1
 
     private fun currentStroke(points: List<Point>): Stroke {
-        val b = brushAtDown ?: InkSettings.Preset(editor.tool, editor.color, editor.thickness, editor.brush, editor.opacity)
+        val b = brushAtDown ?: InkSettings.Preset(editor.tool, editor.color, editor.thickness, editor.brush, editor.opacity, editor.gradient)
         val line = correction ?: if (b.tool == Tool.HIGHLIGHTER && input.straightHighlighter && points.size > 1) straight(points)
             else null
-        return Stroke(b.tool, StrokeRenderer.colorFor(b.tool, b.color, b.opacity), StrokeRenderer.widthFor(b.tool, b.thickness),
+        val gradient = if (b.tool == Tool.PEN) b.gradient else 0
+        val color = if (gradient != 0) kr.penlens.domain.InkGradients.first(gradient) else b.color
+        return Stroke(b.tool, StrokeRenderer.colorFor(b.tool, color, b.opacity), StrokeRenderer.widthFor(b.tool, b.thickness),
             line ?: stabilize(points, smoothing),
-            if (b.tool == Tool.HIGHLIGHTER) kr.penlens.domain.Brush.BALLPOINT else b.brush, strokeAt)
+            if (b.tool == Tool.HIGHLIGHTER) kr.penlens.domain.Brush.BALLPOINT else b.brush, strokeAt, gradient)
     }
 
     private fun straight(points: List<Point>): List<Point> {
@@ -1944,7 +1953,9 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         liveImages = null; imageBase = null; liveText = null; textBase = null; remaining = null; moveShapes = null; moveRest = null
         pendingFocus = -1
         pages[from]?.let { it.images = keptImages; it.text = keptText; it.dirty = true }
+        val carriedBitmaps = pages[from]?.bitmaps.orEmpty().filterKeys { id -> c.images.any { it.second.id == id } }
         pages[to]?.let { st ->
+            st.bitmaps = st.bitmaps + carriedBitmaps
             st.images = st.images.filter { i -> c.images.none { it.second.id == i.id } } + c.images.map { it.second }
             st.text = st.text.filter { x -> c.boxes.none { it.second.id == x.id } } + c.boxes.map { it.second }
             st.dirty = true
@@ -1961,6 +1972,23 @@ internal class PaperView(context: Context, private val editor: Editor, private v
     }
 
     private fun currentImages(): List<PageImage> = liveImages ?: pages[editor.notebook.page]?.images.orEmpty()
+
+    private fun carrying() = lassoMode == LassoMode.MOVE && moveShapes != null && (imageSelection.isNotEmpty() || boxSelection.isNotEmpty())
+
+    private fun drawCarried(canvas: Canvas, r: RectF) {
+        val st = pages[editor.notebook.page] ?: return
+        val ox = moveDx * r.width(); val oy = moveDy * r.height()
+        paint.reset(); paint.isAntiAlias = true; paint.isFilterBitmap = true
+        for (img in imageBase.orEmpty()) {
+            if (img.id !in imageSelection) continue
+            val bitmap = st.bitmaps[img.id]?.takeUnless { it.isRecycled } ?: continue
+            canvas.drawBitmap(bitmap, null, RectF(r.left + img.bounds.left * r.width() + ox, r.top + img.bounds.top * r.height() + oy,
+                r.left + img.bounds.right * r.width() + ox, r.top + img.bounds.bottom * r.height() + oy), paint)
+        }
+        val boxes = textBase.orEmpty().filter { it.id in boxSelection }
+        if (boxes.isNotEmpty()) typedPainter.draw(canvas, RectF(r).apply { offset(ox, oy) }, boxes, darkInk)
+        paint.reset(); paint.isAntiAlias = true
+    }
     private fun currentText(): List<TypedBlock> = liveText ?: pages[editor.notebook.page]?.text.orEmpty()
 
     private fun boxAt(p: Point): TypedBlock? = currentText().lastOrNull { b ->
@@ -1979,9 +2007,38 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     val hasSelection get() = (selection.isNotEmpty() || imageSelection.isNotEmpty() || boxSelection.isNotEmpty()) &&
         selectionSlot == editor.notebook.page
+
+    var lockedIds: Set<String> = emptySet()
+        set(value) {
+            if (field == value) return
+            field = value
+            if (hasSelection && !selectionLocked && (imageSelection.any { it in value } || boxSelection.any { it in value })) {
+                imageSelection = imageSelection - value; boxSelection = boxSelection - value
+                if (selection.isEmpty() && imageSelection.isEmpty() && boxSelection.isEmpty()) selectionSlot = -1
+                source.selectionChanged()
+            }
+            invalidate()
+        }
+
+    val selectionLocked get() = hasSelection && selection.isEmpty() && (imageSelection.isNotEmpty() || boxSelection.isNotEmpty()) &&
+        imageSelection.all { it in lockedIds } && boxSelection.all { it in lockedIds }
+
+    val selectedObjectIds: Set<String> get() = if (hasSelection) imageSelection + boxSelection else emptySet()
+
+    fun selectObject(slot: Int, id: String) {
+        if (slot != editor.notebook.page) return
+        val image = currentImages().any { it.id == id }
+        val box = !image && currentText().any { it.id == id && it.role == TextRole.BOX }
+        if (!image && !box) return
+        selection = emptySet(); noteSelection = emptySet()
+        imageSelection = if (image) setOf(id) else emptySet(); boxSelection = if (box) setOf(id) else emptySet()
+        selectionSlot = slot
+        invalidate(); source.selectionChanged()
+    }
     val hasBoxSelection get() = boxSelection.isNotEmpty() && selectionSlot == editor.notebook.page
     fun selectedBoxes(): List<TypedBlock> = if (!hasBoxSelection) emptyList() else currentText().filter { it.id in boxSelection }
     fun selectedImages(): List<PageImage> = if (!hasSelection) emptyList() else currentImages().filter { it.id in imageSelection }
+    fun pageImageCount(): Int = currentImages().size
     val hasInkSelection get() = selection.isNotEmpty() && selectionSlot == editor.notebook.page
 
     fun selectedStrokes(): List<Stroke> = if (!hasSelection) emptyList() else editor.strokes.filterIndexed { i, _ -> i in selection }
@@ -2009,7 +2066,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     fun selectionOnScreen(): RectF? {
         if (!hasSelection) return null
-        val area = selectionBounds(activeInk()) ?: return null
+        val area = selectionBounds(selectedInkNow()) ?: return null
         val page = rectOf(editor.notebook.page) ?: return null
         return RectF(page.left + area.left * page.width(), page.top + area.top * page.height(),
             page.left + area.right * page.width(), page.top + area.bottom * page.height())
@@ -2027,8 +2084,8 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     fun selectAll() {
         selection = editor.strokes.indices.toSet(); selectionSlot = editor.notebook.page
-        imageSelection = currentImages().map { it.id }.toSet()
-        boxSelection = currentText().filter { it.role == TextRole.BOX }.map { it.id }.toSet()
+        imageSelection = currentImages().filter { it.id !in lockedIds }.map { it.id }.toSet()
+        boxSelection = currentText().filter { it.role == TextRole.BOX && it.id !in lockedIds }.map { it.id }.toSet()
         invalidate(); source.selectionChanged()
     }
 
@@ -2043,6 +2100,10 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     fun deleteSelection(): Boolean {
         if (!hasSelection) return false
+        if (imageSelection.any { it in lockedIds } || boxSelection.any { it in lockedIds }) {
+            imageSelection = imageSelection - lockedIds; boxSelection = boxSelection - lockedIds
+            if (!hasSelection) { clearSelection(); return false }
+        }
         val ids = imageSelection
         if (ids.isNotEmpty()) {
             val slot = editor.notebook.page
@@ -2136,6 +2197,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
     }
 
     private fun grabAt(x: Float, y: Float): LassoMode {
+        if (selectionLocked) return LassoMode.DRAW
         val onScreen = selectionOnScreen()?.apply { inset(-dp(8f), -dp(8f)) } ?: return LassoMode.DRAW
         val corners = listOf(onScreen.left to onScreen.top, onScreen.right to onScreen.top, onScreen.right to onScreen.bottom, onScreen.left to onScreen.bottom)
         val corner = corners.indexOfFirst { (cx, cy) -> hypot(x - cx, y - cy) < dp(24f) }
@@ -2196,7 +2258,9 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                     liveText = blocks.map { b ->
                         if (b.id !in boxSelection) b else {
                             val mx = (b.bounds.left + b.bounds.right) / 2 - cx; val my = ((b.bounds.top + b.bounds.bottom) / 2 - cy) / aspect
-                            shifted(b, cx + mx * c - my * sn - (cx + mx), cy + (mx * sn + my * c) * aspect - (cy + my * aspect))
+                            val moved = shifted(b, cx + mx * c - my * sn - (cx + mx), cy + (mx * sn + my * c) * aspect - (cy + my * aspect))
+                            val mb = moved.bounds
+                            shifted(moved, within(0f, -mb.left, 1f - mb.right), within(0f, -mb.top, 1f - mb.bottom))
                         }
                     }
                 }
@@ -2212,20 +2276,21 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                 }
                 if (boxSelection.isNotEmpty()) textBase?.let { blocks ->
                     liveText = blocks.map { if (it.id !in boxSelection) it else shifted(it, dx, dy) }
-                    pages[editor.notebook.page]?.dirty = true
                 }
                 if (moveShapes == null) {
                     val aspect = aspectOf(editor.notebook.page)
                     moveShapes = base.filterIndexed { i, _ -> i in selection }.map { it to StrokeRenderer.build(it, aspect) }
                     val rest = base.filterIndexed { i, _ -> i !in selection }
                     moveRest = rest
-                    pages[editor.notebook.page]?.let { setInk(it, rest) }
+                    pages[editor.notebook.page]?.let { st ->
+                        setInk(st, rest)
+                        if (imageSelection.isNotEmpty() || boxSelection.isNotEmpty()) st.dirty = true
+                    }
                 }
-                if (imageSelection.isNotEmpty()) pages[editor.notebook.page]?.dirty = true
                 dryDirty = true
             }
             LassoMode.SCALE -> lassoBase?.let { base ->
-                val box = selectionBounds(base, selection, imageBase.orEmpty(), boxes = textBase.orEmpty()) ?: return
+                val box = selectionBounds(base, selection, imageBase.orEmpty(), boxes = textBase.orEmpty(), clamp = false) ?: return
                 val fx0 = if (scaleCorner == 1 || scaleCorner == 2) box.left else box.right
                 val fy0 = if (scaleCorner >= 2) box.top else box.bottom
                 fun factor(now: Float, start: Float, fixed: Float): Float {
@@ -2233,7 +2298,15 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                     return if (kotlin.math.abs(d) < .002f) 1f else ((now - fixed) / d).coerceIn(.1f, 8f)
                 }
                 val sx = factor(p.x, anchor.x, fx0); val sy = factor(p.y, anchor.y, fy0)
-                val k = if (input.keepRatio) min(sx, sy) else 0f
+                val boxesOnly = selection.isEmpty() && imageSelection.isEmpty()
+                val uniform = !boxesOnly && (input.keepRatio || selection.isEmpty())
+                val k = if (!uniform) 0f else {
+                    val aspect = aspectOf(editor.notebook.page)
+                    val vx = anchor.x - fx0; val vy = (anchor.y - fy0) / aspect
+                    val wx = p.x - fx0; val wy = (p.y - fy0) / aspect
+                    val len = vx * vx + vy * vy
+                    if (len < 1e-6f) 1f else ((wx * vx + wy * vy) / len).coerceIn(.1f, 8f)
+                }
                 val fx = if (k > 0f) k else sx; val fy = if (k > 0f) k else sy
                 remaining = base.mapIndexed { i, s ->
                     if (i !in selection) s else s.copy(width = s.width * kotlin.math.sqrt(fx * fy), points = s.points.map { q ->
@@ -2241,19 +2314,21 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                     })
                 }
                 imageBase?.let { imgs ->
-                    val ix = if (selection.isEmpty()) min(fx, fy) else fx; val iy = if (selection.isEmpty()) min(fx, fy) else fy
                     liveImages = imgs.map { if (it.id !in imageSelection) it else {
-                        val a = fx0 + (it.bounds.left - fx0) * ix; val b = fx0 + (it.bounds.right - fx0) * ix
-                        val c = fy0 + (it.bounds.top - fy0) * iy; val d = fy0 + (it.bounds.bottom - fy0) * iy
-                        it.copy(bounds = Region(min(a, b), min(c, d), max(a, b), max(c, d)))
+                        val a = fx0 + (it.bounds.left - fx0) * fx; val b = fx0 + (it.bounds.right - fx0) * fx
+                        val c = fy0 + (it.bounds.top - fy0) * fy; val d = fy0 + (it.bounds.bottom - fy0) * fy
+                        it.copy(bounds = kr.penlens.storage.PageImages.clamp(Region(min(a, b), min(c, d), max(a, b), max(c, d))))
                     } }
                 }
                 if (boxSelection.isNotEmpty()) textBase?.let { blocks ->
+                    val logicalH = TypedBlockPainter.logicalHeight(aspectOf(editor.notebook.page)) ?: 1414f
                     liveText = blocks.map { b -> if (b.id !in boxSelection) b else {
                         val a = fx0 + (b.bounds.left - fx0) * fx; val bb = fx0 + (b.bounds.right - fx0) * fx
                         val c = fy0 + (b.bounds.top - fy0) * fy; val d = fy0 + (b.bounds.bottom - fy0) * fy
                         val left = min(a, bb).coerceIn(0f, .94f); val top = min(c, d).coerceIn(0f, .99f)
-                        b.copy(bounds = Region(left, top, max(max(a, bb), left + .06f).coerceAtMost(1f), max(max(c, d), top + .01f).coerceAtMost(1f)))
+                        val right = max(max(a, bb), left + .06f).coerceAtMost(1f)
+                        val textH = (TypedBlockPainter.height(b.text, b.rich, (right - left) * TypedBlockPainter.LOGICAL_W) + 1f) / logicalH
+                        b.copy(bounds = Region(left, top, right, max(max(c, d), top + max(.01f, textH)).coerceAtMost(1f)))
                     } }
                 }
                 pages[editor.notebook.page]?.let { setInk(it, remaining!!); if (imageSelection.isNotEmpty() || boxSelection.isNotEmpty()) it.dirty = true }; dryDirty = true
@@ -2272,13 +2347,13 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                 imageSelection = if (length < .015f) {
                     listOfNotNull(origin?.let(::imageAt)?.id).toSet()
                 } else currentImages().filter { img ->
-                    InkGeometry.inside(path, (img.bounds.left + img.bounds.right) / 2, (img.bounds.top + img.bounds.bottom) / 2)
+                    img.id !in lockedIds && InkGeometry.inside(path, (img.bounds.left + img.bounds.right) / 2, (img.bounds.top + img.bounds.bottom) / 2)
                 }.map { it.id }.toSet()
                 if (length < .015f && imageSelection.isNotEmpty()) selection = emptySet()
                 boxSelection = if (length < .015f) {
                     if (imageSelection.isEmpty()) listOfNotNull(origin?.let(::boxAt)?.id).toSet() else emptySet()
                 } else currentText().filter { b ->
-                    b.role == TextRole.BOX && InkGeometry.inside(path, (b.bounds.left + b.bounds.right) / 2, (b.bounds.top + b.bounds.bottom) / 2)
+                    b.role == TextRole.BOX && b.id !in lockedIds && InkGeometry.inside(path, (b.bounds.left + b.bounds.right) / 2, (b.bounds.top + b.bounds.bottom) / 2)
                 }.map { it.id }.toSet()
                 if (length < .015f && boxSelection.isNotEmpty()) selection = emptySet()
                 selectionSlot = if (selection.isEmpty() && imageSelection.isEmpty() && boxSelection.isEmpty()) -1 else editor.notebook.page
@@ -2303,12 +2378,14 @@ internal class PaperView(context: Context, private val editor: Editor, private v
                 if (inkMoved) editor.changeInk(next!!)
                 remaining = null
                 val moved = liveImages
+                val wasLive = moved != null || liveText != null
                 if (moved != null && moved != imageBase) {
                     pages[slot]?.let { it.images = moved; it.dirty = true }
                     source.imagesChanged(slot, moved, emptyList())
                 }
                 liveText?.let { if (it != textBase) commitBoxes(slot, it) }
                 liveImages = null; imageBase = null; liveText = null; textBase = null
+                if (wasLive) pages[slot]?.dirty = true
                 pageChanged()
                 selection = keep; imageSelection = keepImages; boxSelection = keepBoxes; noteSelection = keepNotes; selectionSlot = slot
                 if (inkMoved) source.inkEdited(slot)
@@ -2337,6 +2414,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     private fun settleMove(base: List<Stroke>?) {
         val slot = editor.notebook.page
+        val wasLive = liveImages != null || liveText != null
         val keep = selection
         val keepImages = imageSelection
         val keepBoxes = boxSelection; val keepNotes = noteSelection
@@ -2357,8 +2435,8 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         }
         val movedText = textBase?.map { if (it.id !in keepBoxes || (dx == 0f && dy == 0f)) it else shifted(it, dx, dy) }
         if (movedText != null && movedText != textBase) commitBoxes(slot, movedText)
-        else if (liveText != null) pages[slot]?.dirty = true
         liveImages = null; imageBase = null; liveText = null; textBase = null
+        if (wasLive) pages[slot]?.dirty = true
         pageChanged()
         selection = keep; imageSelection = keepImages; boxSelection = keepBoxes; noteSelection = keepNotes; selectionSlot = slot
         if (inkMoved) source.inkEdited(slot)
@@ -2392,7 +2470,7 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         if (path != null && path.size > 1) {
             val shape = lassoOutline
             shape.rewind()
-            shape.fillType = Path.FillType.EVEN_ODD
+            shape.fillType = Path.FillType.WINDING
             path.forEachIndexed { i, p ->
                 val x = page.left + p.x * page.width(); val y = page.top + p.y * page.height()
                 if (i == 0) shape.moveTo(x, y) else shape.lineTo(x, y)
@@ -2407,8 +2485,9 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         }
         if (!hasSelection) return
         val box = selectionOnScreen() ?: return
+        if (selectionLocked) { drawLockedFrame(canvas, box); return }
         if (selection.size <= GLOW_LIMIT) {
-            val ink = activeInk()
+            val ink = selectedInkNow()
             val bounds = RectF(box).apply { inset(-dp(12f), -dp(12f)) }
             val layer = canvas.saveLayerAlpha(bounds, 0x36)
             paint.reset(); paint.isAntiAlias = true
@@ -2467,6 +2546,27 @@ internal class PaperView(context: Context, private val editor: Editor, private v
         paint.style = Paint.Style.FILL
     }
 
+    private fun drawLockedFrame(canvas: Canvas, box: RectF) {
+        box.inset(-dp(6f), -dp(6f))
+        paint.reset(); paint.isAntiAlias = true
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1.4f); paint.color = accent
+        paint.pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(4f)), 0f)
+        canvas.drawRect(box, paint)
+        paint.pathEffect = null
+        val cx = box.right; val cy = box.top; val r = dp(13f)
+        paint.style = Paint.Style.FILL; paint.color = accent or 0xFF000000.toInt()
+        canvas.drawCircle(cx, cy, r, paint)
+        paint.color = Color.WHITE
+        val bw = dp(10f); val bh = dp(7.5f); val top = cy - dp(1.5f)
+        canvas.drawRoundRect(RectF(cx - bw / 2, top, cx + bw / 2, top + bh), dp(1.5f), dp(1.5f), paint)
+        paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(1.8f); paint.strokeCap = Paint.Cap.ROUND
+        val sr = dp(3.2f)
+        canvas.drawArc(RectF(cx - sr, top - sr * 1.9f, cx + sr, top + sr * .1f), 180f, 180f, false, paint)
+        canvas.drawLine(cx - sr, top - sr * .9f, cx - sr, top, paint)
+        canvas.drawLine(cx + sr, top - sr * .9f, cx + sr, top, paint)
+        paint.reset(); paint.isAntiAlias = true
+    }
+
     private var rotation = 0f
 
     private val tileTask = Runnable { requestTiles() }
@@ -2504,6 +2604,18 @@ internal class PaperView(context: Context, private val editor: Editor, private v
 
     internal fun canInsertText(area: Region, value: String) =
         TypedBlockPainter.fits(1450f, 1450f / inkPageAspect(), area, value)
+
+    fun selectionPicture(): Bitmap? {
+        if (!hasSelection || selectionSlot != editor.notebook.page) return null
+        val slot = editor.notebook.page
+        val area = selectionBounds(clamp = true) ?: return null
+        val span = (area.right - area.left).coerceAtLeast(.01f)
+        val bitmaps = pages[slot]?.bitmaps.orEmpty()
+        val page = PagePainter.Page(aspectOf(slot), null, null,
+            currentText().filter { it.id in boxSelection }, editor.strokes.filterIndexed { i, _ -> i in selection }, false,
+            currentImages().filter { it.id in imageSelection }.mapNotNull { img -> bitmaps[img.id]?.let { img.bounds to it } }, Color.WHITE)
+        return PagePainter.image(page, area, (1600 / span).toInt().coerceIn(1450, 6400))
+    }
 
     fun crop(area: Region, includeTyped: Boolean = true, slot: Int = editor.notebook.page, includeInk: Boolean = true): Bitmap {
         val st = pages[slot]

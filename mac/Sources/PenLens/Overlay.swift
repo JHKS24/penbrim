@@ -314,6 +314,7 @@ struct DialogCard: View {
                 }
             }
             .frame(width: min(spec.width, window.width - 20), alignment: .leading)
+            .frame(maxHeight: max(200, window.height - 24))
             .background(RoundedRectangle(cornerRadius: 26).fill(Pal.paper))
             .clipShape(RoundedRectangle(cornerRadius: 26))
             .shadow(color: .black.opacity(0.16), radius: 10, y: 4)

@@ -1,5 +1,6 @@
 package kr.penlens.sync
 
+import kr.penlens.context.ConversationFiles
 import kr.penlens.context.ConversationWire
 import org.json.JSONObject
 
@@ -12,9 +13,10 @@ internal object DeltaChats {
         val key = key(kind, id)
         val value = canonical(body)
     }
-    data class Merged(val blob: DeltaMerge.Blob?, val versions: Map<String, DeltaClock>)
+    data class Merged(val blob: DeltaMerge.Blob?, val versions: Map<String, DeltaClock>, val discarded: Set<Entity> = emptySet())
 
     fun isKey(key: String) = key == CONTAINER || key.startsWith(PREFIX)
+    fun isAttachment(path: String) = path.startsWith("attach/penlens-ai-file-") && ConversationFiles.owner(path.substringAfter('/')) != null
     private fun key(kind: String, id: String) = PREFIX + kind + "-" + DeltaFormat.hash(id.toByteArray())
     private fun table(kind: String) = kind + "s"
 
@@ -27,7 +29,7 @@ internal object DeltaChats {
         }
         append('"')
     }
-    private fun canonical(row: JSONObject) = row.keys().asSequence().toList().sortedWith(DeltaFormat.utf8Order).joinToString(",", "{", "}") { field ->
+    fun canonical(row: JSONObject) = row.keys().asSequence().toList().sortedWith(DeltaFormat.utf8Order).joinToString(",", "{", "}") { field ->
         val value = when (val v = row.get(field)) {
             is String -> quoted(v)
             is Number, is Boolean -> v.toString()
@@ -74,9 +76,12 @@ internal object DeltaChats {
         for (kind in kinds) output.put(table(kind), JSONObject())
         val threads = entries.values.filter { it.kind == "thread" }.mapTo(mutableSetOf()) { it.id }
         val kept = mutableMapOf<String, String>()
+        val discarded = mutableSetOf<Entity>()
         for ((k, e) in entries) {
             if (e.kind == "turn" && e.body.getString("thread") !in threads) {
                 val threadKey = key("thread", e.body.getString("thread"))
+                if (e.body.has("att") && e.body.optString("status") != "pending" &&
+                    groups.any { it[threadKey]?.value == "deleted" }) discarded += e
                 versions[k] = DeltaFormat.join(listOf(versions.getValue(k), versions[threadKey].orEmpty()))
             } else {
                 kept[k] = e.value
@@ -85,6 +90,6 @@ internal object DeltaChats {
         }
         val prior = images.filter { PATH in it.files && it.chats.mapValues { e -> e.value.value } == kept }
             .map { it.files.getValue(PATH) }.minByOrNull { it.sha256 }
-        return Merged(if (prior != null) DeltaMerge.Blob(ref=prior) else DeltaMerge.Blob(bytes=DeltaFormat.canonical(output)), versions)
+        return Merged(if (prior != null) DeltaMerge.Blob(ref=prior) else DeltaMerge.Blob(bytes=DeltaFormat.canonical(output)), versions, discarded)
     }
 }

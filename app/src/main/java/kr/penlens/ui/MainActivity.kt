@@ -1012,9 +1012,13 @@ open class MainActivity : Activity() {
             val settings = kr.penlens.input.InkSettings(this@MainActivity)
             val current = kr.penlens.render.PaperTemplate.entries.firstOrNull { it.name == settings.newNoteTemplate }
                 ?: kr.penlens.render.PaperTemplate.DEFAULT
-            templateDialog(ui, this@MainActivity.getString(R.string.label_new_note_style), current, PaperSize.PORTRAIT.aspect, false, this@MainActivity.getString(R.string.label_create_note)) { picked, same ->
-                if (same) settings.newNoteTemplate = picked.name
-                createNote(picked)
+            templateDialog(ui, this@MainActivity.getString(R.string.label_new_note_style), current, PaperSize.PORTRAIT.aspect, false,
+                this@MainActivity.getString(R.string.label_create_note), startShape = newNoteShape(settings)) { picked, same, shape ->
+                if (same) {
+                    settings.newNoteTemplate = picked.name
+                    shape?.let { settings.newNoteSize = it.size.name; settings.newNoteLayout = it.layout.name }
+                }
+                createNote(picked, shape)
             }
         }
         override fun importPdf() = picker(IMPORT, "application/pdf", multiple = true)
@@ -1183,14 +1187,27 @@ open class MainActivity : Activity() {
             }.setNegativeButton(this@MainActivity.getString(R.string.c_cancel), null).show()
     }
 
-    private fun createNote(template: kr.penlens.render.PaperTemplate? = null) {
+    private fun newNoteShape(settings: kr.penlens.input.InkSettings) = NewNoteShape(
+        PaperSize.entries.firstOrNull { it.name == settings.newNoteSize } ?: PaperSize.PORTRAIT,
+        kr.penlens.domain.NoteLayout.entries.firstOrNull { it.name == settings.newNoteLayout }
+            ?: if (settings.singlePage) kr.penlens.domain.NoteLayout.SINGLE else kr.penlens.domain.NoteLayout.CONTINUOUS)
+
+    private fun createNote(template: kr.penlens.render.PaperTemplate? = null, shape: NewNoteShape? = null) {
         val title = "노트 " + java.text.SimpleDateFormat("M월 d일 HH:mm", java.util.Locale.KOREA).format(java.util.Date())
         val note = library.newNote(title, folderFor(""))
-        runCatching { notePaper.saveSize(note, PaperSize.PORTRAIT) }
-        (template ?: kr.penlens.render.PaperTemplate.entries.firstOrNull { it.name == kr.penlens.input.InkSettings(this).newNoteTemplate })
+        val settings = kr.penlens.input.InkSettings(this)
+        val start = shape ?: newNoteShape(settings)
+        runCatching { notePaper.saveSize(note, start.size) }
+        if (shape != null || settings.newNoteLayout != null) runCatching { notePaper.saveLayout(note, start.layout) }
+        (template ?: kr.penlens.render.PaperTemplate.entries.firstOrNull { it.name == settings.newNoteTemplate })
             ?.takeIf { it != kr.penlens.render.PaperTemplate.DEFAULT }?.let { runCatching { notePaper.save(note, it) } }
         freshNote = note.id to note.name
         open(note)
+        val tips = getSharedPreferences("penlens_tips", MODE_PRIVATE)
+        if (shape == null && !tips.getBoolean("new-note-style", false)) {
+            tips.edit().putBoolean("new-note-style", true).apply()
+            toast(getString(R.string.tip_new_note_style))
+        }
     }
 
     private var freshNote: Pair<String, String>? = null
@@ -1697,7 +1714,7 @@ open class MainActivity : Activity() {
     private fun openSettings() { settings = true; render() }
     private fun closeSettings() { settings = false; render() }
 
-    private fun hasProvider(provider: Provider): Boolean = when (provider) {
+    private fun hasProvider(provider: Provider): Boolean = kr.penlens.tutor.TutorFake.on || when (provider) {
         Provider.CHATGPT -> oauthSession() != null
         Provider.COMPATIBLE -> kr.penlens.provider.OtherApis.all(credentials).isNotEmpty()
         else -> credentials.secret("api.${provider.name}") != null
@@ -1882,7 +1899,7 @@ open class MainActivity : Activity() {
     }
 
     private val modelChoice by lazy {
-        NoteChatPanel.ModelChoice(::modelName, ::modelLabel, ::reasoning, ModelApi::efforts,
+        NoteChatPanel.ModelChoice({ p -> modelName(p).ifEmpty { if (kr.penlens.tutor.TutorFake.on) "test" else "" } }, ::modelLabel, ::reasoning, ModelApi::efforts,
             ::loadModels, ::saveModel, ::saveReasoning)
     }
 
@@ -2180,7 +2197,8 @@ open class MainActivity : Activity() {
         val history = when {
             !includeReferences -> emptyList()
             original != null && original.status != null && original.replyTo == null -> emptyList()
-            else -> space.history(thread, original?.let(chat.turns::indexOf), original?.replyTo ?: replyTo)
+            else -> space.history(thread, original?.let(chat.turns::indexOf), original?.replyTo ?: replyTo,
+                window = ModelApi.contextWindow(provider, modelName(provider)))
         }
         val by = byLabel ?: modelLabel(provider).takeIf(String::isNotBlank)?.let {
             if (provider == Provider.COMPATIBLE) it else "${NoteChatPanel.shortName(provider)}: $it"
@@ -2208,12 +2226,24 @@ open class MainActivity : Activity() {
             var answeredConfig = namingSource
             var receivedPartial = false
             val result = runCatching {
-                val pdf = pdfOf?.let { notePdf(it, provider, cacheKey(scope, thread).takeIf { cache }, history.isNotEmpty()) }
+                val pdf = pdfOf?.let { notePdf(it, provider, cacheKey(scope, thread).takeIf { cache }, history.isNotEmpty(), pageSlot ?: original?.pageSlot) }
                 val attached = ChatAttachments.prepare(attachments)
+                if (attachments.isNotEmpty()) runCatching {
+                    var picture = 0
+                    conversation.keepFiles(scope, thread, turnId, attachments.mapNotNull { item ->
+                        when (item.kind) {
+                            ChatAttachment.Kind.PICTURE -> attached.pictures.getOrNull(picture++)?.let {
+                                kr.penlens.context.KeepItem("picture", item.original, bytes = android.util.Base64.decode(it, android.util.Base64.DEFAULT))
+                            }
+                            ChatAttachment.Kind.PDF -> kr.penlens.context.KeepItem("pdf", item.original, source = item.file)
+                            ChatAttachment.Kind.TEXT -> kr.penlens.context.KeepItem("text", item.original, source = item.file)
+                        }
+                    })
+                }
                 if (stop?.isDone == true) throw java.util.concurrent.CancellationException()
                 val last = history.lastOrNull()
                 val previous = last?.chain?.takeIf { keep && chat.includePriorTurns && it.isNotEmpty() && last.pdf == pdf?.chat?.digest.orEmpty() }
-                val send = ask ?: { request: ChatRequest ->
+                val send = ask ?: if (kr.penlens.tutor.TutorFake.on) kr.penlens.tutor.TutorFake::chat else { request: ChatRequest ->
                     val config = apiConfig(provider)
                     answeredConfig = config
                     kr.penlens.provider.OpenAIChatThreads.converse(config, request, credentials, conversation, scope, thread)
@@ -2270,7 +2300,7 @@ open class MainActivity : Activity() {
     internal fun compactConversation(scope: String, provider: Provider, thread: String, done: (Result<String>) -> Unit) {
         val chat = conversation.read(scope).conversations.firstOrNull { it.id == thread }
         val turns = chat?.turns.orEmpty().filter { it.answer.isNotEmpty() && (it.status == null || it.status == "complete") }
-            .takeLast(ConversationStore.TURN_LIMIT)
+            .let { kr.penlens.context.ConversationHistory.select(it, ModelApi.contextWindow(provider, modelName(provider))) }
         if (chat == null || turns.isEmpty()) { done(Result.failure(ApiProblem(getString(R.string.ai_compact_nothing)))); return }
         val by = modelLabel(provider).takeIf(String::isNotBlank)?.let {
             if (provider == Provider.COMPATIBLE) it else "${NoteChatPanel.shortName(provider)}: $it"
@@ -2305,30 +2335,27 @@ open class MainActivity : Activity() {
         calls.execute { ModelApi.forgetKept(key, ids) }
     }
 
-    private class NotePdf(val chat: ChatPdf?, val skipped: String?)
+    internal class NotePdf(val chat: ChatPdf?, val skipped: String?, val coverage: kr.penlens.provider.NotePdfCoverage)
 
-    private fun notePdf(book: Notebook, provider: Provider, conversation: String? = null, continuing: Boolean = false): NotePdf {
+    internal fun notePdf(book: Notebook, provider: Provider, conversation: String? = null, continuing: Boolean = false,
+                         pageSlot: Int? = null, byteLimit: Long = ModelApi.pdfLimit(provider),
+                         pageLimit: Int = ModelApi.pdfPageLimit(provider, ModelApi.contextWindow(provider, modelName(provider)))): NotePdf {
+        if (provider == Provider.COMPATIBLE) return NotePdf(null, null,
+            kr.penlens.provider.NotePdfCoverage("none", 0, 0, pageManagement.order(book).size, "unsupported"))
         val dir = java.io.File(cacheDir, "ai-pdf").apply { mkdirs() }
         dir.listFiles().orEmpty().filter { System.currentTimeMillis() - it.lastModified() > 7 * 86_400_000L }.forEach { it.delete() }
-        val limit = ModelApi.pdfLimit(provider)
-        val kept = conversation?.let { java.io.File(dir, "chat-$it.pdf") }
-        if (kept != null && continuing && kept.length() in 1..limit) {
-            kept.setLastModified(System.currentTimeMillis())
-            return NotePdf(ChatPdf(kept, sha256(kept)), null)
-        }
-        if (book.pages > ModelApi.PDF_PAGE_LIMIT) return NotePdf(null, this@MainActivity.getString(R.string.label_sent_without_the_pdf_because_the_note_exceeds, ModelApi.PDF_PAGE_LIMIT))
+        val file = java.io.File(dir, conversation?.let { "chat-$it.pdf" } ?: "${book.id}.pdf")
         storage.flush()
-        val file = kept ?: java.io.File(dir, "${book.id}.pdf")
-        val temp = java.io.File.createTempFile("note-", ".tmp", dir)
-        try {
-            temp.outputStream().use { out ->
-                PdfExport.annotated(book, storage.pdf(book.id), storage, out, pageManagement.order(book), notePaper.read(book),
+        val result = kr.penlens.provider.NotePdfWindow.prepare(pageManagement.order(book), pageSlot, byteLimit, pageLimit,
+            file, continuing, conversation != null) { order, target ->
+            target.outputStream().use { out ->
+                PdfExport.annotated(book, storage.pdf(book.id), storage, out, order, notePaper.read(book),
                     notePaper.size(book), paperColor(book), { slot, width -> pictures(book.id, slot, width) }) { page -> typed.page(book.id, page) }
             }
-            if (!temp.renameTo(file)) temp.copyTo(file, overwrite = true)
-        } finally { temp.delete() }
-        if (file.length() > limit) return NotePdf(null, this@MainActivity.getString(R.string.label_sent_without_the_pdf_because_it_exceeds_mb, limit / (1024 * 1024)))
-        return NotePdf(ChatPdf(file, sha256(file)), null)
+        }
+        return NotePdf(result.file?.let { ChatPdf(it, sha256(it), result.coverage) },
+            if (result.file == null) this@MainActivity.getString(R.string.label_sent_without_the_pdf_because_it_exceeds_mb, byteLimit / (1024 * 1024)) else null,
+            result.coverage)
     }
 
     private fun sha256(file: java.io.File): String {
@@ -2375,13 +2402,46 @@ open class MainActivity : Activity() {
         contextWindow = { provider -> ModelApi.contextWindow(provider, modelName(provider)) },
         suggest = ::suggestQuestions,
         suggestOn = { kr.penlens.provider.TaskModels.suggestOn(credentials) },
-        setSuggestOn = { kr.penlens.provider.TaskModels.setSuggestOn(credentials, it) })
+        setSuggestOn = { kr.penlens.provider.TaskModels.setSuggestOn(credentials, it) },
+        fileOf = { conversation.fileOf(scope(), it) },
+        openFile = ::openTurnFile)
+
+    private fun openTurnFile(file: kr.penlens.context.TurnFile, local: java.io.File) {
+        when (file.kind) {
+            "picture" -> background({ local.readBytes() }) { read ->
+                val bytes = read.getOrNull()
+                if (bytes == null || isFinishing) { toast(getString(R.string.ai_turn_file_missing)); return@background }
+                enlargePicture(this, "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP),
+                    file.name, getString(R.string.ai_turn_open_elsewhere)) { openAttachment(local, "image/jpeg") }
+            }
+            "text" -> background({ local.bufferedReader().use { reader ->
+                val buffer = CharArray(TURN_TEXT_SHOWN); var read = 0
+                while (read < buffer.size) { val n = reader.read(buffer, read, buffer.size - read); if (n < 0) break; read += n }
+                String(buffer, 0, read)
+            } }) { read ->
+                val words = read.getOrNull()
+                if (words == null || isFinishing) { toast(getString(R.string.ai_turn_file_missing)); return@background }
+                val body = ui.text(words, 14, Palette.ink).apply {
+                    setTextIsSelectable(true); gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                    setLineSpacing(ui.dp(3).toFloat(), 1f); ui.pad(this, 4, 4)
+                }
+                val scroll = android.widget.ScrollView(this).apply { addView(body) }
+                val frame = android.widget.FrameLayout(this).apply {
+                    addView(scroll, android.view.ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * .6f).toInt())
+                }
+                PenDialog.Builder(this).setTitle(file.name).setWidth(PenDialog.ROOMY).setView(frame)
+                    .setPositiveButton(getString(R.string.ai_turn_open_elsewhere)) { _, _ -> openAttachment(local) }
+                    .setNegativeButton(getString(R.string.c_close), null).show()
+            }
+            else -> openAttachment(local)
+        }
+    }
 
     private fun chatThreads(scope: () -> String) = NoteChatPanel.Threads(
-        add = { name -> conversation.addThread(scope(), name) },
+        add = { name -> conversation.addThread(scope(), name).also { id -> scope().let { if (it.startsWith("note:")) conversation.selectNote(it, id) } } },
         setHistory = { on -> conversation.setIncludePriorTurns(scope(), on) },
         setMemo = { memo, on -> conversation.setMemory(scope(), memo, on) },
-        select = { id -> conversation.select(scope(), id) },
+        select = { id -> scope().let { if (it.startsWith("note:")) conversation.selectNote(it, id) else conversation.select(it, id) } },
         remove = { id -> conversation.removeThread(scope(), id) },
         rename = { id, name -> conversation.rename(scope(), name, id) },
         addMemo = { text -> conversation.remember(scope(), text) },
@@ -2431,12 +2491,16 @@ open class MainActivity : Activity() {
                 "local-video" -> this@MainActivity.getString(R.string.label_my_video)
                 else -> this@MainActivity.getString(R.string.label_general_conversations)
             }
-        fun open(key: String, thread: String, turn: String?) {
+        fun owner(key: String, then: () -> Unit) {
+            val note = if (key.startsWith("note:")) book(key) else null
+            if (note == null || !cloud.driveOnly.has(note.id)) then() else withContent(listOf(note)) { then() }
+        }
+        fun open(key: String, thread: String, turn: String?) = owner(key) {
             if (key.startsWith("note:")) conversation.selectNote(key, thread) else conversation.select(key, thread)
             val ownerNote = if (key.startsWith("note:") && !conversation.shareNoteSession) book(key) else null
             if (ownerNote != null && active?.editor?.notebook?.id != ownerNote.id) {
                 openWindow(ownerNote, adjacent = false, openChat = true, chatTurn = turn)
-                return
+                return@owner
             }
             if (selected != null && (key == scope || scope?.startsWith("note:") == true && key.startsWith("note:") && active != null)) selected(turn)
             else if (active != null && key.startsWith("note:")) active?.openSession(turn)
@@ -2454,10 +2518,12 @@ open class MainActivity : Activity() {
             }, openPage = { record ->
                 openChatOrigin(record.scope, record.turn)
             }, open = { open(it.scope, it.thread, it.turn.id) }, ask = { record, regenerate ->
-                conversation.select(record.scope, record.thread)
-                openChatDialog(record.scope, record.turn.id, parent = record, regenerate = regenerate)
-            })
-        }, export = ::exportConversation)
+                owner(record.scope) {
+                    conversation.select(record.scope, record.thread)
+                    openChatDialog(record.scope, record.turn.id, parent = record, regenerate = regenerate)
+                }
+            }, owner = ::owner)
+        }, export = ::exportConversation, owner = ::owner)
     }
 
     private fun openChatOrigin(scope: String, turn: Turn) {
@@ -3053,9 +3119,9 @@ open class MainActivity : Activity() {
                     done(result.fold({ Result.success(it) }, { Result.failure(ApiProblem(apiStatus(it))) }))
                 }
             },
-            { provider, target, blocks, done ->
+            { provider, target, from, blocks, done ->
                 background({
-                    val source = PdfOverlay.source(target, blocks)
+                    val source = PdfOverlay.source(target, blocks, from)
                     val result = ModelApi.transformText(configFor(kr.penlens.provider.TaskModels.Task.TRANSLATE, provider),
                         PdfOverlay.prompt, source).joinToString("\n\n")
                     PdfOverlay.attach(result, blocks)
@@ -3083,7 +3149,13 @@ open class MainActivity : Activity() {
                 val id = book().id
                 typedEdit(id, { typed.move(id, before, page, area) }, done)
             }, aiReader = ::readWithAi, chatThreads = chatThreads { conversation.noteOwner("note:${book().id}") },
-            chatTools = chatTools { conversation.noteOwner("note:${book().id}") }, tutor = tutorHost(book), noteColors = ::noteDark to ::setNoteDark)
+            chatTools = chatTools { conversation.noteOwner("note:${book().id}") }, tutor = tutorHost(book), noteColors = ::noteDark to ::setNoteDark,
+            wordMeaning = { provider, source, done ->
+                background({
+                    kr.penlens.assist.WordLookup.parse(ModelApi.transformText(configFor(kr.penlens.provider.TaskModels.Task.TRANSLATE, provider),
+                        kr.penlens.assist.WordLookup.prompt, source).joinToString("\n"))
+                }) { result -> done(result.fold({ Result.success(it) }, { Result.failure(ApiProblem(apiStatus(it))) })) }
+            })
         render()
         openChatAt?.takeIf { it.first == notebook.id }?.let { (_, turn) -> openChatAt = null; active?.openSession(turn) }
         recordPage?.takeIf { it.first == notebook.id }?.let { (_, slot) -> active?.showRecordPage(slot); recordPage = null }
@@ -3395,8 +3467,8 @@ open class MainActivity : Activity() {
             val attachments = java.io.File(filesDir, "documents/$id-attachments").listFiles().orEmpty()
                 .filter { it.isFile && it.name !in linked && !TypedBlocks.isReservedFilename(it.name) && !PageManagement.isReservedFilename(it.name) &&
                     !NotePaper.isReservedFilename(it.name) && !PageImages.isReservedFilename(it.name) &&
-                    !kr.penlens.storage.PageBookmarks.isReservedFilename(it.name) && !kr.penlens.storage.PageNotes.isReservedFilename(it.name) &&
-                    it.name != kr.penlens.context.ConversationWire.NAME }
+                    !kr.penlens.storage.PageBookmarks.isReservedFilename(it.name) && !kr.penlens.storage.ObjectLocks.isReservedFilename(it.name) && !kr.penlens.storage.PageNotes.isReservedFilename(it.name) &&
+                    it.name != kr.penlens.context.ConversationWire.NAME && !it.name.startsWith("penlens-ai-file-") }
                 .sortedByDescending { it.lastModified() }
             val rows = recordingsUi.rows(id, items, next) + attachments.map { file ->
                 (this@MainActivity.getString(R.string.label_attachment) + file.name.replaceFirst(Regex("^[0-9]{10,}-"), "")) to { openAttachment(file) }
@@ -3408,10 +3480,10 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun openAttachment(file: java.io.File) {
+    private fun openAttachment(file: java.io.File, type: String? = null) {
         val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.note-files", file)
         val original = file.extension.equals("sdocx", ignoreCase = true)
-        val mime = if (original) "application/sdoc" else
+        val mime = type ?: if (original) "application/sdoc" else
             android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
         try {
             val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -3691,6 +3763,7 @@ open class MainActivity : Activity() {
 
     companion object {
         private val windows = mutableSetOf<MainActivity>()
+        private const val TURN_TEXT_SHOWN = 100_000
         private const val IMPORT = 11
         private const val ATTACH = 12
         private const val RECORD = 13

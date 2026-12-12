@@ -49,6 +49,12 @@ internal class InkSettings(context: Context) {
     var newNoteTemplate: String
         get() = prefs.getString("new-note-template", "PLAIN") ?: "PLAIN"
         set(value) = prefs.edit().putString("new-note-template", value).apply()
+    var newNoteSize: String
+        get() = prefs.getString("new-note-size", "PORTRAIT") ?: "PORTRAIT"
+        set(value) = prefs.edit().putString("new-note-size", value).apply()
+    var newNoteLayout: String?
+        get() = prefs.getString("new-note-layout", null)
+        set(value) = prefs.edit().putString("new-note-layout", value).apply()
     var hoverButtonEnabled: Boolean
         get() = flag("hover-button-enabled", false)
         set(value) = set("hover-button-enabled", value)
@@ -66,7 +72,7 @@ internal class InkSettings(context: Context) {
         set(value) = set("area-eraser", value)
 
     data class Preset(val tool: Tool, val color: Int, val thickness: Float, val brush: Brush = Brush.BALLPOINT,
-                      val opacity: Float = if (tool == Tool.HIGHLIGHTER) .4f else 1f)
+                      val opacity: Float = if (tool == Tool.HIGHLIGHTER) .4f else 1f, val gradient: Int = 0)
 
     var pressureCurve: Float
         get() = prefs.getFloat("pressure-curve", 1f).coerceIn(.4f, 2.5f)
@@ -98,14 +104,15 @@ internal class InkSettings(context: Context) {
     }
 
     private fun encode(p: Preset) = JSONArray().put(p.tool.name).put(p.color).put(p.thickness.toDouble()).put(p.brush.name)
-        .put(p.opacity.toDouble())
+        .put(p.opacity.toDouble()).apply { if (p.gradient != 0) put(p.gradient) }
 
     private fun decode(item: JSONArray): Preset {
         val tool = Tool.valueOf(item.getString(0)).takeIf { it == Tool.PEN || it == Tool.HIGHLIGHTER } ?: Tool.PEN
         val thickness = item.getDouble(2).toFloat().takeIf { it.isFinite() }?.coerceIn(.1f, 5f) ?: .6f
         val opacity = item.optDouble(4, if (tool == Tool.HIGHLIGHTER) .4 else 1.0).toFloat().takeIf { it.isFinite() }?.coerceIn(.08f, 1f)
             ?: if (tool == Tool.HIGHLIGHTER) .4f else 1f
-        return Preset(tool, item.getInt(1), thickness, Brush.parse(item.optString(3, Brush.BALLPOINT.name)), opacity)
+        val gradient = item.optInt(5, 0).takeIf { tool == Tool.PEN && it in kr.penlens.domain.InkGradients.ids } ?: 0
+        return Preset(tool, item.getInt(1), thickness, Brush.parse(item.optString(3, Brush.BALLPOINT.name)), opacity, gradient)
     }
 
     fun pens(): List<Preset> = runCatching {

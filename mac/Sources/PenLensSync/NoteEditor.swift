@@ -18,6 +18,28 @@ import ImageIO
         content = NoteContent(note: live)
     }
 
+    public func setTemplate(_ template: PaperTemplate) throws {
+        try setPaper("penlens-note-paper-v1.txt", data: Data("v1:\(template.rawValue)\n".utf8))
+    }
+    public func setPaperSize(_ size: PaperSize) throws {
+        try setPaper("penlens-note-size-v1.txt", data: Data("v1:\(size.rawValue)\n".utf8))
+    }
+    public func setPageColor(_ color: UInt32?) throws {
+        try setPaper("penlens-note-color-v1.txt", data: NoteStyle.colorData(color))
+    }
+    public func setLayout(_ layout: NoteLayout) throws {
+        try setPaper("penlens-note-layout-v1.txt", data: Data("v1:\(layout.rawValue)\n".utf8), notesOnly: false)
+    }
+    private func setPaper(_ name: String, data: Data?, notesOnly: Bool = true) throws {
+        try change { note in
+            guard !notesOnly || note.kind == .note else { throw NoteEditError("노트에서만 용지를 바꿀 수 있어요.") }
+            let attachments = try NoteAttachments(note)
+            try markEdited(note)
+            try attachments.publish([(name, data)])
+            content = NoteContent(note: library.note(id: note.id) ?? note)
+        }
+    }
+
     public var hasLocalEdits: Bool { LocalEdits.exists(in: content.note.directory) }
 
     public func strokes(slot: Int) -> [InkStroke] { content.strokes(slot: slot) }
@@ -38,7 +60,7 @@ import ImageIO
             }
             let normalized = strokes.map { stroke in
                 stroke.tool == .highlighter ? InkStroke(tool: stroke.tool, color: stroke.color, width: stroke.width,
-                                                       points: stroke.points, brush: .ballpoint, at: stroke.at) : stroke
+                                                       points: stroke.points, brush: .ballpoint, at: stroke.at, gradient: stroke.gradient) : stroke
             }
             let data = Ink.encode(normalized)
             guard data.count <= NoteLibrary.maxInk else { throw NoteEditError("이 쪽의 필기 파일이 너무 커요.") }
@@ -55,6 +77,15 @@ import ImageIO
             let attachments = try NoteAttachments(note)
             try markEdited(note)
             try attachments.publish([(PageBookmarks.name, PageBookmarks.encode(slots))])
+        }
+    }
+
+    public func setLocks(_ ids: Set<String>) throws {
+        let data = try ObjectLocks.encode(ids)
+        try change { note in
+            let attachments = try NoteAttachments(note)
+            try markEdited(note)
+            try attachments.publish([(ObjectLocks.name, ids.isEmpty ? nil : data)])
         }
     }
 
@@ -142,6 +173,55 @@ import ImageIO
             try markEdited(note)
             try attachments.publish([(row.file, bytes), (Self.imageName(id, slot), Self.imageData(row))])
             content.updateImages(images(slot: slot) + [row], slot: slot)
+            return row
+        }
+    }
+
+    public func reorderImages(_ ids: Set<String>, slot: Int, front: Bool) throws {
+        try change { note in
+            try validSlot(slot, note)
+            let rows = images(slot: slot)
+            let chosen = rows.filter { ids.contains($0.id) }
+            let others = rows.filter { !ids.contains($0.id) }
+            guard !chosen.isEmpty, !others.isEmpty else { return }
+            let count = Int64(chosen.count)
+            let start: Int64
+            if front {
+                let last = max(0, others.map(\.createdAt).max()!)
+                guard last <= Int64.max - count else { throw NoteEditError("사진 순서를 더 바꿀 수 없어요.") }
+                start = last + 1
+            } else {
+                let first = others.map(\.createdAt).min()!
+                start = first > count ? first - count : 1
+            }
+            let moved = chosen.enumerated().map { index, old in
+                PageImageRow(id: old.id, slot: slot, bounds: old.bounds, createdAt: start + Int64(index), file: old.file)
+            }
+            let attachments = try NoteAttachments(note)
+            try markEdited(note)
+            try attachments.publish(moved.map { (Self.imageName($0.id, slot), Self.imageData($0)) })
+            content.updateImages(others + moved, slot: slot)
+        }
+    }
+
+    @discardableResult
+    public func replaceImage(id: String, slot: Int, data: Data, bounds: CGRect, keepEncoding: Bool = true) throws -> PageImageRow {
+        try change { note in
+            try validSlot(slot, note)
+            guard let old = images(slot: slot).first(where: { $0.id == id }),
+                  let file = note.attachmentURL(old.file), FileManager.default.fileExists(atPath: file.path) else {
+                throw NoteEditError("사진을 찾지 못했어요.")
+            }
+            let clamped = try Self.clampImage(bounds)
+            let (bytes, ext) = try Self.picture(data, keepEncoding: keepEncoding)
+            let newID = UUID().uuidString.lowercased()
+            let row = PageImageRow(id: newID, slot: slot, bounds: clamped, createdAt: old.createdAt,
+                                   file: "penlens-page-image-v1-\(slot)-\(newID).\(ext)")
+            let attachments = try NoteAttachments(note)
+            try markEdited(note)
+            try attachments.publish([(row.file, bytes), (Self.imageName(newID, slot), Self.imageData(row)),
+                                     (Self.imageName(id, slot), nil), (old.file, nil)])
+            content.updateImages(images(slot: slot).map { $0.id == id ? row : $0 }, slot: slot)
             return row
         }
     }

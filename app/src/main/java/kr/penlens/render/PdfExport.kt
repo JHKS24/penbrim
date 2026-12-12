@@ -47,11 +47,14 @@ internal object PdfExport {
                         PdfInkOverlay.build(page, store.ink(note.id, index), images, typed(index))?.let { overlays[index] = it }
                     } finally { images.forEach { it.second.recycle() } }
                 }
-                document.write(destination, overlays, displayOrder, sources)
+                if (displayOrder.size < note.pages) {
+                    val bytes = java.io.ByteArrayOutputStream()
+                    document.write(bytes, overlays, displayOrder, sources)
+                    PdfMerge(destination).apply { addPdf(bytes.toByteArray(), pruneHiddenPages = true); finish() }
+                } else document.write(destination, overlays, displayOrder, sources)
                 return
             }
         }
-        if (displayOrder.size !in 1..600) throw IOException("600쪽을 넘는 문서는 원본 PDF로 내보낼 수 있어요.")
         if (note.kind == Kind.PDF) {
             val fd = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
             val renderer = try { PdfRenderer(fd) } catch (t: Throwable) { fd.close(); throw t }

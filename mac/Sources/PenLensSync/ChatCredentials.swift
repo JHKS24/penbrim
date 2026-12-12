@@ -26,6 +26,7 @@ extension Keychain: ChatSecretStore {
     @ObservationIgnored private var tokens: ChatGPTTokens?
     @ObservationIgnored private var signing: Task<ChatGPTTokens, Error>?
     @ObservationIgnored private var refreshing: Task<ChatGPTTokens, Error>?
+    @ObservationIgnored private var sharedRefresh: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var signingID = UUID()
     private var revisions: [ChatProvider: String] = [:]
@@ -130,7 +131,7 @@ extension Keychain: ChatSecretStore {
         }
     }
     func authorization(for provider: ChatProvider) async throws -> String {
-        try await refreshShared()
+        try await refreshSharedForQuestion(provider: provider)
         if provider == .compatible { return "" }
         if provider != .chatGPT {
             guard let data = keychain.read(account(provider)), let key = String(data: data, encoding: .utf8), !key.isEmpty else { throw ChatProblem("먼저 API 키를 저장해 주세요.") }
@@ -219,6 +220,17 @@ extension Keychain: ChatSecretStore {
     public func source(for provider: ChatProvider) -> String? { sharedSources[provider.sharedField] }
     func sharedChanged(_ field: String) throws { try sharing?.changed(field) }
     func refreshShared() async throws { try await sharing?.refreshIfStale() }
+    func refreshSharedForQuestion(provider: ChatProvider) async throws {
+        try Task.checkCancellation()
+        let usable = provider == .chatGPT ? (tokens?.expires.timeIntervalSinceNow ?? 0) > 60 : hasKey(for: provider)
+        guard usable else { try await refreshShared(); return }
+        guard sharedRefresh == nil else { return }
+        sharedRefresh = Task { [weak self] in
+            guard let self else { return }
+            defer { self.sharedRefresh = nil }
+            try? await self.refreshShared()
+        }
+    }
     func reloadShared(sources: [String: String]) {
         for provider in ChatProvider.allCases where provider != .compatible {
             let data = keychain.read(provider == .chatGPT ? "chatgpt-tokens" : account(provider))

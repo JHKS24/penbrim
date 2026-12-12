@@ -67,6 +67,24 @@ internal object PdfInkOverlay {
                 }
                 out.append('/').append(gs).append(" gs ")
             }
+            val run = shape.gradient
+            if (run != null) {
+                out.append("1 J 1 j\n")
+                for (i in run.pieces.indices) {
+                    val c = run.colors[i]
+                    val pr = ((c shr 16) and 0xFF) / 255.0; val pg = ((c shr 8) and 0xFF) / 255.0; val pb = (c and 0xFF) / 255.0
+                    if (run.widths[i] == 0f) {
+                        out.num(pr).append(' ').num(pg).append(' ').num(pb).append(" rg\n")
+                        path(out, run.pieces[i], points); out.append("f\n")
+                    } else {
+                        out.num(pr).append(' ').num(pg).append(' ').num(pb).append(" RG\n")
+                        out.num(run.widths[i]).append(" w\n")
+                        path(out, run.pieces[i], points); out.append("S\n")
+                    }
+                }
+                out.append("Q\n")
+                continue
+            }
             val r = ((color shr 16) and 0xFF) / 255.0; val g = ((color shr 8) and 0xFF) / 255.0; val b = (color and 0xFF) / 255.0
             out.num(r).append(' ').num(g).append(' ').num(b).append(if (shape.filled) " rg\n" else " RG\n")
             if (!shape.filled) {

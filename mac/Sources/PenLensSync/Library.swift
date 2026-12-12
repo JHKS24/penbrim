@@ -38,6 +38,7 @@ public struct LocalNote: Sendable, Identifiable, Equatable, Hashable {
     public func attachment(_ name: String) -> Data? { attachmentURL(name).flatMap { try? Data(contentsOf: $0) } }
 
     public func bookmarks() -> Set<Int> { PageBookmarks.decode(attachment(PageBookmarks.name)).filter { $0 < pages } }
+    public func locks() -> Set<String> { ObjectLocks.decode(attachment(ObjectLocks.name)) }
     public func pageNotes() -> [PageNote] { PageNotes.decode(attachment(PageNotes.name)).filter { $0.slot < pages } }
 
     public func recordings() -> [URL] {
@@ -48,7 +49,9 @@ public struct LocalNote: Sendable, Identifiable, Equatable, Hashable {
             .map { folder.appending(path: $0) }
     }
 
-    func manifest() -> [(name: String, file: String)] {
+    func manifest() -> [(name: String, file: String)] { Self.manifest(in: directory) }
+
+    static func manifest(in directory: URL) -> [(name: String, file: String)] {
         guard let data = try? Data(contentsOf: directory.appending(path: "attach.json")),
               let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else { return [] }
         return rows.compactMap { row in

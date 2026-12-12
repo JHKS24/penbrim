@@ -193,15 +193,19 @@ internal class LevelSlider(context: Context, var position: Float, private val la
 
 internal fun colorPages(ui: Ui, recent: List<Int>, sets: List<ColorSets.Set>, current: Int, myColor: Int,
                         pick: (Int) -> Unit, spectrum: () -> Unit, eyedropper: () -> Unit,
-                        chooseSets: () -> Unit, recentPage: Boolean = true, checkMark: Boolean = false): LinearLayout = with(ui) {
+                        chooseSets: () -> Unit, recentPage: Boolean = true, checkMark: Boolean = false,
+                        gradient: Int = 0, pickGradient: ((Int) -> Unit)? = null): LinearLayout = with(ui) {
     val col = stack()
     val swatches = SwipeRow(context).apply { gravity = Gravity.CENTER_VERTICAL }
     val dotsRow = row().apply { gravity = Gravity.CENTER }
     val first = if (recentPage) 0 else 1
-    val pages = sets.size + 1
-    var page = sets.indexOfFirst { set -> current in set.colors }.let { if (it >= 0) it + 1 else if (sets.isEmpty()) 0 else 1 }
-        .coerceAtLeast(first)
-    var chosen = current
+    val gradientPage = if (pickGradient != null) sets.size + 1 else -1
+    val pages = sets.size + 1 + (if (pickGradient != null) 1 else 0)
+    var chosenGradient = if (pickGradient != null) gradient else 0
+    var page = if (chosenGradient != 0) gradientPage
+        else sets.indexOfFirst { set -> current in set.colors }.let { if (it >= 0) it + 1 else if (sets.isEmpty()) 0 else 1 }
+            .coerceAtLeast(first)
+    var chosen = if (chosenGradient != 0) 0 else current
     lateinit var render: () -> Unit
     fun ring(selected: Boolean): View = View(context).apply {
         background = shape(0, 20).apply { setStroke(dp(2), Palette.accent) }
@@ -210,7 +214,7 @@ internal fun colorPages(ui: Ui, recent: List<Int>, sets: List<ColorSets.Set>, cu
     fun cell(c: Int, name: String?): View {
         val frame = FrameLayout(context).apply {
             contentDescription = (name ?: ui.context.getString(R.string.ui_color)) + " #" + Integer.toHexString(c and 0xFFFFFF).padStart(6, '0').uppercase()
-            setOnClickListener { chosen = c; pick(c); render() }
+            setOnClickListener { chosen = c; chosenGradient = 0; pick(c); render() }
         }
         if (!checkMark) frame.addView(ring(c == chosen), FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
         frame.addView(View(context).apply {
@@ -236,9 +240,31 @@ internal fun colorPages(ui: Ui, recent: List<Int>, sets: List<ColorSets.Set>, cu
         return frame
     }
     val setDots = intArrayOf(0xFFFF3636.toInt(), 0xFFFFCB30.toInt(), 0xFFF7EB00.toInt(), 0xFF2FEBD2.toInt(), 0xFF3396FF.toInt(), 0xFF9933FF.toInt())
+    fun gradientCell(id: Int, name: String): View {
+        val frame = FrameLayout(context).apply {
+            contentDescription = name + if (id == chosenGradient) ui.context.getString(R.string.ui_selected_2) else ""
+            tooltipText = name
+            setOnClickListener { chosenGradient = id; chosen = 0; pickGradient?.invoke(id); render() }
+        }
+        if (!checkMark) frame.addView(ring(id == chosenGradient), FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+        frame.addView(object : View(context) {
+            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            override fun onDraw(canvas: Canvas) {
+                val stops = kr.penlens.domain.InkGradients.stops(id)
+                val r = minOf(width, height) / 2f
+                paint.shader = LinearGradient(width / 2f - r, 0f, width / 2f + r, 0f, stops, null, Shader.TileMode.CLAMP)
+                canvas.drawCircle(width / 2f, height / 2f, r, paint)
+            }
+        }, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        return frame
+    }
     render = {
         swatches.removeAllViews()
-        if (page == 0) {
+        if (page == gradientPage) {
+            val names = context.resources.getStringArray(R.array.pen_gradients)
+            kr.penlens.domain.InkGradients.ids.forEachIndexed { i, id -> add(swatches, gradientCell(id, names.getOrElse(i) { "" }), 0, 40, 1f) }
+            add(swatches, View(context), 0, 40, 1f)
+        } else if (page == 0) {
             val shown = recent.take(7)
             shown.forEach { add(swatches, cell(it, ColorSets.nameOf(context, it)), 0, 40, 1f) }
             repeat(7 - shown.size) { add(swatches, View(context), 0, 40, 1f) }
@@ -281,7 +307,8 @@ internal fun colorPages(ui: Ui, recent: List<Int>, sets: List<ColorSets.Set>, cu
             val dot: View = if (i == 0) iconMark(R.drawable.ic_history, if (on) Palette.accent else Palette.quiet).apply { pad(this, 4, 4) }
                 else View(context).apply { background = shape(if (on) Palette.accent else if (Palette.dark) 0xFF4A505B.toInt() else 0xFFC3C8D2.toInt(), 6) }
             val box = FrameLayout(context).apply {
-                contentDescription = if (i == 0) ui.context.getString(R.string.ui_recent) else context.getString(R.string.palette_number, i)
+                contentDescription = if (i == 0) ui.context.getString(R.string.ui_recent)
+                    else if (i == gradientPage) ui.context.getString(R.string.pen_gradient_page) else context.getString(R.string.palette_number, i)
                 setOnClickListener { page = i; render() }
             }
             box.addView(dot, if (i == 0) FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
@@ -459,8 +486,11 @@ internal fun valueAt(position: Float, lo: Float, hi: Float, curve: Float, step: 
     return (((raw - lo) / step).roundToInt() * step + lo).coerceIn(lo, min(hi, Float.MAX_VALUE))
 }
 
+internal data class NewNoteShape(val size: kr.penlens.domain.PaperSize, val layout: kr.penlens.domain.NoteLayout)
+
 internal fun templateDialog(ui: Ui, title: String, current: kr.penlens.render.PaperTemplate, aspect: Float, sameForNew: Boolean,
-                            action: String, apply: (kr.penlens.render.PaperTemplate, Boolean) -> Unit) = with(ui) {
+                            action: String, startShape: NewNoteShape? = null,
+                            apply: (kr.penlens.render.PaperTemplate, Boolean, NewNoteShape?) -> Unit) = with(ui) {
     val templates = kr.penlens.render.PaperTemplate.entries
     var picked = current
     var group = picked.group
@@ -476,7 +506,10 @@ internal fun templateDialog(ui: Ui, title: String, current: kr.penlens.render.Pa
         selector = android.graphics.drawable.ColorDrawable(0)
     }
     val tile = if (roomy) 132 else 96
-    val sheetH = (tile / aspect).toInt().coerceIn(70, 190)
+    var chosenShape = startShape
+    fun sheetHeight() = (tile / (chosenShape?.size?.aspect ?: aspect)).toInt().coerceIn(70, 190)
+    var sheetH = sheetHeight()
+    fun gridHeight() = if (startShape != null && sheetH > 120) ((sheetH + 44) * 1.45f).toInt() + 20 else (sheetH + 44) * 2 + 20
     var items = templates.filter { it.group == group }
     val adapter = object : android.widget.BaseAdapter() {
         override fun getCount() = items.size
@@ -517,12 +550,46 @@ internal fun templateDialog(ui: Ui, title: String, current: kr.penlens.render.Pa
     }
     paintTabs()
     grid.setOnItemClickListener { _, _, i, _ -> picked = items[i]; adapter.notifyDataSetChanged() }
-    add(col, grid, FILL, (sheetH + 44) * 2 + 20)
+    add(col, grid, FILL, gridHeight())
+    if (startShape != null) {
+        fun choice(label: String, options: List<String>, chosen: () -> Int, pick: (Int) -> Unit) {
+            val line = row().apply { gravity = Gravity.CENTER_VERTICAL }
+            add(line, text(label, 14, Palette.muted, true), 0, WRAP, 1f)
+            val pills = row().apply { background = shape(Palette.neutral, 20); pad(this, 3, 3) }
+            fun paint() {
+                pills.removeAllViews()
+                options.forEachIndexed { i, name ->
+                    val on = i == chosen()
+                    add(pills, button(name, size = 14) { pick(i); paint() }.apply {
+                        background = shape(if (on) Palette.paper else 0, 18, if (on) Palette.border else null)
+                        setTextColor(if (on) Palette.ink else Palette.muted)
+                        contentDescription = label + ", " + name + if (on) ui.context.getString(R.string.ui_selected_2) else ""
+                    }, WRAP, 38)
+                }
+            }
+            paint()
+            add(line, pills, WRAP, 44)
+            add(col, line, FILL, 48, top = 2)
+        }
+        val sizes = listOf(kr.penlens.domain.PaperSize.PORTRAIT, kr.penlens.domain.PaperSize.LANDSCAPE)
+        choice(ui.context.getString(R.string.ui_paper_orientation),
+            listOf(ui.context.getString(R.string.paper_portrait), ui.context.getString(R.string.paper_landscape)),
+            { sizes.indexOf(chosenShape!!.size).coerceAtLeast(0) }) { i ->
+            chosenShape = chosenShape!!.copy(size = sizes[i])
+            sheetH = sheetHeight()
+            grid.layoutParams = grid.layoutParams.apply { height = dp(gridHeight()) }
+            adapter.notifyDataSetChanged()
+        }
+        val layouts = listOf(kr.penlens.domain.NoteLayout.CONTINUOUS, kr.penlens.domain.NoteLayout.SINGLE)
+        choice(ui.context.getString(R.string.psettings_turn),
+            listOf(ui.context.getString(R.string.psettings_vertical), ui.context.getString(R.string.psettings_horizontal)),
+            { layouts.indexOf(chosenShape!!.layout).coerceAtLeast(0) }) { i -> chosenShape = chosenShape!!.copy(layout = layouts[i]) }
+    }
     val same = android.widget.CheckBox(context).apply { text = ui.context.getString(R.string.ui_use_this_style_for_new_notes); isChecked = sameForNew; textSize = 15f }
     add(col, same, FILL, 44, top = 4)
     add(col, button(action, style = "primary", size = 16) {
         dialog?.dismiss()
-        apply(picked, same.isChecked)
+        apply(picked, same.isChecked, chosenShape)
     }, FILL, 48, top = 6)
     dialog = PenDialog.Builder(context).setView(col).setWidth(if (roomy) 640 else PenDialog.ALERT).show()
 }

@@ -224,10 +224,11 @@ extension BackupReader {
                   !Self.idle([current], policy: policy).isEmpty else { continue }
             try library.leave(id: note.id, cover: cover); count += 1
         }
-        if count > 0 { try deltaTrim(folder) }
+        if count > 0 { try deltaTrim(folder); try await trimWriterAfterOffload() }
         return count
     }
     private func deltaTrim(_ folder: Folder) throws {
+        try trimControls(folder, cache: deltaCache(folder))
         var keep = Set([folder.delta?.legacyCatalog?.sha256, folder.delta?.legacyDeletions?.sha256].compactMap { $0 })
         for note in library.notes() where !note.driveOnly {
             if let m = library.deltaManifest(id: note.id) { keep.formUnion(m.files.map { $0.ref.sha256 }) }

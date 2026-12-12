@@ -84,14 +84,16 @@ object InkGeometry {
 
     fun inside(polygon: List<Point>, x: Float, y: Float): Boolean {
         if (polygon.size < 3) return false
-        var c = false
+        var winding = 0
         var j = polygon.lastIndex
         for (i in polygon.indices) {
-            val a = polygon[i]; val b = polygon[j]
-            if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) c = !c
+            val a = polygon[j]; val b = polygon[i]
+            val side = (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y)
+            if (a.y <= y) { if (b.y > y && side > 0) winding++ }
+            else if (b.y <= y && side < 0) winding--
             j = i
         }
-        return c
+        return winding != 0
     }
 
     fun selectLasso(strokes: List<Stroke>, polygon: List<Point>, partial: Boolean = true): Set<Int> {
@@ -349,13 +351,14 @@ object InkGeometry {
 
     private fun inside(p: Vec, edges: List<Edge>, limits: Box): Boolean {
         if (!limits.contains(p)) return false
-        var inside = false
+        var winding = 0
         for ((a, b) in edges) {
             if (onSegment(p, a, b)) return true
-            if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y))
-                inside = !inside
+            val side = (b - a).cross(p - a)
+            if (a.y <= p.y) { if (b.y > p.y && side > 0) winding++ }
+            else if (b.y <= p.y && side < 0) winding--
         }
-        return inside
+        return winding != 0
     }
 
     private fun onSegment(p: Vec, a: Vec, b: Vec): Boolean =

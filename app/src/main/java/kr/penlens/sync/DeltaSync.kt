@@ -247,7 +247,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
                     continue
                 }
                 if (pull && current.isNotEmpty() && current.all { it.deleted }) {
-                    synchronized(NotebookChanges.lock) { if (!NotebookChanges.isOpen(context.filesDir, id)) { storage.purge(id); away.clear(id); removed++ } }
+                    if (dropAway(awayRecord)) removed++ else deferred += id
                 } else if (pull && current.any { !it.deleted } &&
                     (awayRecord.snapshot == 1 || current.size != 1 || current.single().manifest?.sha256 != awayRecord.hash)) {
                     progress(index, ids.size, false)
@@ -329,7 +329,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
                 val prior = local.manifest
                 val chatsOnly = prior != null && live.isNotEmpty() && current.none { it.deleted } &&
                     live.any { it.clock != prior.clock && DeltaChats.PATH in it.byPath } &&
-                    live.all { sameDocument(prior, it) }
+                    live.all { sameDocument(prior, it, allowChatFiles = true) }
                 if (!chatsOnly) {
                     if (live.any { it.clock != prior?.clock } || current.any { it.deleted }) deferred += id
                     continue
@@ -384,7 +384,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
             var reference = current.singleOrNull()?.manifest
             if (needsPublish) { val seq = store.allocate(); merged = merged.copy(clock = merged.clock + (store.host to seq))
                 reference = publish(merged, id, merged.clock, seq).manifest; uploaded++ }
-            val installed = if (editorOpen) store.installChat(merged, reference, folder, expected)
+            val installed = if (editorOpen) store.installChat(local.manifest!!, merged, reference, folder, expected)
                 else store.install(merged, reference, folder, expected)
             if (installed) {
                 val previous = local.manifest
@@ -405,8 +405,9 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         folder.settled()
         return SyncResult(uploaded, added, 0, conflicts, updated, removed, deferred, incremental = true, heldUploads = heldUploads)
     }
-    private fun sameDocument(a: DeltaFormat.Manifest, b: DeltaFormat.Manifest): Boolean {
-        fun content(m: DeltaFormat.Manifest) = m.files.filterNot { it.path == DeltaChats.PATH }.associate { it.path to it.ref.sha256 }
+    private fun sameDocument(a: DeltaFormat.Manifest, b: DeltaFormat.Manifest, allowChatFiles: Boolean = false): Boolean {
+        fun content(m: DeltaFormat.Manifest) = m.files.filterNot { it.path == DeltaChats.PATH || allowChatFiles && DeltaChats.isAttachment(it.path) }
+            .associate { it.path to it.ref.sha256 }
         return a.slots.map { it.birth } == b.slots.map { it.birth } && content(a) == content(b)
     }
 
@@ -480,7 +481,8 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
             if ((local.manifest.files.map { it.ref } + ref).any { r -> folder.size(r.name) != (if (folder is EncryptedFolder) SyncCrypto.sealedSize(r.size) else r.size) }) continue
             val image = cover(book); val pages = shown(book).coerceIn(1, 5000)
             synchronized(NotebookChanges.lock) {
-                if (NotebookChanges.isOpen(context.filesDir, book.id) || NotebookChanges.revision(context.filesDir, book.id) != capture.generation) return@synchronized
+                if (NotebookChanges.isOpen(context.filesDir, book.id) || kr.penlens.context.ConversationStore.inFlight(context.filesDir, book.id) ||
+                    NotebookChanges.revision(context.filesDir, book.id) != capture.generation) return@synchronized
                 away.write(DriveOnlyNotes.Record(book.id, ref.sha256, scope, pages, System.currentTimeMillis(), 2, ref.name, ref.size, head.clock), image)
                 evict(book); left += book.id
             }
@@ -488,12 +490,24 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         store.trim(listOfNotNull(format.legacy?.catalog, format.legacy?.deletions))
         return left
     }
+    private fun dropAway(record: DriveOnlyNotes.Record): Boolean {
+        storage.inkStore.settle(record.id)
+        return synchronized(NotebookChanges.lock) {
+            val current = heads(record.id)
+            if (NotebookChanges.isOpen(context.filesDir, record.id) || away.record(record.id) != record ||
+                current.isEmpty() || current.any { !it.deleted }) return@synchronized false
+            storage.purgeSettled(record.id)
+            away.clear(record.id)
+            true
+        }
+    }
+
     fun bringBack(id: String, progress: (Long, Long) -> Unit): Notebook {
         val record = away.record(id) ?: return storage.notebooks().first { it.id == id }
         if (record.scope != scope) throw CloudNotebooks.DriveOnlyElsewhere()
         val current = heads(id)
         if (current.isNotEmpty() && current.all { it.deleted }) {
-            synchronized(NotebookChanges.lock) { if (!NotebookChanges.isOpen(context.filesDir, id)) { storage.purge(id); away.clear(id) } }
+            if (!dropAway(record)) throw CloudNotebooks.Contention()
             throw CloudNotebooks.DriveOnlyErased()
         }
         val head = current.firstOrNull { !it.deleted && it.manifest?.sha256 == record.hash } ?: current.firstOrNull { !it.deleted }

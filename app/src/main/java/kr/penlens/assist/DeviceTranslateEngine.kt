@@ -45,6 +45,9 @@ internal class DeviceTranslateEngine(
         val engines get() = blockEngines.toSet()
         val requiresGoogleAttribution get() = Engine.ML_KIT in engines
     }
+    data class TextTranslation(val text: String, val engine: Engine) {
+        val requiresGoogleAttribution get() = engine == Engine.ML_KIT
+    }
     class ModelsNeeded(val availability: Availability.NeedsDownload) : IOException("번역 모델을 먼저 받아 주세요.")
     class Request internal constructor() : Closeable {
         private val cancelled = AtomicBoolean()
@@ -66,18 +69,34 @@ internal class DeviceTranslateEngine(
     private val requests = java.util.concurrent.ConcurrentHashMap.newKeySet<Request>()
     private val closed = AtomicBoolean()
 
-    fun availability(target: String, blocks: List<OcrResult.Block>, done: (Result<Availability>) -> Unit): Request = pageRequest(blocks, done) { request, input ->
-        plan(target, input, request).availability
+    fun availability(target: String, blocks: List<OcrResult.Block>, done: (Result<Availability>) -> Unit): Request =
+        availability(target, blocks, null, done)
+
+    fun availability(target: String, blocks: List<OcrResult.Block>, source: String? = null, done: (Result<Availability>) -> Unit): Request = pageRequest(blocks, done) { request, input ->
+        plan(target, input, request, source).availability
     }
-    fun translate(target: String, blocks: List<OcrResult.Block>, done: (Result<Translation>) -> Unit): Request = pageRequest(blocks, done) { request, blocks ->
-        val plan = plan(target, blocks, request)
+    fun translate(target: String, blocks: List<OcrResult.Block>, done: (Result<Translation>) -> Unit): Request =
+        translate(target, blocks, null, done)
+
+    fun translate(target: String, blocks: List<OcrResult.Block>, source: String? = null, done: (Result<Translation>) -> Unit): Request = pageRequest(blocks, done) { request, blocks ->
+        translateBlocks(target, blocks, request, source)
+    }
+
+    fun translateText(source: String?, target: String, text: String, done: (Result<TextTranslation>) -> Unit): Request = submit(done) { request ->
+        require(text.length <= PdfOverlay.MAX_BLOCK_CHARS) { "번역 텍스트 한도(2,000자)를 넘었어요." }
+        val result = translateBlocks(target, listOf(OcrResult.Block(text, Region(0f, 0f, 1f, 1f))), request, source, page = false)
+        TextTranslation(result.blocks.single().second, result.blockEngines.single())
+    }
+
+    private fun translateBlocks(target: String, blocks: List<OcrResult.Block>, request: Request, source: String?, page: Boolean = true): Translation {
+        val plan = plan(target, blocks, request, source, page)
         when (val availability = plan.availability) {
             is Availability.NeedsDownload -> throw ModelsNeeded(availability)
             is Availability.Unsupported -> throw IOException(availability.message)
             is Availability.Ready -> Unit
         }
         val installed by lazy { models.downloaded(request) }
-        val targetCode = target(target)!!
+        val targetCode = languageCode(target)!!
         val engines = mutableListOf<Engine>()
         val out = blocks.mapIndexed { i, block ->
             request.check()
@@ -102,7 +121,7 @@ internal class DeviceTranslateEngine(
             engines += engine
             block.bounds to translated
         }
-        Translation(out, engines)
+        return Translation(out, engines)
     }
     fun download(required: List<Model>, wifiOnly: Boolean = true, done: (Result<List<Model>>) -> Unit): Request {
         val requested = required.map { it.language }.distinct()
@@ -141,9 +160,10 @@ internal class DeviceTranslateEngine(
         if (accepted.isFailure) { requests.remove(request); request.cancel() }
         return request
     }
-    private fun plan(target: String, blocks: List<OcrResult.Block>, request: Request): Plan {
-        val target = target(target) ?: return Plan(Availability.Unsupported("이 언어는 기기에서 번역할 수 없어요."), emptyList())
-        PdfOverlay.source(target, blocks)
+    private fun plan(target: String, blocks: List<OcrResult.Block>, request: Request, source: String?, page: Boolean = true): Plan {
+        val target = languageCode(target) ?: return Plan(Availability.Unsupported("이 언어는 기기에서 번역할 수 없어요."), emptyList())
+        val explicitSource = source?.let { languageCode(it) ?: return Plan(Availability.Unsupported("원문의 언어를 기기에서 번역할 수 없어요."), emptyList()) }
+        if (page) PdfOverlay.source(target, blocks)
         require(blocks.all { it.text.length <= PdfOverlay.MAX_BLOCK_CHARS }) { "한 문단의 번역 텍스트 한도(2,000자)를 넘었어요." }
         val translators = mutableMapOf<String, Pair<Engine, LocalTextTranslator?>>()
         val missing = sortedSetOf<String>()
@@ -151,10 +171,12 @@ internal class DeviceTranslateEngine(
         val plan = blocks.map { block ->
             request.check()
             if (block.text.none(Char::isLetter)) return@map BlockPlan(null, Engine.ORIGINAL, null)
-            val identified = runCatching { identifier.identify(block.text, request) }.getOrNull()
-            request.check()
-            val rawSource = identified?.takeIf { it != "und" && it.isNotBlank() }?.substringBefore('-')?.lowercase()
-                ?: scriptLanguage(block.text)
+            val rawSource = explicitSource ?: run {
+                val identified = runCatching { identifier.identify(block.text, request) }.getOrNull()
+                request.check()
+                identified?.takeIf { it != "und" && it.isNotBlank() }?.substringBefore('-')?.lowercase()
+                    ?: scriptLanguage(block.text)
+            }
             val source = rawSource?.let { models.canonicalLanguage(it) ?: it }
             if (source == target) return@map BlockPlan(source, Engine.ORIGINAL, null)
             if (source == null) return Plan(Availability.Unsupported("원문의 언어를 기기에서 번역할 수 없어요."), emptyList())
@@ -187,7 +209,8 @@ internal class DeviceTranslateEngine(
         const val GOOGLE_ATTRIBUTION = "Google Translate"
         private val targets = mapOf("Korean" to "ko", "English" to "en", "Japanese" to "ja", "Simplified Chinese" to "zh",
             "Spanish" to "es", "French" to "fr", "German" to "de")
-        fun target(name: String): String? = targets[name] ?: name.lowercase().substringBefore('-').takeIf { it in targets.values }
+        fun languageCode(name: String): String? = targets[name] ?: name.lowercase().substringBefore('-').takeIf { it in targets.values }
+        fun target(name: String): String? = languageCode(name)
         fun scriptLanguage(text: String): String? {
             val scripts = text.codePoints().toArray().filter { Character.isLetter(it) }.map { Character.UnicodeScript.of(it) }.toSet()
             return when {

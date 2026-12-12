@@ -121,6 +121,11 @@ struct NoteAttachments {
     let directory: URL
     var rows: [(name: String, file: String)]
 
+    init(directory: URL, rows: [(name: String, file: String)]) {
+        self.directory = directory
+        self.rows = rows
+    }
+
     init(_ note: LocalNote, in staging: URL? = nil) throws {
         directory = staging ?? note.directory
         let url = directory.appending(path: "attach.json")
@@ -138,6 +143,32 @@ struct NoteAttachments {
             }
             return (name, file)
         }
+    }
+
+    func publishStaged(_ changes: [(String, URL)]) throws {
+        let fm = FileManager.default, folder = directory.appending(path: "attach")
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let used = (try fm.contentsOfDirectory(atPath: folder.path)).compactMap(Int.init)
+        let largest = max(used.max() ?? -1, rows.compactMap { Int($0.file) }.max() ?? -1)
+        guard largest < Int.max - changes.count else { throw NoteEditError("첨부 파일이 너무 많아요.") }
+        var updated = rows, made: [URL] = [], obsolete: [URL] = []
+        var published = false
+        defer { if !published { for url in made { try? fm.removeItem(at: url) } } }
+        for (index, change) in changes.enumerated() {
+            let (name, source) = change
+            guard NoteLibrary.isAttachmentName(name) else { throw NoteEditError("첨부 이름을 확인해 주세요.") }
+            if let old = updated.firstIndex(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
+                obsolete.append(folder.appending(path: updated.remove(at: old).file))
+            }
+            let file = String(largest + index + 1), target = folder.appending(path: String(largest + index + 1))
+            try fm.moveItem(at: source, to: target)
+            made.append(target); updated.append((name, file))
+        }
+        updated.sort { $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) }
+        try NoteFiles.atomic(JSONSerialization.data(withJSONObject: updated.map { ["name": $0.name, "file": $0.file] }, options: .sortedKeys),
+                             to: directory.appending(path: "attach.json"))
+        published = true
+        for url in obsolete { try? fm.removeItem(at: url) }
     }
 
     func publish(_ changes: [(String, Data?)]) throws {

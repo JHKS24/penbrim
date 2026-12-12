@@ -320,6 +320,35 @@
     <string name="tool_bold">"Bold"</string>
     <string name="tool_color">"Pen colors"</string>
     <string name="tool_copy">"Copy"</string>
+    <string name="object_lock">"Lock"</string>
+    <string name="object_unlock">"Unlock"</string>
+    <string name="object_locked_toast">"This item is locked. Unlock it to move or delete it."</string>
+    <string name="object_locked_done">"Locked. It can no longer be moved, resized or deleted."</string>
+    <string name="object_unlocked_done">"Unlocked."</string>
+    <string name="object_lock_failed">"Could not save the lock."</string>
+    <string name="translate_from">"From"</string>
+    <string name="translate_auto">"Auto"</string>
+    <string name="word_ai_meaning">"Meaning from AI"</string>
+    <string name="word_on_device">"Translated on this device"</string>
+    <string name="word_by_ai">"Asked %1$s"</string>
+    <string name="word_languages">"Languages"</string>
+    <string name="obj_crop">"Crop"</string>
+    <string name="obj_lasso_crop">"Lasso crop"</string>
+    <string name="obj_rotate">"Rotate"</string>
+    <string name="obj_extract_text">"Extract text"</string>
+    <string name="obj_save_image">"Save image"</string>
+    <string name="obj_share">"Share"</string>
+    <string name="obj_saved_image">"Saved to Gallery."</string>
+    <string name="obj_save_failed">"Couldn\'t save the image."</string>
+    <string name="obj_cropped">"Picture cropped."</string>
+    <string name="obj_rotated">"Picture rotated."</string>
+    <string name="obj_reordered">"Order changed."</string>
+    <string name="obj_edit_failed">"Couldn\'t change the picture."</string>
+    <string name="crop_hint">"Drag a corner or an edge to choose what stays."</string>
+    <string name="crop_free_hint">"Draw around the part to keep."</string>
+    <string name="crop_reset">"Reset"</string>
+    <string name="text_translate_typed">"Translate typed text"</string>
+    <string name="no_app_to_share">"No app can share this."</string>
     <string name="tool_cut">"Cut"</string>
     <string name="tool_edit">"Customize toolbar"</string>
     <string name="tool_eraser">"Eraser"</string>
@@ -1284,4 +1313,8 @@
         <item quantity="one">%1$d width</item>
         <item quantity="other">%1$d widths</item>
     </plurals>
+    <string name="tip_new_note_style">"Touch and hold New note to choose the paper and how pages turn."</string>
+    <string name="translate_google_web">"Google Translate (online)"</string>
+    <string name="translate_google_web_note">"Text is read on this device, and only that text goes to Google Translate. Without internet, this device translates."</string>
+    <string name="translate_google_web_offline">"Could not reach online translation. Check your internet connection."</string>
 </resources>

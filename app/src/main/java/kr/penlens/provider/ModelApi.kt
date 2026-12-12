@@ -38,7 +38,7 @@ internal class Attachment(val token: String, val file: File, val prefix: String)
 
 internal data class ChatTurn(val question: String, val context: String, val answer: String, val tutorSessionId: String? = null)
 
-internal data class ChatPdf(val file: File, val digest: String)
+internal data class ChatPdf(val file: File, val digest: String, val coverage: NotePdfCoverage? = null)
 
 internal data class ChatFile(val name: String, val file: File)
 
@@ -132,11 +132,16 @@ internal object ModelApi {
         "Leave out greetings and repeated explanations. Use short headings and bullet points, keep formulas in LaTeX, and stay under about 600 words."
 
     fun pdfLimit(provider: Provider): Long = when (provider) {
-        Provider.CLAUDE -> 20L * 1024 * 1024
-        Provider.GEMINI -> 14L * 1024 * 1024
+        Provider.CLAUDE -> 80_000_000L
+        Provider.GEMINI -> 45L * 1024 * 1024
         else -> 45L * 1024 * 1024
     }
     const val PDF_PAGE_LIMIT = 600
+    fun pdfPageLimit(provider: Provider, window: Int? = null): Int = when (provider) {
+        Provider.CLAUDE -> if ((window ?: 0) >= 1_000_000) 600 else 100
+        Provider.GEMINI -> 1000
+        else -> PDF_PAGE_LIMIT
+    }
     private val CHAIN_ID = Regex("[A-Za-z0-9_-]{1,200}")
     private const val PDF_NOTE = "The PDF above is the user's whole note as it stands when this conversation's first question was asked, " +
         "with the handwriting drawn on its pages. Later questions may come with a newer screen image of the same note."
@@ -546,18 +551,18 @@ internal object ModelApi {
             chat.onConversationChanged?.invoke(id)
         }
         val response = send(buildChat(config, request), "POST")
-        if (durable && request.conversationId != null && response.code == 404) {
-            chat.onConversationChanged?.invoke(null)
-            return converseWith(config, chat.copy(untilDeleted = false, conversationId = null, keepOnServer = false, previous = null), send)
-                .copy(materialDigest = chat.pdf?.digest.orEmpty())
+        if (durable && response.code in 200..299 && request.conversationId != null) {
+            val items = JSONArray().put(JSONObject().put("type", "message").put("role", "user")
+                .put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", turnText(chat.question, chat.context)))))
+                .put(JSONObject().put("type", "message").put("role", "assistant").put("content", JSONArray()
+                    .put(JSONObject().put("type", "output_text").put("text", parse(config.provider, response.json, chat.webSearch).joinToString("\n\n")))))
+            val archived = send(ApiRequest("$OPENAI/conversations/${encode(request.conversationId)}/items",
+                headers(Provider.OPENAI, config.key), JSONObject().put("items", items)), "POST")
+            if (archived.code == 404) chat.onConversationChanged?.invoke(null)
+            else if (archived.code !in 200..299) throw failure(archived, false, Provider.OPENAI)
         }
         if (response.code !in 200..299) {
-            val error = response.json.optJSONObject("error")
-            if (chat.previous != null && response.code in setOf(400, 404) &&
-                (error?.optString("param") == "previous_response_id" || error?.optString("code").orEmpty().contains("previous_response"))) {
-                return converseWith(config, chat.copy(previous = null), send)
-            }
-            throw failure(response, chat.webSearch, config.provider, chat.pdf != null && chat.previous == null)
+            throw failure(response, chat.webSearch, config.provider, chat.pdf != null)
         }
         ApiUsage.record(config.provider, response.json)
         val keep = chat.keepOnServer && chat.allowServerStore && config.provider == Provider.OPENAI
@@ -585,10 +590,8 @@ internal object ModelApi {
             throw ApiProblem("이 연결은 PDF를 받지 않아요. 첨부한 PDF를 빼거나 다른 AI를 골라 주세요.")
         }
         val keep = chat.keepOnServer && chat.allowServerStore && config.provider == Provider.OPENAI
-        val conversation = chat.conversationId?.takeIf { keep && chat.untilDeleted }
-        val previous = chat.previous?.takeIf { conversation == null && keep && !chat.untilDeleted && it.matches(CHAIN_ID) }
-        val history = if (previous != null || conversation != null && chat.conversationHasHistory) emptyList() else chat.history
-        val pdf = if (previous != null || conversation != null && chat.pdfUnchanged || config.provider == Provider.COMPATIBLE) null else chat.pdf
+        val history = chat.history
+        val pdf = if (config.provider == Provider.COMPATIBLE) null else chat.pdf
         if (pdf != null && pdf.file.length() !in 1..pdfLimit(config.provider)) throw ApiProblem("노트 PDF가 너무 커서 보낼 수 없어요.")
         if (chat.files.any { it.file.length() < 1 } ||
             chat.files.sumOf { it.file.length() } + (pdf?.file?.length() ?: 0) > pdfLimit(config.provider)) {
@@ -605,8 +608,8 @@ internal object ModelApi {
             chat.tutorDirections?.let { add("Directions for this question:\n" + it) }
             if (chat.webSearch) add(WEB_INSTRUCTION.trim())
         }
-        val current = turnText(chat.question, if (conversation != null && chat.materialUnchanged) null else chat.context) + attachedText(chat)
-        val pdfNote = if (chat.promptCache) PDF_NOTE else PDF_NOTE_NOW
+        val current = turnText(chat.question, listOfNotNull(chat.pdf?.coverage?.contextLine, chat.context).joinToString("\n")) + attachedText(chat)
+        val pdfNote = chat.pdf?.coverage?.contextLine ?: if (chat.promptCache) PDF_NOTE else PDF_NOTE_NOW
         val system = if (chat.tutorDirections != null) INSTRUCTION else chat.instruction ?: INSTRUCTION
         return when (config.provider) {
             Provider.OPENAI, Provider.CHATGPT -> {
@@ -622,7 +625,7 @@ internal object ModelApi {
                 }
                 val parts = JSONArray().put(text(current))
                 extra.forEach { parts.put(text(it)) }
-                if (chat.imageJpeg != null && !(conversation != null && chat.materialUnchanged)) parts.put(JSONObject().put("type", "input_image")
+                if (chat.imageJpeg != null) parts.put(JSONObject().put("type", "input_image")
                     .put("image_url", "data:image/jpeg;base64,${chat.imageJpeg}").put("detail", "auto"))
                 chat.pictures.forEach { parts.put(JSONObject().put("type", "input_image")
                     .put("image_url", "data:image/jpeg;base64,$it").put("detail", "auto")) }
@@ -636,8 +639,6 @@ internal object ModelApi {
                 }
                 val body = JSONObject().put("model", config.model).put("store", keep)
                     .put("instructions", system).put("input", input)
-                if (conversation != null) body.put("conversation", conversation)
-                if (previous != null) body.put("previous_response_id", previous)
                 if (chat.promptCache) chat.cacheKey?.let { body.put("prompt_cache_key", it) }
                 if (config.provider == Provider.CHATGPT) body.put("stream", true)
                 else body.put("max_output_tokens", maxTokens)

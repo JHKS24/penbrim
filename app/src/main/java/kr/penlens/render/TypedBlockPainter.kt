@@ -48,7 +48,8 @@ internal class TypedBlockPainter {
                     layout.draw(canvas)
                     trailingMark(canvas, layout, block.text, block.rich, markPaint, 1f,
                         NoteColors.shown(INK, dark), NoteColors.shown(ACCENT, dark))
-                    if (layout.height > box.height() - 2 * PAD + 1f) {
+                    val slack = if (MathSpans.mayHave(block.text)) PAD else 1f
+                    if (layout.height > box.height() - 2 * PAD + slack) {
                         overflow.color = NoteColors.shown(INK, dark)
                         canvas.drawText("…", box.width() - 2 * PAD, box.height() - PAD, overflow)
                     }
@@ -141,7 +142,8 @@ internal class TypedBlockPainter {
 
         private fun layout(value: String, rich: RichText, width: Int, dark: Boolean = false): StaticLayout {
             val ink = NoteColors.shown(INK, dark)
-            val text: CharSequence = if (rich.isPlain) value else RichSpans.builder(value, rich, ink, NoteColors.shown(ACCENT, dark), dark)
+            val spans: CharSequence = if (rich.isPlain) value else RichSpans.builder(value, rich, ink, NoteColors.shown(ACCENT, dark), dark)
+            val text = MathSpans.decorate(value, spans, rich, width, ink)
             return StaticLayout.Builder.obtain(text, 0, text.length, paint(1f).apply { color = ink }, width)
                 .setIncludePad(false).setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)

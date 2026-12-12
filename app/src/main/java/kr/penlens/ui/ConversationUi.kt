@@ -45,7 +45,7 @@ internal object ConversationUi {
 
     fun sessions(ui: Ui, store: ConversationStore, scope: String?, sourceName: (String) -> String,
                  open: (String, String, String?) -> Unit, search: () -> Unit,
-                 export: (Conversation) -> Unit) = with(ui) {
+                 export: (Conversation) -> Unit, owner: (String, () -> Unit) -> Unit = { _, then -> then() }) = with(ui) {
         val ctx = ui.context
         val body = stack()
         val controls = row()
@@ -91,17 +91,21 @@ internal object ConversationUi {
                 more.setOnClickListener {
                     android.widget.PopupMenu(ctx, more).apply {
                         menu.add(ui.context.getString(R.string.chat_rename)).setOnMenuItemClickListener {
-                            textInput(ctx, ui.context.getString(R.string.ui_conversation_name), chat.title) { store.rename(key, it, chat.id) }; true
+                            textInput(ctx, ui.context.getString(R.string.ui_conversation_name), chat.title) { name -> owner(key) { store.rename(key, name, chat.id) } }; true
                         }
                         menu.add(ui.context.getString(R.string.chat_export)).setOnMenuItemClickListener { export(chat); true }
                         menu.add(ui.context.getString(R.string.chat_context_memos)).setOnMenuItemClickListener {
-                            store.select(key, chat.id); settings(ui, store, key); true
+                            owner(key) { store.select(key, chat.id); settings(ui, store, key) }; true
                         }
                         menu.add(ui.context.getString(R.string.chat_delete)).setOnMenuItemClickListener {
                             PenDialog.Builder(ctx).setTitle(ui.context.getString(R.string.chat_delete_q)).setMessage(chat.title)
                                 .setNegativeButton(ui.context.getString(R.string.c_cancel), null).setPositiveButton(ui.context.getString(R.string.c_delete)) { _, _ ->
-                                    store.removeThread(key, chat.id)
-                                    NoteChatPanel.forgetDraft(ctx, key, chat.id)
+                                    owner(key) {
+                                        val gone = runCatching { store.removeThread(key, chat.id) }.isSuccess &&
+                                            store.sessions(key).none { it.id == chat.id }
+                                        if (gone) NoteChatPanel.forgetDraft(ctx, key, chat.id)
+                                        else android.widget.Toast.makeText(ctx, R.string.chat_delete_failed, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
                                 }.show()
                             true
                         }
@@ -146,7 +150,8 @@ internal object ConversationUi {
 
     fun records(ui: Ui, store: ConversationStore, scope: String?, title: (String) -> String,
                 pageNumber: (AiRecord) -> Int?, openPage: (AiRecord) -> Unit,
-                open: (AiRecord) -> Unit, ask: (AiRecord, Boolean) -> Unit) = with(ui) {
+                open: (AiRecord) -> Unit, ask: (AiRecord, Boolean) -> Unit,
+                owner: (String, () -> Unit) -> Unit = { _, then -> then() }) = with(ui) {
         val ctx = ui.context
         val body = stack()
         val search = EditText(ctx).apply { hint = ui.context.getString(R.string.ui_search_questions_replies_notes_and_models); isSingleLine = true }
@@ -228,7 +233,12 @@ internal object ConversationUi {
             add(content, button(ui.context.getString(R.string.ui_delete_this_record), style="plain") {
                 PenDialog.Builder(ctx).setTitle(ui.context.getString(R.string.ui_delete_this_record_2)).setMessage(ui.context.getString(R.string.ui_delete_the_question_and_reply_if_openai_stores_a_copy_penlens_wil))
                     .setNegativeButton(ui.context.getString(R.string.c_cancel), null).setPositiveButton(ui.context.getString(R.string.ui_delete)) { _, _ ->
-                        store.removeRecord(item); detail.dismiss()
+                        owner(item.scope) {
+                            val gone = runCatching { store.removeRecord(item) }.isSuccess &&
+                                store.sessions(item.scope).none { chat -> chat.id == item.thread && chat.turns.any { it.id == item.turn.id } }
+                            if (gone) detail.dismiss()
+                            else android.widget.Toast.makeText(ctx, R.string.chat_delete_failed, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }.show()
             }, FILL, 42)
             detail.setOnDismissListener { pages.release() }

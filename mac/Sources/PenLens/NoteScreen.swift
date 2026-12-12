@@ -22,8 +22,10 @@ struct NoteScreen: View {
     @State private var tutor: TutorDriver?
     @State private var editor: NoteEditor?
     @State private var editState = EditState()
+    @State private var translating: TranslatePick?
     @State private var bridge = EditBridge()
     @State private var pageTick = 0
+    @State private var pageManager: PageManagerModel?
     @State private var magnification: CGFloat = 1
     @State private var position = 0
     @State private var scrollTick = 0
@@ -54,7 +56,13 @@ struct NoteScreen: View {
                 .background(Pal.paper)
             Rectangle().fill(Pal.border).frame(height: 1)
             if editor != nil && !editState.reading {
-                EditToolbar(state: editState) { bridge.perform($0) }
+                EditToolbar(state: editState) { action in
+                    switch action {
+                    case .math: openMath()
+                    case .calculator: openCalculator()
+                    default: bridge.perform(action)
+                    }
+                }
                 Rectangle().fill(Pal.border).frame(height: 1)
             }
             HStack(spacing: 0) {
@@ -122,6 +130,11 @@ struct NoteScreen: View {
         .onChange(of: editor.map(ObjectIdentifier.init)) { syncTutor() }
         .onReceive(NotificationCenter.default.publisher(for: TutorChoices.changed)) { _ in syncTutor() }
         .onChange(of: scrollTick) { _, _ in flashPill() }
+        .onChange(of: pageTick) { _, _ in
+            if let now = bridge.stack?.content, now !== content { content = now }
+            pageManager?.refresh(bridge.stack?.content ?? content, position: position)
+        }
+        .onChange(of: position) { _, now in pageManager?.refresh(nil, position: now) }
         .background {
             Group {
                 Button("") { openSearch() }.keyboardShortcut("f")
@@ -129,6 +142,7 @@ struct NoteScreen: View {
                 Button("") { step(-1) }.keyboardShortcut("g", modifiers: [.command, .shift])
                 Button("") { back() }.keyboardShortcut("[")
                 Button("") { magnification = min(PagesView.maxZoom, magnification * 1.25) }.keyboardShortcut("=")
+                Button("") { magnification = min(PagesView.maxZoom, magnification * 1.25) }.keyboardShortcut("+")
                 Button("") { magnification = max(PagesView.minZoom, magnification / 1.25) }.keyboardShortcut("-")
                 Button("") { magnification = 1 }.keyboardShortcut("0")
                 Button("") { toggleChat() }.keyboardShortcut("j")
@@ -139,6 +153,49 @@ struct NoteScreen: View {
             .opacity(0)
             .allowsHitTesting(false)
         }
+    }
+
+    private func openMath() {
+        guard let stack = bridge.stack else { return }
+        let here = stack.mathHere()
+        let model = MathEditModel(here: here)
+        let overlays = overlays
+        func insert() {
+            let tex = model.source.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tex.isEmpty else { model.problem = true; return }
+            MathStore.formulas.used(tex: tex)
+            overlays.dialog = nil
+            stack.putMath(tex, display: model.display, here: here)
+        }
+        overlays.show(DialogSpec(title: uiText(here == nil ? "수식" : "수식 고치기"), width: 640,
+                                 content: AnyView(MathEditor(model: model, close: { overlays.dialog = nil }, insert: insert)), buttons: [
+            DialogButton(label: uiText("c.cancel")) {},
+            DialogButton(label: uiText(here == nil ? "넣기" : "바꾸기"), keepOpen: true, run: insert),
+        ]))
+    }
+
+    private func openCalculator() {
+        let model = CalculatorModel()
+        let overlays = overlays
+        let stack = bridge.stack
+        func put(_ withSum: Bool) {
+            let sum: String, shown: String
+            if model.settled, let last = model.last {
+                (sum, shown) = last
+            } else {
+                let r = model.result
+                guard let value = r.value else { model.problem = r.error.map(CalculatorModel.message); return }
+                (sum, shown) = (CalculatorModel.spelled(model.expression.text.trimmingCharacters(in: .whitespaces), ans: CalculatorModel.ans), Calculator.format(value))
+            }
+            overlays.dialog = nil
+            stack?.putText(withSum ? sum + " = " + shown : shown)
+        }
+        overlays.show(DialogSpec(title: uiText("공학용 계산기"), width: 680,
+                                 content: AnyView(CalculatorPanel(model: model, close: { overlays.dialog = nil })), buttons: [
+            DialogButton(label: uiText("닫기")) {},
+            DialogButton(label: uiText("식과 함께 넣기"), keepOpen: true) { put(true) },
+            DialogButton(label: uiText("결과 넣기"), keepOpen: true) { put(false) },
+        ]))
     }
 
     private func jumpToRecord() {
@@ -206,8 +263,10 @@ struct NoteScreen: View {
                               withAnimation(.easeOut(duration: 0.2)) { panel.open = true }
                           },
                           editAsk: { editPDFAsk() },
+                          translate: { text, spot in translating = TranslatePick(text: text, rect: spot) },
                           audio: audio, resume: resume, bookmarks: bookmarks, left: { [id = note.id] in $0.save(id) },
                           tutor: editState.reading ? nil : tutor)
+                .modifier(TranslatePopover(pick: $translating))
             } else {
                 ProgressView()
             }
@@ -252,6 +311,18 @@ struct NoteScreen: View {
             Text(note.name).font(.pen(18, true)).foregroundStyle(Pal.ink).lineLimit(1)
                 .padding(.leading, 4).padding(.trailing, 6)
             Spacer(minLength: 0)
+            if let content, content.pageCount > 0 {
+                Button { showPageManager() } label: {
+                    Text("\(min(position + 1, content.pageCount)) / \(content.pageCount)")
+                        .font(.pen(13, true)).foregroundStyle(Pal.ink).monospacedDigit()
+                        .padding(.horizontal, 14).frame(height: 34)
+                        .background(Capsule().fill(Pal.neutral))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressStyle(radius: 17))
+                .help(uiText("페이지 관리"))
+                .padding(.trailing, 4)
+            }
             if let slot = slotInView {
                 let marked = bookmarks.contains(slot)
                 IconButton(icon: marked ? "ic_bookmark_filled" : "ic_bookmark", help: marked ? uiText("note.remove_bookmark_d") : uiText("note.bookmark_this_page_d"),
@@ -366,7 +437,9 @@ struct NoteScreen: View {
              MenuEntry(label: uiText("menu.ask_ai"), icon: "ic_sparkles") { if !ai.panel(note.id).open { toggleChat() } }]
             + (tutor != nil ? [MenuEntry(label: uiText("강의 자막 넣기"), icon: "ic_captions") { showLectures() }] : []),
             [MenuEntry(label: uiText("menu.fullscreen"), icon: "ic_maximize") { (NSApp.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil) },
-             MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { railOpen.toggle() }]
+             MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { railOpen.toggle() },
+             MenuEntry(label: uiText("페이지 관리"), icon: "ic_layout_grid") { showPageManager() },
+             MenuEntry(label: uiText("페이지 설정"), icon: "ic_settings") { showPageSettings() }]
             + (scheme == .dark ? [MenuEntry(label: uiText("menu.note_invert"), icon: "ic_contrast", checked: noteDark) { NoteDark.set(!noteDark) }] : [])
             + [MenuEntry(label: uiText("menu.zoom_in"), icon: "ic_zoom_in") { magnification = min(PagesView.maxZoom, magnification * 1.25) },
              MenuEntry(label: uiText("menu.zoom_out"), icon: "ic_zoom_out") { magnification = max(PagesView.minZoom, magnification / 1.25) },
@@ -376,9 +449,9 @@ struct NoteScreen: View {
              },
              MenuEntry(label: uiText("menu.media"), icon: "ic_paperclip") { showMedia() }],
         ], icons: [
-            MenuEntry(label: uiText("menu.save_pdf"), icon: "ic_file_down") { PDFSaver.save(content?.note ?? note) { overlays.notify($0) } },
-            MenuEntry(label: uiText("menu.share"), icon: "ic_share") { PDFSaver.share(content?.note ?? note, at: frame) { overlays.notify($0) } },
-            MenuEntry(label: uiText("menu.print"), icon: "ic_printer") { PDFSaver.print(content?.note ?? note) { overlays.notify($0) } },
+            MenuEntry(label: uiText("menu.save_pdf"), icon: "ic_file_down") { bridge.stack?.commitTyping(); PDFSaver.save(content?.note ?? note) { overlays.notify($0) } },
+            MenuEntry(label: uiText("menu.share"), icon: "ic_share") { bridge.stack?.commitTyping(); PDFSaver.share(content?.note ?? note, at: frame) { overlays.notify($0) } },
+            MenuEntry(label: uiText("menu.print"), icon: "ic_printer") { bridge.stack?.commitTyping(); PDFSaver.print(content?.note ?? note) { overlays.notify($0) } },
             MenuEntry(label: uiText("set.title"), icon: "ic_settings") { openSettings() },
         ])
     }
@@ -428,6 +501,38 @@ struct NoteScreen: View {
                     }
                 }
         }], width: 280))
+    }
+
+    private func showPageSettings() {
+        guard let content = bridge.stack?.content ?? content else { return }
+        guard let stack = bridge.stack, editor != nil, !editState.reading else {
+            overlays.notify(uiText("note.download_the_note_to_this_mac_to_bookmark_a")); return
+        }
+        let choice = NoteStyleChoice(template: content.template, size: content.size, layout: content.layout ?? .CONTINUOUS,
+                                     color: content.background)
+        let pdf = note.kind == .pdf
+        let picker = pdf ? AnyView(PdfTurnPicker(choice: choice))
+            : AnyView(NoteStylePicker(choice: choice, sizeEditable: content.isBlank, showsColor: true, showsKeep: false))
+        overlays.show(DialogSpec(title: uiText("페이지 설정"), width: pdf ? 440 : 700, content: picker,
+                                 buttons: [DialogButton(label: uiText("c.cancel")) {},
+                                           DialogButton(label: uiText("적용")) {
+                                               stack.applyStyle(choice.style, layout: choice.layout)
+                                           }]))
+    }
+
+    private func showPageManager() {
+        guard let content = bridge.stack?.content ?? content else { return }
+        let model = PageManagerModel(content: content, position: position)
+        pageManager = model
+        let writable = editor != nil && !editState.reading
+        overlays.show(DialogSpec(title: uiText("페이지 관리"), width: 900, content: AnyView(
+            PageManager(model: model, editable: writable, deletable: writable && note.kind != .pdf,
+                        go: { index in jump = index; overlays.dialog = nil },
+                        move: { order, slot in bridge.stack?.setPageOrder(order, focus: slot) },
+                        duplicate: { bridge.stack?.duplicatePages($0) },
+                        remove: { bridge.stack?.removePages($0) },
+                        add: { bridge.stack?.addPage(after: max(0, (bridge.stack?.content.order.count ?? 1) - 1)) })
+        ), buttons: [DialogButton(label: uiText("range.close")) {}]))
     }
 
     private func pageMenu(_ frame: CGRect) -> MenuSpec {
@@ -574,7 +679,7 @@ struct PageRail: View {
     }
 }
 
-private struct RailDrag: Codable {
+struct RailDrag: Codable {
     static let type = UTType(exportedAs: "kr.penlens.page-slots", conformingTo: .json)
     let note: String
     let slots: [Int]
@@ -610,44 +715,51 @@ struct PageThumb: View {
     let number: Int
     let chosen: Bool
     var marked = false
+    var width: CGFloat = 96
     let open: () -> Void
     @State private var image: NSImage?
+    @State private var edits = 0
     @Environment(\.colorScheme) private var scheme
     @AppStorage(NoteDark.key) private var noteDark = true
     private var dark: Bool { scheme == .dark && noteDark }
 
     var body: some View {
         let aspect = max(0.05, content.aspect(slot: slot))
-        Button(action: open) {
-            VStack(spacing: 0) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 4).fill(Pal.paper)
-                    RoundedRectangle(cornerRadius: 4).strokeBorder(Pal.border, lineWidth: 1)
-                    if let image { Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack(spacing: 2) {
-                    Text("\(number)").font(.pen(12, true)).foregroundStyle(chosen ? Pal.accent : Pal.muted)
-                    if marked { Icon(name: "ic_bookmark_filled", size: 12, tint: Pal.accent) }
-                }
-                .frame(height: 20)
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 4).fill(Pal.paper)
+                RoundedRectangle(cornerRadius: 4).strokeBorder(Pal.border, lineWidth: 1)
+                if let image { Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
             }
-            .padding(6)
-            .frame(height: (96 / aspect).rounded() + 34)
-            .background {
-                if chosen {
-                    RoundedRectangle(cornerRadius: 10).fill(Pal.active)
-                    RoundedRectangle(cornerRadius: 10).strokeBorder(Pal.chosen, lineWidth: 1)
-                }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 2) {
+                Text("\(number)").font(.pen(width > 120 ? 14 : 12, true)).foregroundStyle(chosen ? Pal.accent : Pal.muted)
+                if marked { Icon(name: "ic_bookmark_filled", size: 12, tint: Pal.accent) }
             }
-            .contentShape(Rectangle())
+            .frame(height: 20)
         }
-        .buttonStyle(.plain)
+        .padding(6)
+        .frame(height: (width / aspect).rounded() + 34)
+        .background {
+            if chosen {
+                RoundedRectangle(cornerRadius: 10).fill(Pal.active)
+                RoundedRectangle(cornerRadius: 10).strokeBorder(Pal.chosen, lineWidth: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open() }
         .accessibilityLabel(marked ? uiText("note.page_bookmarked", "\(number)") : uiText("chat.page", "\(number)"))
-        .task(id: "\(ObjectIdentifier(content))/\(slot)/\(dark)") {
-            let content = content, slot = slot, dark = dark
-            let cg = await Task.detached(priority: .utility) { content.image(slot: slot, width: 192, dark: dark) }.value
-            if !Task.isCancelled, let cg { image = NSImage(cgImage: cg, size: CGSize(width: 96, height: CGFloat(cg.height) / 2)) }
+        .onReceive(NotificationCenter.default.publisher(for: EditablePageStack.pagesEdited)) { note in
+            if (note.object as AnyObject?) === content, (note.userInfo?["slots"] as? [Int])?.contains(slot) == true { edits &+= 1 }
+        }
+        .task(id: "\(ObjectIdentifier(content))/\(slot)/\(dark)/\(Int(width))/\(edits)") {
+            if edits > 0 { try? await Task.sleep(for: .milliseconds(400)); if Task.isCancelled { return } }
+            let content = content, slot = slot, dark = dark, pixels = Int(width * 2)
+            let cg = await Task.detached(priority: .utility) { content.image(slot: slot, width: pixels, dark: dark) }.value
+            if !Task.isCancelled, let cg { image = NSImage(cgImage: cg, size: CGSize(width: CGFloat(cg.width) / 2, height: CGFloat(cg.height) / 2)) }
         }
     }
 }

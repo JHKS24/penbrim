@@ -63,6 +63,8 @@ internal class NoteChatPanel(
         val suggest: (SuggestAsk, (Result<List<String>>) -> Unit) -> Boolean = { ask, _ -> ask.picture?.recycle(); false },
         val suggestOn: () -> Boolean = { false },
         val setSuggestOn: (Boolean) -> Unit = {},
+        val fileOf: (kr.penlens.context.TurnFile) -> java.io.File? = { null },
+        val openFile: (kr.penlens.context.TurnFile, java.io.File) -> Unit = { _, _ -> },
     )
 
     class SuggestAsk(val picture: Bitmap?, val text: String?, val quote: String?, val recent: List<String>, val provider: Provider?)
@@ -383,6 +385,28 @@ internal class NoteChatPanel(
         }
     }
 
+    private val thumbnails = android.util.LruCache<String, Bitmap>(30)
+    private val thumbnailWork by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    private fun thumbnail(view: ImageView, file: java.io.File) {
+        val key = file.path + "#" + file.lastModified()
+        thumbnails.get(key)?.let { view.setImageBitmap(it); return }
+        view.tag = key
+        val edge = ui.dp(56) * 2
+        thumbnailWork.execute {
+            val picture = runCatching {
+                android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file)) { decoder, info, _ ->
+                    val long = maxOf(info.size.width, info.size.height)
+                    if (long > edge) decoder.setTargetSampleSize(long / edge)
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }.getOrNull() ?: return@execute
+            view.post {
+                thumbnails.put(key, picture)
+                if (view.tag == key) view.setImageBitmap(picture)
+            }
+        }
+    }
+
     private fun rowRipple() = android.graphics.drawable.RippleDrawable(
         android.content.res.ColorStateList.valueOf(Palette.inkA(0x1A)), null, ui.shape(Palette.paper, 0))
 
@@ -578,13 +602,14 @@ internal class NoteChatPanel(
                 add(context.getString(R.string.ai_usage_cost_note, kr.penlens.provider.ApiPrices.CHECKED))
             }
         })
-        val pdfMb = provider?.let { kr.penlens.provider.ModelApi.pdfLimit(it) / (1024 * 1024) }
         if (show == Usage.CONTEXT) section(context.getString(R.string.ai_usage_limits_title), listOfNotNull(
             context.getString(R.string.ai_limit_question, kr.penlens.context.ConversationStore.QUESTION_LIMIT),
             context.getString(R.string.ai_limit_note, kr.penlens.context.ConversationStore.CONTEXT_LIMIT),
-            context.getString(R.string.ai_limit_history, kr.penlens.context.ConversationStore.TURN_LIMIT, kr.penlens.context.ConversationStore.TRIM),
+            context.getString(R.string.ai_limit_history,
+                "%,d".format(kr.penlens.context.ConversationStore.historyBudget(windowSize)), kr.penlens.context.ConversationStore.HISTORY_BLOCK),
             context.getString(R.string.ai_limit_memos, kr.penlens.context.ConversationStore.MEMO_BUDGET),
-            pdfMb?.let { context.getString(R.string.ai_limit_pdf, kr.penlens.provider.ModelApi.PDF_PAGE_LIMIT, it) },
+            provider?.let { p -> context.getString(R.string.ai_limit_pdf, kr.penlens.provider.ModelApi.pdfPageLimit(p, windowSize),
+                kr.penlens.provider.ModelApi.pdfLimit(p) / (1024 * 1024)) },
             context.getString(R.string.ai_limit_attach, kr.penlens.provider.ChatLimits.PICTURES, kr.penlens.provider.ChatLimits.PICTURE_EDGE,
                 kr.penlens.provider.ChatLimits.FILES, kr.penlens.provider.ChatLimits.TEXT_CHARS),
             context.getString(R.string.ai_limit_web, kr.penlens.provider.ModelApi.WEB_SEARCH_CAP)))
@@ -1181,9 +1206,40 @@ internal class NoteChatPanel(
             (shown.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
             return shown
         }
+        fun turnFiles(files: List<kr.penlens.context.TurnFile>) {
+            val strip = row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+            files.forEachIndexed { n, file ->
+                val local = ai?.fileOf?.invoke(file)
+                val view: View = if (file.kind == "picture") ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = shape(Palette.neutral, 10, Palette.borderSoft); clipToOutline = true
+                    contentDescription = context.getString(R.string.ai_turn_picture_desc, file.name)
+                    if (local != null) thumbnail(this, local)
+                } else row().apply {
+                    background = shape(Palette.paper, 10, Palette.border); pad(this, 10, 0)
+                    contentDescription = context.getString(R.string.ai_turn_file_desc, file.name)
+                    add(this, ImageView(context).apply {
+                        setImageResource(R.drawable.ic_file_text); setColorFilter(Palette.muted); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, 16, 16, right = 6)
+                    add(this, text(file.name, 13, Palette.ink).apply {
+                        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE; maxWidth = dp(180)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, WRAP, WRAP)
+                }
+                if (local == null) view.alpha = .45f
+                view.setOnClickListener {
+                    if (local != null && local.isFile) ai?.openFile?.invoke(file, local) else toast(context.getString(R.string.ai_turn_file_missing))
+                }
+                add(strip, view, if (file.kind == "picture") 56 else WRAP, if (file.kind == "picture") 56 else 36, left = if (n == 0) 0 else 6)
+            }
+            val scroll = android.widget.HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(strip) }
+            add(history, scroll, WRAP, WRAP, left = 40, bottom = 8)
+            (scroll.layoutParams as LinearLayout.LayoutParams).gravity = Gravity.END
+        }
         var partialView: android.widget.TextView? = null
+        val liveViews = mutableMapOf<String, android.widget.TextView>()
         paintMessages = {
-            partialView = null; searchAnchor = null
+            partialView = null; searchAnchor = null; liveViews.clear()
             history.removeAllViews(); emptyHeading = null; emptyAlong = null
             val chat = activeSpace().current
             select(chat.id)
@@ -1210,12 +1266,17 @@ internal class NoteChatPanel(
                 val catchUp = CatchUp.isQuestion(turn.question)
                 val again = offset > 0 && turn.revisionOf != null && turns[index - 1].id == turn.revisionOf
                 if (!again || turn.id == target) {
-                    val question = bubble(if (catchUp) CatchUp.LABEL else turn.question, Palette.ink, true, 4, 8)
+                    val question = bubble(if (catchUp) CatchUp.LABEL else turn.question, Palette.ink, true, 4, if (turn.files.isEmpty()) 8 else 6)
+                    if (turn.files.isNotEmpty()) turnFiles(turn.files)
                     if (turn.id == target) anchor = question
                 }
                 val state = listOf(ConversationUi.status(context, turn), turn.error.orEmpty()).filter(String::isNotBlank).joinToString(" · ")
                 if (state.isNotEmpty()) add(history, text(state, 13, Palette.muted), FILL, WRAP, bottom = 8)
                 if (turn.answer.isEmpty()) return@forEachIndexed
+                if (turn.status == "pending") {
+                    liveViews[turn.id] = text(turn.answer, 14, Palette.ink).also { add(history, it, FILL, WRAP, bottom = 14) }
+                    return@forEachIndexed
+                }
                 val (shown, spot) = if (place != null) LecturePlace.read(turn.answer, catchUp) else turn.answer to null
                 pages.attach(history, "${chat.id}#$index#${turn.question.hashCode()}#${shown.hashCode()}", shown, right = 12, bottom = 2)
                 val usage = turn.usage
@@ -1246,12 +1307,23 @@ internal class NoteChatPanel(
                 showJumps()
             }
         }
+        fun growLive(chat: kr.penlens.context.Conversation): Boolean {
+            val before = renderedChat ?: return false
+            if (liveViews.isEmpty() || before.copy(turns = chat.turns) != chat || before.turns.size != chat.turns.size) return false
+            for ((old, now) in before.turns.zip(chat.turns)) {
+                if (old == now) continue
+                if (old.id != now.id || now.status != "pending" || old.copy(answer = now.answer) != now || now.id !in liveViews) return false
+            }
+            for (turn in chat.turns) if (turn.status == "pending") liveViews[turn.id]?.text = turn.answer
+            renderedChat = chat
+            return true
+        }
         val saved = context.getSharedPreferences(kr.penlens.context.ConversationStore.PREFS, Context.MODE_PRIVATE)
         val changed = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (!disposed && key == scopeKey) {
                 val chat = activeSpace().current
                 if (chat.id != threadId) { select(chat.id); refresh() }
-                else if (!busy && chat != renderedChat) paintMessages?.invoke()
+                else if (!busy && chat != renderedChat && !growLive(chat)) paintMessages?.invoke()
                 else if (busy) chat.turns.firstOrNull { it.id == session.sending?.id }?.let {
                     if (it.status != "pending") root.post { if (!disposed) refresh() }
                     else if (it.answer.isNotEmpty()) partialView?.apply { text = it.answer; setTextColor(Palette.ink) }
@@ -1909,14 +1981,13 @@ internal class NoteChatPanel(
         fun shortName(p: Provider) = when (p) { Provider.OPENAI -> "OpenAI"; Provider.CHATGPT -> "ChatGPT"; Provider.CLAUDE -> "Claude"; Provider.GEMINI -> "Gemini"; Provider.COMPATIBLE -> "다른 API" }
 
         fun plain(markdown: String): String = markdown.lines()
-            .filterNot { it.trim().matches(Regex("\\|?\\s*:?-{3,}.*")) || it.trim().startsWith("```") }
+            .filterNot { it.trim().matches(Regex("([-*_]\\s*){3,}")) || it.trim().startsWith("```") }
             .joinToString("\n") { line ->
                 line.replace(Regex("^\\s{0,3}#{1,6}\\s+"), "")
                     .replace(Regex("^(\\s*)[-*+]\\s+"), "$1• ")
                     .replace(Regex("^\\s*>\\s?"), "")
                     .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1").replace(Regex("__(.+?)__"), "$1")
                     .replace("`", "")
-                    .replace(Regex("\\$\\$?([^$]+?)\\$\\$?"), "$1")
             }.replace(Regex("\n{3,}"), "\n\n").trim()
     }
 }

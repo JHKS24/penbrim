@@ -39,6 +39,7 @@ public struct ChatAttachment: Sendable, Identifiable, Equatable {
 public enum ChatLimits {
     public static func pdfBytes(_ provider: ChatProvider) -> Int { ChatPDF.limit(provider) }
     public static let pdfPages = ChatPDF.pageLimit
+    public static func pdfPages(_ provider: ChatProvider, window: Int? = nil) -> Int { ChatPDF.pages(provider, window: window) }
     public static let pictures = 5
     public static let files = 3
     public static let textCharacters = 100_000
@@ -51,10 +52,14 @@ public struct ChatAsk: Sendable {
     public var provider: ChatProvider
     public var model: String
     public var effort: String?
+    public var contextWindow: Int? = nil
     public var question: String
     public var image: ChatImage?
     public var noteText: String?
     public var pdf: URL?
+    public var pdfPageOrder: [Int]? = nil
+    public var onPDFSelection: (@MainActor @Sendable (ChatPDFSelection) -> Void)? = nil
+    public var pdfCacheDirectory: URL? = nil
     public var web: Bool
     public var includeHistory: Bool
     public var space: String
@@ -83,11 +88,11 @@ public struct ChatAsk: Sendable {
 
     public init(provider: ChatProvider, model: String, effort: String? = nil, question: String,
                 image: ChatImage? = nil, noteText: String? = nil, pdf: URL? = nil, web: Bool = false,
-                includeHistory: Bool = true, space: String, conversationId: String, again: Int? = nil, by: String = "") {
+                includeHistory: Bool = true, space: String, conversationId: String, again: Int? = nil, by: String = "", contextWindow: Int? = nil) {
         self.provider = provider; self.model = model; self.effort = effort; self.question = question
         self.image = image; self.noteText = noteText; self.pdf = pdf; self.web = web
         self.includeHistory = includeHistory; self.space = space; self.conversationId = conversationId
-        self.again = again; self.by = by
+        self.again = again; self.by = by; self.contextWindow = contextWindow
     }
 }
 

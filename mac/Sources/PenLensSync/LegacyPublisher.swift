@@ -8,7 +8,7 @@ extension NotePublisher {
         let generation: Int64
         var replacesContent: Bool? = nil
     }
-    func legacy(ids: Set<String>?) async throws {
+    func legacy(ids: Set<String>?, afterSnapshot: @Sendable (String) throws -> Void = { _ in }) async throws {
         for path in try FileManager.default.contentsOfDirectory(at: store.outbox, includingPropertiesForKeys: nil).filter({ $0.pathExtension == "legacy" }).sorted(by: { $0.path < $1.path }) {
             try await sendLegacy(JSONDecoder().decode(LegacyPending.self, from: Data(contentsOf: path)), path: path)
         }
@@ -18,10 +18,12 @@ extension NotePublisher {
             if await reader.isOversized(note.id, generation: generation) { continue }
             let pending: LegacyPending, path: URL
             do {
-                let capture = try store.capture(note.id, library: library, previous: nil, generation: 1)
+                let capture = try store.capture(note.id, library: library, previous: nil, generation: 1) { try afterSnapshot(note.id) }
                 let snapshot = try store.snapshot(store.image(capture.image.manifest)), ref = try store.intern(snapshot)
                 pending = LegacyPending(id: note.id, sha: ref.sha256, base: try LocalEdits.read(in: note.directory)?.base ?? note.sha, generation: capture.generation)
                 path = store.outbox.appending(path: "\(note.id)-\(capture.generation).legacy")
+            } catch is WriterStore.CaptureChanged {
+                continue
             } catch RemoteError.tooLarge {
                 await reader.markOversized(note.id, generation: generation)
                 refused.append(note.name)

@@ -79,6 +79,7 @@ final class EditState {
     @ObservationIgnored var cardClosedAt = Date.distantPast
     var brush: InkStroke.Brush = .ballpoint { didSet { save() } }
     var penColor: UInt32 = 0xFF25_2525 { didSet { save() } }
+    var penGradient = 0 { didSet { save() } }
     var penSize: Float = 0.6 { didSet { save() } }
     var markColor: UInt32 = 0xFFF7_EB00 { didSet { save() } }
     var markSize: Float = 0.6 { didSet { save() } }
@@ -93,6 +94,7 @@ final class EditState {
         if let raw = d.string(forKey: "edit-tool"), let t = EditTool(rawValue: raw), t != .text { toolBeforeText = t; tool = t }
         if let raw = d.string(forKey: "edit-brush"), let b = InkStroke.Brush(rawValue: raw) { brush = b }
         if d.object(forKey: "edit-pen-color") != nil { penColor = UInt32(truncatingIfNeeded: d.integer(forKey: "edit-pen-color")) }
+        penGradient = InkGradients.ids.contains(d.integer(forKey: "edit-pen-gradient")) ? d.integer(forKey: "edit-pen-gradient") : 0
         if d.object(forKey: "edit-pen-size") != nil { penSize = min(5, max(0.1, d.float(forKey: "edit-pen-size"))) }
         if d.object(forKey: "edit-mark-color") != nil { markColor = UInt32(truncatingIfNeeded: d.integer(forKey: "edit-mark-color")) }
         if d.object(forKey: "edit-mark-size") != nil { markSize = min(5, max(0.1, d.float(forKey: "edit-mark-size"))) }
@@ -112,6 +114,7 @@ final class EditState {
         d.set(tool.rawValue, forKey: "edit-tool")
         d.set(brush.rawValue, forKey: "edit-brush")
         d.set(Int(penColor), forKey: "edit-pen-color")
+        d.set(penGradient, forKey: "edit-pen-gradient")
         d.set(penSize, forKey: "edit-pen-size")
         d.set(Int(markColor), forKey: "edit-mark-color")
         d.set(markSize, forKey: "edit-mark-size")
@@ -126,7 +129,7 @@ final class EditState {
 
     var color: UInt32 {
         get { tool == .highlighter ? markColor : penColor }
-        set { if tool == .highlighter { markColor = newValue } else { penColor = newValue } }
+        set { if tool == .highlighter { markColor = newValue } else { penColor = newValue; penGradient = 0 } }
     }
 
     var size: Float {
@@ -143,6 +146,13 @@ final class EditState {
     func inkColor(highlighter: Bool) -> UInt32 {
         let alpha = UInt32((markOpacity * 255).rounded())
         return highlighter ? (markColor & 0x00FF_FFFF) | (alpha << 24) : penColor | 0xFF00_0000
+    }
+
+    func inkGradient(highlighter: Bool) -> Int { highlighter ? 0 : penGradient }
+
+    func pickGradient(_ id: Int) {
+        penColor = InkGradients.first(id) | 0xFF00_0000
+        penGradient = id
     }
 
     func range(highlighter: Bool) -> ClosedRange<Float> { highlighter ? 0.3...5 : 0.1...5 }
@@ -164,7 +174,7 @@ struct EditToolbar: View {
         ScrollView(.horizontal) {
             if state.tool == .text {
                 TextToolbar(text: state.text, handwriting: { state.tool = state.toolBeforeText == .text ? .pen : state.toolBeforeText },
-                            insertBox: { act(.textBox) })
+                            insertBox: { act(.textBox) }, math: { act(.math) }, calculator: { act(.calculator) })
             } else {
                 row
             }
@@ -210,6 +220,8 @@ struct EditToolbar: View {
             }
             IconButton(icon: "ic_clipboard_paste", help: uiText("tool.paste_v"), box: 40) { act(.paste) }
             IconButton(icon: "ic_image_plus", help: uiText("tool.image"), box: 40) { act(.picture) }
+            IconButton(icon: "ic_sigma", help: uiText("수식 넣기"), box: 40) { act(.math) }
+            IconButton(icon: "ic_calculator", help: uiText("공학용 계산기"), box: 40) { act(.calculator) }
         }
         .padding(.horizontal, 10)
         .frame(height: 52)
@@ -220,7 +232,7 @@ struct EditToolbar: View {
     }
 
     private func swatch(_ ink: UInt32) -> some View {
-        let chosen = state.color & 0x00FF_FFFF == ink & 0x00FF_FFFF
+        let chosen = state.color & 0x00FF_FFFF == ink & 0x00FF_FFFF && (state.tool == .highlighter || state.penGradient == 0)
         return Button { state.color = ink } label: {
             Circle().fill(Color(ink: ink)).frame(width: 22, height: 22)
                 .overlay(Circle().strokeBorder(Pal.paper, lineWidth: chosen ? 2 : 0).padding(2))
@@ -245,7 +257,10 @@ struct EditToolbar: View {
     }
 }
 
-enum EditAction { case undo, redo, cut, copy, paste, delete, picture, textBox, clearPage, selectAll, addPage(PageSource) }
+enum EditAction {
+    case undo, redo, cut, copy, paste, delete, picture, textBox, clearPage, selectAll, addPage(PageSource)
+    case math, calculator
+}
 
 enum PageSource: CaseIterable {
     case blank, duplicate

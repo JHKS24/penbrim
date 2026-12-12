@@ -3,6 +3,8 @@ package kr.penlens.domain
 import java.io.InputStream
 import java.util.UUID
 
+enum class NoteLayout { CONTINUOUS, SINGLE }
+
 enum class Kind { PDF, NOTE }
 enum class Tool { PEN, HIGHLIGHTER, ERASER, SELECT, AREA_ERASER, LASSO, TEXT }
 
@@ -21,7 +23,7 @@ data class Point(val x: Float, val y: Float, val pressure: Float = 1f)
 data class Region(val left: Float, val top: Float, val right: Float, val bottom: Float)
 data class PageImage(val id: String, val page: Int, val bounds: Region, val createdAt: Long, val ext: String)
 data class Stroke(val tool: Tool, val color: Int, val width: Float, val points: List<Point>,
-                  val brush: Brush = Brush.BALLPOINT, val at: Long = 0L)
+                  val brush: Brush = Brush.BALLPOINT, val at: Long = 0L, val gradient: Int = 0)
 data class Notebook(
     val id: String, val name: String, val kind: Kind, val folder: String,
     val pages: Int = 1, val page: Int = 0, val modified: Long = 0
@@ -74,6 +76,7 @@ class Editor(initial: Notebook, private val store: NotebookStore) {
     var thickness = .6f
     var brush = Brush.BALLPOINT
     var opacity = 1f
+    var gradient = 0
     var pressure = true
     var zoom = 1f
     var panX = 0f
@@ -150,10 +153,10 @@ class Editor(initial: Notebook, private val store: NotebookStore) {
                 also: ((undo: Boolean) -> Unit)? = null) {
         if (page !in 0 until notebook.pages || page == notebook.page) return
         val from = Part(notebook.page, strokes, keep)
-        saveInk(keep)
         goTo(page, preloaded)
         val to = Part(page, strokes, strokes + added)
         saveInk(to.after)
+        store.saveInk(notebook.id, from.slot, keep)
         record(Change(listOf(from, to), also))
     }
 

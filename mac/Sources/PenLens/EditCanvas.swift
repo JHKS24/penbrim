@@ -42,6 +42,7 @@ final class EditablePageStack: PageStack {
         case move(slot: Int, picked: Set<Int>, images: Set<String>, start: CGPoint, offset: CGSize, lifted: Bool,
                   original: [InkStroke], carried: [InkStroke], rows: [PageImageRow], boxes: [TypedBlock])
         case pan(start: CGPoint, origin: CGPoint)
+        case resize(slot: Int, id: String, picture: Bool, start: CGRect, fixed: CGPoint, now: CGRect)
     }
 
     private var gesture = Gesture.none
@@ -85,6 +86,7 @@ final class EditablePageStack: PageStack {
         NotificationCenter.default.addObserver(self, selector: #selector(saveTyping), name: TextFace.changed, object: nil)
         notesLayer.host = self
         notesLayer.load(editor.content.note.pageNotes())
+        locks = editor.content.note.locks()
     }
 
     let notesLayer = PageNotesLayer()
@@ -176,8 +178,10 @@ final class EditablePageStack: PageStack {
     func use(_ next: NoteEditor) {
         guard next !== editor else { return }
         next.content.hiddenTexts = content.hiddenTexts
+        next.content.hiddenImages = content.hiddenImages
         editor = next
         notesLayer.load(next.content.note.pageNotes())
+        locks = next.content.note.locks()
         selection = nil
         pdfPick = nil
         content = next.content
@@ -281,15 +285,104 @@ final class EditablePageStack: PageStack {
 
     private func selectionRect() -> CGRect? {
         guard let selection, !selection.isEmpty, let f = frame(of: selection.slot) else { return nil }
-        var box = CGRect.null
         let strokes = editor.strokes(slot: selection.slot)
-        for i in selection.strokes where strokes.indices.contains(i) {
-            let pad = CGFloat(strokes[i].width) * f.width / 2 + 2
-            for q in strokes[i].points { box = box.union(CGRect(origin: onScreen(q, f), size: .zero).insetBy(dx: -pad, dy: -pad)) }
+        return groupRect(selection.strokes.sorted().filter { strokes.indices.contains($0) }.map { strokes[$0] },
+                         editor.images(slot: selection.slot).filter { selection.images.contains($0.id) },
+                         editor.texts(slot: selection.slot).filter { selection.texts.contains($0.id) }, in: f)
+    }
+
+    private func groupRect(_ strokes: [InkStroke], _ rows: [PageImageRow], _ boxes: [TypedBlock], in f: CGRect) -> CGRect? {
+        var box = CGRect.null
+        for stroke in strokes {
+            let pad = CGFloat(stroke.width) * f.width / 2 + 2
+            for q in stroke.points { box = box.union(CGRect(origin: onScreen(q, f), size: .zero).insetBy(dx: -pad, dy: -pad)) }
         }
-        for row in editor.images(slot: selection.slot) where selection.images.contains(row.id) { box = box.union(rect(row.bounds, in: f)) }
-        for block in editor.texts(slot: selection.slot) where selection.texts.contains(block.id) { box = box.union(rect(block.bounds, in: f)) }
+        for row in rows { box = box.union(rect(row.bounds, in: f)) }
+        for block in boxes { box = box.union(rect(block.bounds, in: f)) }
         return box.isNull ? nil : box.insetBy(dx: -6, dy: -6)
+    }
+
+    private var locks: Set<String> = []
+
+    private func isLocked(_ id: String) -> Bool { locks.contains(id.lowercased()) }
+
+    private var selectionLocked: Bool {
+        guard let selection else { return false }
+        return selection.images.contains(where: isLocked) || selection.texts.contains(where: isLocked)
+    }
+
+    private func setLocked(_ ids: Set<String>, _ locked: Bool) {
+        let ids = Set(ids.map { $0.lowercased() })
+        let next = locked ? locks.union(ids) : locks.subtracting(ids)
+        guard next != locks else { return }
+        do { try editor.setLocks(next) } catch { notify(uiText("edit.lock_failed")); return }
+        locks = next
+        notify(uiText(locked ? "edit.locked_done" : "edit.unlocked_done"))
+        overlay.needsDisplay = true
+    }
+
+    private func resizable() -> (slot: Int, id: String, picture: Bool, bounds: CGRect, frame: CGRect)? {
+        guard let selection, selection.strokes.isEmpty, selection.images.count + selection.texts.count == 1,
+              !selectionLocked, let f = frame(of: selection.slot) else { return nil }
+        if let id = selection.images.first, let row = editor.images(slot: selection.slot).first(where: { $0.id == id }) {
+            return (selection.slot, id, true, row.bounds, f)
+        }
+        if let id = selection.texts.first, let block = editor.texts(slot: selection.slot).first(where: { $0.id == id }), !block.isBody {
+            return (selection.slot, id, false, block.bounds, f)
+        }
+        return nil
+    }
+
+    private static func corners(_ r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
+    }
+
+    private func beginResize(at p: CGPoint) -> Bool {
+        guard let target = resizable() else { return false }
+        let corners = Self.corners(rect(target.bounds, in: target.frame))
+        guard let k = corners.indices.first(where: { hypot(corners[$0].x - p.x, corners[$0].y - p.y) <= 8 }) else { return false }
+        gesture = .resize(slot: target.slot, id: target.id, picture: target.picture, start: target.bounds,
+                          fixed: normal(corners[3 - k], target.frame), now: target.bounds)
+        if target.picture { content.hiddenImages.insert(target.id) } else { content.hiddenTexts.insert(target.id) }
+        setNeedsDisplay(target.frame)
+        return true
+    }
+
+    private func resized(slot: Int, id: String, picture: Bool, start: CGRect, fixed: CGPoint, to p: CGPoint, in f: CGRect) -> CGRect {
+        let anchor = CGPoint(x: f.minX + fixed.x * f.width, y: f.minY + fixed.y * f.height)
+        let right = p.x >= anchor.x, down = p.y >= anchor.y
+        let roomW = right ? f.maxX - anchor.x : anchor.x - f.minX
+        let roomH = down ? f.maxY - anchor.y : anchor.y - f.minY
+        var w = abs(p.x - anchor.x), h = abs(p.y - anchor.y)
+        if picture {
+            let ow = max(1, start.width * f.width), oh = max(1, start.height * f.height)
+            let least = 16 / min(ow, oh)
+            let k = min(max(max(w / ow, h / oh), least), max(least, min(roomW / ow, roomH / oh)))
+            w = ow * k
+            h = oh * k
+        } else {
+            w = min(max(w, 48), max(48, roomW))
+            if let block = editor.texts(slot: slot).first(where: { $0.id == id }), let logicalH = logical(slot) {
+                h = max(h, TextMeasure.height(block.text, rich: block.rich, boxWidth: w / f.width * 1000) / logicalH * f.height)
+            }
+            h = min(max(h, 24), max(24, roomH))
+        }
+        let x = right ? anchor.x : anchor.x - w
+        let y = down ? anchor.y : anchor.y - h
+        return CGRect(x: (x - f.minX) / f.width, y: (y - f.minY) / f.height, width: w / f.width, height: h / f.height)
+    }
+
+    private func endResize(slot: Int, id: String, picture: Bool, start: CGRect, now: CGRect) {
+        if picture { content.hiddenImages.remove(id) } else { content.hiddenTexts.remove(id) }
+        redraw([slot])
+        let change = abs(now.minX - start.minX) + abs(now.minY - start.minY) + abs(now.width - start.width) + abs(now.height - start.height)
+        guard change > 0.0005 else { return }
+        if picture {
+            setPicture(id, slot: slot, bounds: now, from: start, name: uiText("edit.resize"))
+        } else if let block = editor.texts(slot: slot).first(where: { $0.id == id }) {
+            save(TypedBlock(id: block.id, slot: block.slot, bounds: now, text: block.text, createdAt: block.createdAt,
+                            rich: block.rich, isBody: block.isBody), replacing: block, text: block.text)
+        }
     }
 
     private func textBox(at p: CGPoint) -> TypedBlock? {
@@ -331,15 +424,20 @@ final class EditablePageStack: PageStack {
             }
             return
         }
-        if event.clickCount == 2, state.tool != .hand, state.tool != .text, textBlock(at: p) != nil {
+        if event.clickCount == 2, state.tool != .hand, state.tool != .text, let (block, _) = textBlock(at: p),
+           block.isBody || !isLocked(block.id) {
             state.tool = .text
             textAt(p)
             return
         }
-        if let box = selectionRect(), box.contains(p) { beginMove(at: p); return }
+        if beginResize(at: p) { return }
+        if let box = selectionRect(), box.contains(p) {
+            if selectionLocked { notify(uiText("edit.locked")) } else { beginMove(at: p) }
+            return
+        }
         if state.tool == .text, let block = textBoxEdge(at: p) {
             selection = InkSelection(slot: block.slot, strokes: [], images: [], texts: [block.id])
-            beginMove(at: p)
+            if !isLocked(block.id) { beginMove(at: p) }
             return
         }
         switch state.tool {
@@ -362,12 +460,12 @@ final class EditablePageStack: PageStack {
         case .lasso:
             if let (slot, row) = picture(at: p) {
                 selection = InkSelection(slot: slot, strokes: [], images: [row.id])
-                beginMove(at: p)
+                if !isLocked(row.id) { beginMove(at: p) }
                 return
             }
             if let block = textBox(at: p) {
                 selection = InkSelection(slot: block.slot, strokes: [], images: [], texts: [block.id])
-                beginMove(at: p)
+                if !isLocked(block.id) { beginMove(at: p) }
                 return
             }
             selection = nil
@@ -414,12 +512,21 @@ final class EditablePageStack: PageStack {
             }
             gesture = .lasso(slot: slot, path: path)
             overlay.needsDisplay = true
+        case .resize(let slot, let id, let picture, let start, let fixed, _):
+            guard let f = frame(of: slot) else { return }
+            gesture = .resize(slot: slot, id: id, picture: picture, start: start, fixed: fixed,
+                              now: resized(slot: slot, id: id, picture: picture, start: start, fixed: fixed, to: p, in: f))
+            overlay.needsDisplay = true
         case .move(let slot, let picked, let images, let start, _, var lifted, let original, let carried, let rows, let boxes):
             let offset = CGSize(width: p.x - start.x, height: p.y - start.y)
-            if !lifted, hypot(offset.width, offset.height) > 3, !picked.isEmpty {
+            if !lifted, hypot(offset.width, offset.height) > 3 {
                 lifted = true
-                let rest = original.enumerated().filter { !picked.contains($0.offset) }.map(\.element)
-                try? editor.setStrokes(rest, slot: slot)
+                if !picked.isEmpty {
+                    let rest = original.enumerated().filter { !picked.contains($0.offset) }.map(\.element)
+                    try? editor.setStrokes(rest, slot: slot)
+                }
+                content.hiddenImages.formUnion(images)
+                content.hiddenTexts.formUnion(boxes.map(\.id))
                 if let f = frame(of: slot) { setNeedsDisplay(f) }
             }
             gesture = .move(slot: slot, picked: picked, images: images, start: start, offset: offset, lifted: lifted,
@@ -451,7 +558,7 @@ final class EditablePageStack: PageStack {
             if replay != nil, still, let at = replayHit(at: p) { replayTap?(at); break }
             let stroke = InkStroke(tool: highlighter ? .highlighter : .pen, color: state.inkColor(highlighter: highlighter),
                                    width: state.width(highlighter: highlighter), points: points,
-                                   brush: highlighter ? .ballpoint : state.brush)
+                                   brush: highlighter ? .ballpoint : state.brush, gradient: state.inkGradient(highlighter: highlighter))
             let before = editor.strokes(slot: slot)
             change([slot: before + [stroke]], from: [slot: before], name: highlighter ? uiText("tool.highlighter") : uiText("edit.handwriting"))
         case .erase(let before):
@@ -464,8 +571,16 @@ final class EditablePageStack: PageStack {
             select(slot: slot, path: path)
         case .move(let slot, let picked, let images, _, let offset, let lifted, let original, let carried, let rows, let boxes):
             overlay.needsDisplay = true
-            drop(InkSelection(slot: slot, strokes: picked, images: images, texts: Set(boxes.map(\.id))), offset: offset, lifted: lifted,
-                 original: original, carried: carried, rows: rows, boxes: boxes)
+            if lifted {
+                content.hiddenImages.subtract(images)
+                content.hiddenTexts.subtract(boxes.map(\.id))
+                redraw([slot])
+            }
+            drop(InkSelection(slot: slot, strokes: picked, images: images, texts: Set(boxes.map(\.id))), offset: offset,
+                 lifted: lifted && !picked.isEmpty, original: original, carried: carried, rows: rows, boxes: boxes)
+        case .resize(let slot, let id, let picture, let start, _, let now):
+            overlay.needsDisplay = true
+            endResize(slot: slot, id: id, picture: picture, start: start, now: now)
         }
     }
 
@@ -491,9 +606,13 @@ final class EditablePageStack: PageStack {
         refreshUndo()
     }
 
+    static let pagesEdited = Notification.Name("PenLens.pagesEdited")
+
     private func redraw<S: Sequence>(_ slots: S) where S.Element == Int {
-        for slot in slots { if let f = frame(of: slot) { setNeedsDisplay(f.insetBy(dx: -4, dy: -4)) } }
+        let list = Array(slots)
+        for slot in list { if let f = frame(of: slot) { setNeedsDisplay(f.insetBy(dx: -4, dy: -4)) } }
         overlay.needsDisplay = true
+        NotificationCenter.default.post(name: Self.pagesEdited, object: content, userInfo: ["slots": list])
     }
 
     func refreshUndo() {
@@ -534,7 +653,8 @@ final class EditablePageStack: PageStack {
             }
         }
         return pieces.filter { $0.count >= 2 }.map {
-            InkStroke(tool: stroke.tool, color: stroke.color, width: stroke.width, points: $0, brush: stroke.brush, at: stroke.at)
+            InkStroke(tool: stroke.tool, color: stroke.color, width: stroke.width, points: $0, brush: stroke.brush, at: stroke.at,
+                      gradient: stroke.gradient)
         }
     }
 
@@ -558,17 +678,38 @@ final class EditablePageStack: PageStack {
         shape.addLines(between: path)
         shape.closeSubpath()
         let strokes = editor.strokes(slot: slot)
-        let chosen = Set(strokes.indices.filter { i in strokes[i].points.contains { shape.contains(onScreen($0, f)) } })
+        let box = shape.boundingBox
+        let chosen = Set(strokes.indices.filter { i in
+            let points = strokes[i].points.map { onScreen($0, f) }
+            if points.contains(where: { shape.contains($0) }) { return true }
+            for k in points.indices.dropFirst() {
+                let a = points[k - 1], b = points[k]
+                let span = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)).insetBy(dx: -1, dy: -1)
+                if span.intersects(box), Self.crosses(a, b, path) { return true }
+            }
+            return false
+        })
         let pictures = Set(editor.images(slot: slot).filter { row in
             let r = rect(row.bounds, in: f)
-            return shape.contains(CGPoint(x: r.midX, y: r.midY))
+            return !isLocked(row.id) && shape.contains(CGPoint(x: r.midX, y: r.midY))
         }.map(\.id))
         let boxes = Set(editor.texts(slot: slot).filter { block in
             let r = rect(block.bounds, in: f)
-            return !block.isBody && shape.contains(CGPoint(x: r.midX, y: r.midY))
+            return !block.isBody && !isLocked(block.id) && shape.contains(CGPoint(x: r.midX, y: r.midY))
         }.map(\.id))
         let picked = InkSelection(slot: slot, strokes: chosen, images: pictures, texts: boxes)
         selection = picked.isEmpty ? nil : picked
+    }
+
+    private static func crosses(_ a: CGPoint, _ b: CGPoint, _ polygon: [CGPoint]) -> Bool {
+        func side(_ o: CGPoint, _ p: CGPoint, _ q: CGPoint) -> CGFloat { (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x) }
+        var j = polygon.count - 1
+        for i in polygon.indices {
+            let c = polygon[j], d = polygon[i]
+            if (side(c, d, a) > 0) != (side(c, d, b) > 0), (side(a, b, c) > 0) != (side(a, b, d) > 0) { return true }
+            j = i
+        }
+        return false
     }
 
     private func beginMove(at p: CGPoint) {
@@ -609,7 +750,7 @@ final class EditablePageStack: PageStack {
                 let v = onScreen(q, from)
                 return InkPoint(x: Float((v.x + offset.width - to.minX) / to.width), y: Float((v.y + offset.height - to.minY) / to.height),
                                 pressure: q.pressure)
-            }, brush: s.brush, at: s.at)
+            }, brush: s.brush, at: s.at, gradient: s.gradient)
         }
         func there(_ r: CGRect) -> CGRect {
             let v = rect(r, in: from).offsetBy(dx: offset.width, dy: offset.height)
@@ -627,7 +768,7 @@ final class EditablePageStack: PageStack {
         if sx != 0 || sy != 0 {
             landed = landed.map { s in InkStroke(tool: s.tool, color: s.color, width: s.width,
                                                  points: s.points.map { InkPoint(x: $0.x + sx, y: $0.y + sy, pressure: $0.pressure) },
-                                                 brush: s.brush, at: s.at) }
+                                                 brush: s.brush, at: s.at, gradient: s.gradient) }
             pictures = pictures.map { ($0.0, $0.1.offsetBy(dx: CGFloat(sx), dy: CGFloat(sy))) }
             texts = texts.map { ($0.0, $0.1.offsetBy(dx: CGFloat(sx), dy: CGFloat(sy))) }
         }
@@ -686,10 +827,10 @@ final class EditablePageStack: PageStack {
         refreshUndo()
     }
 
-    private func setPicture(_ id: String, slot: Int, bounds: CGRect, from old: CGRect) {
+    private func setPicture(_ id: String, slot: Int, bounds: CGRect, from old: CGRect, name: String = uiText("edit.move_photo")) {
         do { try editor.setImageBounds(id: id, slot: slot, bounds: bounds) } catch { notify(uiError(error)); return }
-        undoManager?.registerUndo(withTarget: self) { target in target.setPicture(id, slot: slot, bounds: old, from: bounds) }
-        undoManager?.setActionName(uiText("edit.move_photo"))
+        undoManager?.registerUndo(withTarget: self) { target in target.setPicture(id, slot: slot, bounds: old, from: bounds, name: name) }
+        undoManager?.setActionName(name)
         redraw([slot])
         refreshUndo()
     }
@@ -712,6 +853,7 @@ final class EditablePageStack: PageStack {
         case .delete: delete(nil)
         case .picture: choosePicture()
         case .textBox: insertTextBox()
+        case .math, .calculator: break
         case .clearPage: clearPage()
         case .selectAll: selectAllMarks()
         case .addPage(let source): addPages(source, after: max(0, position(at: visibleRect)))
@@ -756,7 +898,7 @@ final class EditablePageStack: PageStack {
             let relative = chosen.map { s in
                 InkStroke(tool: s.tool, color: s.color, width: s.width, points: s.points.map {
                     InkPoint(x: $0.x - cx, y: ($0.y - cy) / Float(aspect), pressure: $0.pressure)
-                }, brush: s.brush, at: s.at)
+                }, brush: s.brush, at: s.at, gradient: s.gradient)
             }
             guard item.setData(Ink.encode(relative), forType: Self.inkType) else { return false }
         }
@@ -767,12 +909,15 @@ final class EditablePageStack: PageStack {
     }
 
     @objc func cut(_ sender: Any?) {
-        guard !state.reading, copySelection() else { return }
+        guard !state.reading else { return }
+        if selectionLocked { notify(uiText("edit.locked")); return }
+        guard copySelection() else { return }
         delete(sender)
     }
 
     @objc func delete(_ sender: Any?) {
         guard !state.reading, let selection else { return }
+        if selectionLocked { notify(uiText("edit.locked")); return }
         let strokes = editor.strokes(slot: selection.slot)
         if !selection.strokes.isEmpty {
             let rest = strokes.enumerated().filter { !selection.strokes.contains($0.offset) }.map(\.element)
@@ -809,7 +954,7 @@ final class EditablePageStack: PageStack {
             let placed = relative.map { s in
                 InkStroke(tool: s.tool, color: s.color, width: s.width, points: s.points.map {
                     InkPoint(x: Float(q.x) + $0.x, y: Float(q.y) + $0.y * aspect, pressure: $0.pressure)
-                }, brush: s.brush, at: s.at)
+                }, brush: s.brush, at: s.at, gradient: s.gradient)
             }
             let before = editor.strokes(slot: slot)
             change([slot: before + placed], from: [slot: before], name: uiText("tool.paste"))
@@ -841,7 +986,7 @@ final class EditablePageStack: PageStack {
             InkStroke(tool: s.tool, color: s.color, width: s.width * Float(scale), points: s.points.map {
                 let p = CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)).applying(move)
                 return InkPoint(x: Float(p.x), y: Float(p.y), pressure: $0.pressure)
-            }, brush: s.brush, at: s.at)
+            }, brush: s.brush, at: s.at, gradient: s.gradient)
         }
         var pictures = [PageImageRow](), boxes = [TypedBlock]()
         do {
@@ -879,8 +1024,8 @@ final class EditablePageStack: PageStack {
         pdfPick = nil
         let slot = content.order[min(max(0, position(at: visibleRect)), content.order.count - 1)]
         let strokes = editor.strokes(slot: slot)
-        let pictures = Set(editor.images(slot: slot).map(\.id))
-        let boxes = Set(editor.texts(slot: slot).filter { !$0.isBody }.map(\.id))
+        let pictures = Set(editor.images(slot: slot).map(\.id).filter { !isLocked($0) })
+        let boxes = Set(editor.texts(slot: slot).filter { !$0.isBody && !isLocked($0.id) }.map(\.id))
         let all = InkSelection(slot: slot, strokes: Set(strokes.indices), images: pictures, texts: boxes)
         selection = all.isEmpty ? nil : all
         state.tool = .lasso
@@ -921,6 +1066,7 @@ final class EditablePageStack: PageStack {
         if textView != nil { finishText() }
         menuPoint = p
         let menu = NSMenu()
+        menu.autoenablesItems = false
         func item(_ title: String, enabled: Bool = true, _ run: @escaping () -> Void) {
             let entry = NSMenuItem(title: title, action: #selector(runItem(_:)), keyEquivalent: "")
             entry.target = self
@@ -928,10 +1074,33 @@ final class EditablePageStack: PageStack {
             entry.isEnabled = enabled
             menu.addItem(entry)
         }
-        if let box = selectionRect(), box.contains(p) {
+        if let box = selectionRect(), box.contains(p), let picked = selection {
+            let objects = picked.images.union(picked.texts)
+            if selectionLocked {
+                item(uiText("chat.copy")) { [weak self] in self?.copy(nil) }
+                menu.addItem(.separator())
+                item(uiText("edit.unlock")) { [weak self] in self?.setLocked(objects, false) }
+                return menu
+            }
             item(uiText("tool.cut")) { [weak self] in self?.cut(nil) }
             item(uiText("chat.copy")) { [weak self] in self?.copy(nil) }
             item(uiText("pm.delete")) { [weak self] in self?.delete(nil) }
+            if !objects.isEmpty { item(uiText("edit.lock")) { [weak self] in self?.setLocked(objects, true) } }
+            menu.addItem(.separator())
+            let single = picked.strokes.isEmpty && picked.texts.isEmpty && picked.images.count == 1
+                ? editor.images(slot: picked.slot).first(where: { picked.images.contains($0.id) }) : nil
+            if let row = single {
+                addPictureTools(to: menu, row, slot: picked.slot)
+                menu.addItem(.separator())
+            }
+            if !picked.strokes.isEmpty || !picked.images.isEmpty {
+                let arrange = !picked.strokes.isEmpty || editor.images(slot: picked.slot).count > picked.images.count
+                item(uiText("앞으로 가져오기"), enabled: arrange) { [weak self] in self?.reorder(front: true) }
+                item(uiText("뒤로 보내기"), enabled: arrange) { [weak self] in self?.reorder(front: false) }
+                if single == nil { item(uiText("텍스트 추출")) { [weak self] in self?.readSelection() } }
+            }
+            item(uiText("이미지 저장")) { [weak self] in self?.saveSelectionImage() }
+            item(uiText("공유")) { [weak self] in self?.shareSelectionImage(at: box) }
             menu.addItem(.separator())
             let colors = NSMenu()
             for (ink, name) in zip(EditState.colors, [uiText("edit.black"), uiText("edit.red"), uiText("edit.blue"), uiText("edit.green"), uiText("edit.yellow")]) {
@@ -945,19 +1114,33 @@ final class EditablePageStack: PageStack {
             menu.addItem(style)
             return menu
         }
-        menu.autoenablesItems = false
         if let (slot, row) = picture(at: p) {
+            let locked = isLocked(row.id)
             item(uiText("edit.select_photo")) { [weak self] in
                 self?.selection = InkSelection(slot: slot, strokes: [], images: [row.id])
                 self?.state.tool = .lasso
             }
-            item(uiText("edit.delete_photo")) { [weak self] in self?.removePicture(row, slot: slot) }
+            item(uiText("edit.delete_photo"), enabled: !locked) { [weak self] in self?.removePicture(row, slot: slot) }
+            item(uiText(locked ? "edit.unlock" : "edit.lock")) { [weak self] in self?.setLocked([row.id], !locked) }
+            menu.addItem(.separator())
+            addPictureTools(to: menu, row, slot: slot)
+            let arrange = !locked && editor.images(slot: slot).count > 1
+            item(uiText("앞으로 가져오기"), enabled: arrange) { [weak self] in self?.reorderPictures([row.id], slot: slot, front: true) }
+            item(uiText("뒤로 보내기"), enabled: arrange) { [weak self] in self?.reorderPictures([row.id], slot: slot, front: false) }
             menu.addItem(.separator())
         }
         item(uiText("tool.paste"), enabled: canPaste) { [weak self] in self?.paste(nil) }
         if let (block, _) = textBlock(at: p) {
-            _ = block
-            item(uiText("edit.edit_text")) { [weak self] in self?.state.tool = .text; self?.textAt(p) }
+            let locked = !block.isBody && isLocked(block.id)
+            item(uiText("edit.edit_text"), enabled: !locked) { [weak self] in self?.state.tool = .text; self?.textAt(p) }
+            if !block.isBody { item(uiText(locked ? "edit.unlock" : "edit.lock")) { [weak self] in self?.setLocked([block.id], !locked) } }
+            if let f = frame(of: block.slot) {
+                let spot = CGRect(x: f.minX + block.bounds.minX * f.width, y: f.minY + block.bounds.minY * f.height,
+                                  width: block.bounds.width * f.width, height: min(block.bounds.height * f.height, 40))
+                menu.addItem(.separator())
+                addTextTools(to: menu, text: block.text, at: spot)
+                menu.addItem(.separator())
+            }
         } else {
             item(uiText("edit.add_text_box")) { [weak self] in self?.openBox(at: p) }
         }
@@ -966,8 +1149,8 @@ final class EditablePageStack: PageStack {
             guard let self, let i = self.index(at: p, nearest: true) else { return }
             let slot = self.content.order[i]
             let all = InkSelection(slot: slot, strokes: Set(self.editor.strokes(slot: slot).indices),
-                                   images: Set(self.editor.images(slot: slot).map(\.id)),
-                                   texts: Set(self.editor.texts(slot: slot).filter { !$0.isBody }.map(\.id)))
+                                   images: Set(self.editor.images(slot: slot).map(\.id).filter { !self.isLocked($0) }),
+                                   texts: Set(self.editor.texts(slot: slot).filter { !$0.isBody && !self.isLocked($0.id) }.map(\.id)))
             self.selection = all.isEmpty ? nil : all
             self.state.tool = .lasso
         }
@@ -1017,21 +1200,17 @@ final class EditablePageStack: PageStack {
         undoManager?.registerUndo(withTarget: self) { $0.setPageOrder(previous, focus: originalFocus) }
         undoManager?.setActionName(uiText("edit.reorder_pages"))
         replaceContent()
-        if let page = frame(of: slot) {
-            scrollToVisible(CGRect(x: page.midX, y: page.minY, width: 1, height: min(page.height, visibleRect.height)))
-        }
+        if let index = content.order.firstIndex(of: slot) { bringToView(index) }
         refreshUndo()
     }
 
     func addPage(after position: Int, duplicate: Bool = false) {
+        if duplicate { commitTyping() }
         do {
             _ = try editor.addPage(after: position, duplicating: duplicate ? content.order[position] : nil)
         } catch { notify(uiError(error)); return }
         replaceContent()
-        if frames.indices.contains(position + 1) {
-            let page = frames[position + 1]
-            scrollToVisible(CGRect(x: page.midX, y: page.minY, width: 1, height: min(page.height, visibleRect.height)))
-        }
+        bringToView(position + 1)
         notify(duplicate ? uiText("edit.duplicated_to_page", "\(position + 2)") : uiText("edit.added_page", "\(position + 2)"))
     }
 
@@ -1096,6 +1275,53 @@ final class EditablePageStack: PageStack {
         replaceContent()
     }
 
+    func duplicatePages(_ slots: [Int]) {
+        commitTyping()
+        let chosen = content.order.filter(Set(slots).contains)
+        guard let last = chosen.last, var at = content.order.firstIndex(of: last) else { return }
+        let first = at + 2
+        var made = 0
+        for slot in chosen {
+            do { _ = try editor.addPage(after: at, duplicating: slot) } catch { notify(uiError(error)); break }
+            at += 1; made += 1
+        }
+        guard made > 0 else { return }
+        replaceContent()
+        notify(made == 1 ? uiText("edit.duplicated_to_page", "\(first)") : uiText("페이지 %@개를 %@쪽부터 복제했어요.", "\(made)", "\(first)"))
+    }
+
+    func removePages(_ slots: [Int]) {
+        let chosen = content.order.filter(Set(slots).contains)
+        guard !chosen.isEmpty else { return }
+        guard chosen.count < content.order.count else { notify(uiText("쪽이 하나는 남아 있어야 해요.")); return }
+        let alert = NSAlert()
+        alert.messageText = chosen.count == 1 ? uiText("edit.delete_page", "\((content.order.firstIndex(of: chosen[0]) ?? 0) + 1)")
+            : uiText("페이지 %@개를 삭제할까요?", "\(chosen.count)")
+        alert.informativeText = uiText("edit.this_hides_the_page_on_all_devices_its_handwriting")
+        alert.addButton(withTitle: uiText("pm.delete"))
+        alert.addButton(withTitle: uiText("c.cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        for slot in chosen {
+            do { try editor.hidePage(slot: slot) } catch { notify(uiError(error)); break }
+        }
+        selection = nil
+        replaceContent()
+    }
+
+    func applyStyle(_ style: NoteStyle, layout: NoteLayout) {
+        let before = content
+        let shown = frames.isEmpty ? nil : position(at: enclosingScrollView?.contentView.bounds ?? visibleRect)
+        do {
+            if style.template != before.template { try editor.setTemplate(style.template) }
+            if style.size != before.size { try editor.setPaperSize(style.size) }
+            if (style.color ?? 0xFFFF_FFFF) != before.background { try editor.setPageColor(style.color) }
+            if layout != (before.layout ?? .CONTINUOUS) { try editor.setLayout(layout) }
+        } catch { notify(uiError(error)) }
+        replaceContent()
+        if content.layout != before.layout { refit(keeping: shown) }
+        needsDisplay = true
+    }
+
     private func replaceContent() {
         content = editor.content
         relayout()
@@ -1151,6 +1377,192 @@ final class EditablePageStack: PageStack {
         if selection?.images.contains(row.id) == true { selection?.images.remove(row.id) }
         redraw([slot])
         refreshUndo()
+    }
+
+    private func addPictureTools(to menu: NSMenu, _ row: PageImageRow, slot: Int) {
+        let locked = isLocked(row.id)
+        func item(_ title: String, enabled: Bool = true, _ run: @escaping () -> Void) {
+            let entry = NSMenuItem(title: title, action: #selector(runItem(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = MenuRun(run)
+            entry.isEnabled = enabled
+            menu.addItem(entry)
+        }
+        item(uiText("자르기"), enabled: !locked) { [weak self] in self?.cropPicture(row, slot: slot, freeform: false) }
+        item(uiText("자유형 자르기"), enabled: !locked) { [weak self] in self?.cropPicture(row, slot: slot, freeform: true) }
+        item(uiText("회전"), enabled: !locked) { [weak self] in self?.turnPicture(row, slot: slot) }
+        item(uiText("텍스트 추출")) { [weak self] in
+            guard let self, let image = self.pictureImage(row) else { return }
+            self.read(image, near: row.bounds, slot: slot)
+        }
+        item(uiText("이미지 저장")) { [weak self] in
+            guard let self, let data = self.content.note.attachment(row.file) else { return }
+            ObjectTools.save(data, ext: (row.file as NSString).pathExtension.lowercased(), in: self.window) { [weak self] saved in
+                self?.notify(uiText(saved ? "이미지를 저장했어요." : "이미지를 저장하지 못했어요."))
+            }
+        }
+        item(uiText("공유")) { [weak self] in
+            guard let self, let data = self.content.note.attachment(row.file),
+                  let url = ObjectTools.temporaryFile(data, ext: (row.file as NSString).pathExtension.lowercased()) else { return }
+            ObjectTools.share([url], from: self, rect: self.onScreen(row.bounds, slot: slot))
+        }
+    }
+
+    private func onScreen(_ bounds: CGRect, slot: Int) -> CGRect {
+        guard let f = frame(of: slot) else { return .zero }
+        return CGRect(x: f.minX + bounds.minX * f.width, y: f.minY + bounds.minY * f.height, width: bounds.width * f.width, height: bounds.height * f.height)
+    }
+
+    private func pictureImage(_ row: PageImageRow) -> CGImage? {
+        guard let data = content.note.attachment(row.file), let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            notify(uiText("edit.cannot_read_the_photo")); return nil
+        }
+        let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: true] as CFDictionary)
+        if image == nil { notify(uiText("edit.cannot_read_the_photo")) }
+        return image
+    }
+
+    private func cropPicture(_ row: PageImageRow, slot: Int, freeform: Bool) {
+        guard !isLocked(row.id), let window, let image = pictureImage(row) else { return }
+        ObjectTools.crop(image, freeform: freeform, in: window) { [weak self] kept, part in
+            let b = row.bounds
+            self?.replacePicture(row, slot: slot, with: kept,
+                                 bounds: CGRect(x: b.minX + part.minX * b.width, y: b.minY + part.minY * b.height,
+                                                width: part.width * b.width, height: part.height * b.height),
+                                 name: uiText(freeform ? "자유형 자르기" : "자르기"))
+        }
+    }
+
+    private func turnPicture(_ row: PageImageRow, slot: Int) {
+        guard !isLocked(row.id), let f = frame(of: slot), f.width > 0, f.height > 0,
+              let image = pictureImage(row), let turned = ObjectTools.turned(image) else { return }
+        let b = row.bounds
+        var w = b.height * f.height / f.width, h = b.width * f.width / f.height
+        let fit = min(1, 0.96 / w, 0.96 / h); w *= fit; h *= fit
+        let x = min(max(b.midX - w / 2, 0.02), max(0.02, 0.98 - w)), y = min(max(b.midY - h / 2, 0.02), max(0.02, 0.98 - h))
+        replacePicture(row, slot: slot, with: turned, bounds: CGRect(x: x, y: y, width: w, height: h), name: uiText("회전"))
+    }
+
+    private func replacePicture(_ row: PageImageRow, slot: Int, with image: CGImage, bounds: CGRect, name: String) {
+        guard let data = ObjectTools.png(image) else { notify(uiText("그림을 바꾸지 못했어요.")); return }
+        replacePicture(row, slot: slot, data: data, bounds: bounds, name: name)
+    }
+
+    private func replacePicture(_ row: PageImageRow, slot: Int, data: Data, bounds: CGRect, name: String) {
+        guard let old = content.note.attachment(row.file) else { notify(uiText("edit.cannot_read_the_photo")); return }
+        do {
+            let added = try editor.replaceImage(id: row.id, slot: slot, data: data, bounds: bounds, keepEncoding: true)
+            undoManager?.registerUndo(withTarget: self) { target in
+                target.replacePicture(added, slot: slot, data: old, bounds: row.bounds, name: name)
+            }
+            undoManager?.setActionName(name)
+            selection = InkSelection(slot: slot, strokes: [], images: [added.id])
+            redraw([slot])
+            refreshUndo()
+        } catch { notify(uiError(error)) }
+    }
+
+    private func reorder(front: Bool) {
+        guard let picked = selection else { return }
+        if !picked.strokes.isEmpty { reorderInk(front: front) }
+        if !picked.images.isEmpty { reorderPictures(picked.images, slot: picked.slot, front: front) }
+    }
+
+    private func reorderPictures(_ ids: Set<String>, slot: Int, front: Bool) {
+        let before = editor.images(slot: slot).map(\.id)
+        do { try editor.reorderImages(ids, slot: slot, front: front) } catch { notify(uiError(error)); return }
+        undoManager?.registerUndo(withTarget: self) { target in target.restorePictures(before, slot: slot, ids: ids, front: front) }
+        undoManager?.setActionName(uiText(front ? "앞으로 가져오기" : "뒤로 보내기"))
+        redraw([slot])
+        refreshUndo()
+    }
+
+    private func restorePictures(_ order: [String], slot: Int, ids: Set<String>, front: Bool) {
+        do { for id in order { try editor.reorderImages([id], slot: slot, front: true) } } catch { notify(uiError(error)) }
+        undoManager?.registerUndo(withTarget: self) { target in target.reorderPictures(ids, slot: slot, front: front) }
+        undoManager?.setActionName(uiText(front ? "앞으로 가져오기" : "뒤로 보내기"))
+        redraw([slot])
+        refreshUndo()
+    }
+
+    private func reorderInk(front: Bool) {
+        guard let picked = selection, !picked.strokes.isEmpty else { return }
+        let slot = picked.slot
+        let strokes = editor.strokes(slot: slot)
+        let chosen = strokes.indices.filter { picked.strokes.contains($0) }.map { strokes[$0] }
+        let rest = strokes.indices.filter { !picked.strokes.contains($0) }.map { strokes[$0] }
+        let next = front ? rest + chosen : chosen + rest
+        change([slot: next], from: [slot: strokes], name: uiText(front ? "앞으로 가져오기" : "뒤로 보내기"))
+        selection = InkSelection(slot: slot, strokes: Set(front ? rest.count..<next.count : 0..<chosen.count),
+                                 images: picked.images, texts: picked.texts)
+    }
+
+    private func selectionPicture() -> CGImage? {
+        guard let picked = selection, let box = selectionRect(), let f = frame(of: picked.slot), box.width > 0, box.height > 0 else { return nil }
+        let scale = min(max(1600 / box.width, 2), 8)
+        let w = Int(box.width * scale), h = Int(box.height * scale)
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        c.setFillColor(NSColor.white.cgColor)
+        c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        c.translateBy(x: 0, y: CGFloat(h))
+        c.scaleBy(x: scale, y: -scale)
+        c.translateBy(x: -box.minX, y: -box.minY)
+        let previous = NSGraphicsContext.current
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+        defer { NSGraphicsContext.current = previous }
+        let rows = editor.images(slot: picked.slot).filter { picked.images.contains($0.id) }
+        let boxes = editor.texts(slot: picked.slot).filter { picked.texts.contains($0.id) }
+        content.drawObjects(pictures: rows.map { ($0.file, $0.bounds) }, texts: boxes, in: c, rect: f)
+        let all = editor.strokes(slot: picked.slot)
+        let ink = all.indices.filter { picked.strokes.contains($0) }.map { all[$0] }
+        if !ink.isEmpty {
+            let aspect = content.aspect(slot: picked.slot)
+            StrokeRenderer.draw(ink, shapes: ink.map { StrokeRenderer.build($0, aspect: aspect) }, in: c, rect: f, visible: nil)
+        }
+        return c.makeImage()
+    }
+
+    private func saveSelectionImage() {
+        guard let image = selectionPicture(), let data = ObjectTools.png(image) else { notify(uiText("이미지를 저장하지 못했어요.")); return }
+        ObjectTools.save(data, ext: "png", in: window) { [weak self] saved in
+            self?.notify(uiText(saved ? "이미지를 저장했어요." : "이미지를 저장하지 못했어요."))
+        }
+    }
+
+    private func shareSelectionImage(at box: CGRect) {
+        guard let image = selectionPicture(), let data = ObjectTools.png(image), let url = ObjectTools.temporaryFile(data, ext: "png") else {
+            notify(uiText("이미지를 저장하지 못했어요.")); return
+        }
+        ObjectTools.share([url], from: self, rect: box)
+    }
+
+    private func readSelection() {
+        guard let picked = selection, let image = selectionPicture() else { return }
+        var near = CGRect.null
+        if let f = frame(of: picked.slot), let box = selectionRect() {
+            near = CGRect(x: (box.minX - f.minX) / f.width, y: (box.minY - f.minY) / f.height, width: box.width / f.width, height: box.height / f.height)
+        }
+        read(image, near: near, slot: picked.slot)
+    }
+
+    private func read(_ image: CGImage, near: CGRect, slot: Int) {
+        notify(uiText("이 Mac에서 글자를 읽는 중이에요."))
+        ObjectTools.readText(image) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure: self.notify(uiText("글자를 읽지 못했어요."))
+            case .success(let text) where text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                self.notify(uiText("읽을 수 있는 글자가 없어요."))
+            case .success(let text):
+                ObjectTools.showRead(text, in: self.window, insert: state.reading ? nil : { [weak self] words in
+                    guard let self, let f = self.frame(of: slot) else { return }
+                    let under = near.isNull ? CGPoint(x: f.midX, y: f.midY)
+                        : CGPoint(x: f.minX + near.minX * f.width, y: f.minY + min(0.95, near.maxY + 0.01) * f.height)
+                    self.pasteText(words, at: under)
+                })
+            }
+        }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -1224,6 +1636,7 @@ final class EditablePageStack: PageStack {
         let q = normal(p, f)
         let blocks = editor.texts(slot: slot)
         if let box = blocks.last(where: { !$0.isBody && $0.bounds.contains(q) }) {
+            if isLocked(box.id) { selection = InkSelection(slot: slot, strokes: [], images: [], texts: [box.id]); return }
             open(box, text: box.text, rich: box.rich, isNew: false, caret: p); return
         }
         let body = blocks.first { $0.isBody }
@@ -1336,6 +1749,26 @@ final class EditablePageStack: PageStack {
         view.scrollRangeToVisible(view.selectedRange())
     }
 
+    func commitTyping() { if textView != nil { finishText() } }
+
+    func mathHere() -> MathHere? {
+        guard let view = textView, let found = view.mathAtCursor() else { return nil }
+        return MathHere(block: view.block.id, range: found.range, tex: found.tex, display: found.display)
+    }
+
+    func putMath(_ tex: String, display: Bool, here: MathHere?) {
+        guard !state.reading else { return }
+        let same = here != nil && textView?.block.id == here?.block
+        if textView == nil { insertTextBox() }
+        textView?.insertMath(tex, display: display, replacing: same ? here?.range : nil)
+    }
+
+    func putText(_ value: String) {
+        guard !state.reading else { return }
+        if textView == nil { insertTextBox() }
+        textView?.insertPlain(value)
+    }
+
     private func finishText() {
         guard let view = textView else { return }
         textView = nil
@@ -1437,7 +1870,7 @@ final class EditablePageStack: PageStack {
         case .pen(let slot, let f, let points, let highlighter) where points.count > 0:
             let stroke = InkStroke(tool: highlighter ? .highlighter : .pen, color: state.inkColor(highlighter: highlighter),
                                    width: state.width(highlighter: highlighter), points: points,
-                                   brush: highlighter ? .ballpoint : state.brush)
+                                   brush: highlighter ? .ballpoint : state.brush, gradient: state.inkGradient(highlighter: highlighter))
             let shape = StrokeRenderer.build(stroke, aspect: content.aspect(slot: slot))
             c.saveGState()
             c.clip(to: f)
@@ -1450,20 +1883,37 @@ final class EditablePageStack: PageStack {
             c.addLines(between: path)
             c.strokePath()
         case .move(let slot, _, _, _, let offset, let lifted, _, let carried, let rows, let boxes):
-            guard lifted || !rows.isEmpty || !boxes.isEmpty, let f = frame(of: slot) else { break }
+            guard lifted, let f = frame(of: slot) else { break }
             let moved = f.offsetBy(dx: offset.width, dy: offset.height)
-            if lifted {
+            content.drawObjects(pictures: rows.map { ($0.file, $0.bounds) }, texts: boxes, in: c, rect: moved)
+            if !carried.isEmpty {
                 let aspect = content.aspect(slot: slot)
                 StrokeRenderer.draw(carried, shapes: carried.map { StrokeRenderer.build($0, aspect: aspect) }, in: c, rect: moved, visible: nil)
             }
-            c.setStrokeColor(NSColor.controlAccentColor.cgColor)
-            c.setLineWidth(1)
-            for row in rows { c.stroke(rect(row.bounds, in: moved)) }
-            for block in boxes { c.stroke(rect(block.bounds, in: moved)) }
-            if let box = selectionRect() {
+            if let box = groupRect(carried, rows, boxes, in: f) {
+                c.setStrokeColor(NSColor.controlAccentColor.cgColor)
+                c.setLineWidth(1.5)
                 c.setLineDash(phase: 0, lengths: [5, 4])
-                c.stroke(box.offsetBy(dx: offset.width, dy: offset.height))
+                c.addPath(CGPath(roundedRect: box.offsetBy(dx: offset.width, dy: offset.height), cornerWidth: 4, cornerHeight: 4, transform: nil))
+                c.strokePath()
             }
+            return
+        case .resize(let slot, let id, let picture, _, _, let now):
+            guard let f = frame(of: slot) else { break }
+            if picture, let row = editor.images(slot: slot).first(where: { $0.id == id }) {
+                content.drawObjects(pictures: [(row.file, now)], texts: [], in: c, rect: f)
+            } else if !picture, let block = editor.texts(slot: slot).first(where: { $0.id == id }) {
+                let sized = TypedBlock(id: block.id, slot: block.slot, bounds: now, text: block.text, createdAt: block.createdAt,
+                                       rich: block.rich, isBody: block.isBody)
+                content.drawObjects(pictures: [], texts: [sized], in: c, rect: f)
+            }
+            let r = rect(now, in: f)
+            c.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            c.setLineWidth(1.5)
+            c.setLineDash(phase: 0, lengths: [5, 4])
+            c.addPath(CGPath(roundedRect: r.insetBy(dx: -6, dy: -6), cornerWidth: 4, cornerHeight: 4, transform: nil))
+            c.strokePath()
+            drawHandles(c, r)
             return
         default:
             break
@@ -1474,7 +1924,36 @@ final class EditablePageStack: PageStack {
             c.setLineDash(phase: 0, lengths: [5, 4])
             c.addPath(CGPath(roundedRect: box, cornerWidth: 4, cornerHeight: 4, transform: nil))
             c.strokePath()
+            if selectionLocked { drawLockBadge(c, at: CGPoint(x: box.maxX, y: box.minY)) }
+            else if let target = resizable() { drawHandles(c, rect(target.bounds, in: target.frame)) }
         }
+    }
+
+    private func drawHandles(_ c: CGContext, _ r: CGRect) {
+        c.saveGState()
+        c.setLineDash(phase: 0, lengths: [])
+        c.setLineWidth(1.5)
+        for p in Self.corners(r) {
+            let dot = CGRect(x: p.x - 5, y: p.y - 5, width: 10, height: 10)
+            c.setFillColor(NSColor.white.cgColor)
+            c.fillEllipse(in: dot)
+            c.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            c.strokeEllipse(in: dot)
+        }
+        c.restoreGState()
+    }
+
+    private func drawLockBadge(_ c: CGContext, at corner: CGPoint) {
+        let badge = CGRect(x: corner.x - 11, y: corner.y - 11, width: 22, height: 22)
+        c.saveGState()
+        c.setFillColor(NSColor.controlAccentColor.cgColor)
+        c.fillEllipse(in: badge)
+        c.restoreGState()
+        let look = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold).applying(.init(paletteColors: [.white]))
+        guard let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil)?.withSymbolConfiguration(look) else { return }
+        let size = lock.size
+        lock.draw(in: CGRect(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2, width: size.width, height: size.height),
+                  from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }
 
@@ -1492,6 +1971,7 @@ extension EditablePageStack: PageNotesHost {
 
     func noteSlot(atY y: CGFloat) -> Int? {
         let p = convert(CGPoint(x: 0, y: y), from: notesLayer)
+        if sideways { return content.order.indices.contains(position(at: visibleRect)) ? content.order[position(at: visibleRect)] : nil }
         guard let i = frames.firstIndex(where: { p.y >= $0.minY && p.y <= $0.maxY }), content.order.indices.contains(i) else { return nil }
         return content.order[i]
     }

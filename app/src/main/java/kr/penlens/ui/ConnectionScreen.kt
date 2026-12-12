@@ -624,7 +624,13 @@ internal class ConnectionScreen(private val ui: Ui) {
         if (tasks != null) {
             fun connectedNow() = builtIns.filter(hasKey) + listOfNotNull(Provider.COMPATIBLE.takeIf { other?.list()?.isNotEmpty() == true })
             fun name(p: Provider) = NoteChatPanel.shortName(p)
+            val translatePrefs = context.getSharedPreferences("penlens-translate", android.content.Context.MODE_PRIVATE)
+            fun translateEngine() = translatePrefs.getString("provider", null) ?: EditorScreen.GOOGLE_WEB
             fun describe(task: JobTask): String {
+                if (task == JobTask.TRANSLATE) when (translateEngine()) {
+                    EditorScreen.GOOGLE_WEB -> return tx(R.string.translate_google_web)
+                    EditorScreen.DEVICE_TRANSLATE -> return tx(R.string.set2_this_device_free)
+                }
                 val choice = tasks.get(task)
                 val p = choice?.provider ?: return when {
                     task == JobTask.TUTOR_POINT -> tx(R.string.set2_tutor_point_off)
@@ -638,7 +644,14 @@ internal class ConnectionScreen(private val ui: Ui) {
                 val options = mutableListOf<Pair<String, () -> Unit>>()
                 when (task) {
                     JobTask.SUMMARY, JobTask.SUGGEST, JobTask.NAME, JobTask.TUTOR -> options += tx(R.string.set2_same_as_chat) to { tasks.set(task, null); after() }
-                    JobTask.TRANSLATE -> options += tx(R.string.set2_on_device_free_mlkit) to { tasks.set(task, JobChoice(null)); after() }
+                    JobTask.TRANSLATE -> {
+                        options += tx(R.string.translate_google_web) to {
+                            tasks.set(task, null)
+                            translatePrefs.edit().putString("provider", EditorScreen.GOOGLE_WEB).apply()
+                            after()
+                        }
+                        options += tx(R.string.set2_on_device_free_mlkit) to { tasks.set(task, JobChoice(null)); after() }
+                    }
                     JobTask.TUTOR_POINT -> options += tx(R.string.set2_tutor_point_off) to { tasks.set(task, null); after() }
                     JobTask.OCR -> Unit
                 }
@@ -660,10 +673,10 @@ internal class ConnectionScreen(private val ui: Ui) {
                     .setNegativeButton(tx(R.string.c_close), null).show()
             }
             fun jobAbout(task: JobTask): String = when (task) {
-                JobTask.TRANSLATE -> when (tasks.get(task)?.let { it.provider != null }) {
-                    true -> tx(R.string.set2_translate_d_ai)
-                    false -> tx(R.string.set2_translate_d_device)
-                    null -> tx(R.string.set2_translate_d_ask)
+                JobTask.TRANSLATE -> when (translateEngine()) {
+                    EditorScreen.GOOGLE_WEB -> tx(R.string.set2_translate_d_google)
+                    EditorScreen.DEVICE_TRANSLATE -> tx(R.string.set2_translate_d_device)
+                    else -> tx(R.string.set2_translate_d_ai)
                 }
                 JobTask.SUMMARY -> tx(R.string.set2_summary_d)
                 JobTask.OCR, JobTask.SUGGEST, JobTask.NAME, JobTask.TUTOR, JobTask.TUTOR_POINT -> ""

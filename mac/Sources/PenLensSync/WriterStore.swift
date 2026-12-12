@@ -68,27 +68,27 @@ struct WriterStore: Sendable {
     }
     struct Capture: Sendable { let image: DeltaMerge.Image; let generation: Int64 }
     private struct PathStamp: Codable { let path: String; let stamp: String; let hash: String; let size: Int64 }
-    func capture(_ id: String, library: NoteLibrary, previous: DeltaFormat.Manifest?, generation: Int) throws -> Capture {
-        try NoteFiles.lock.withLock {
+    struct CaptureChanged: Error {}
+    func capture(_ id: String, library: NoteLibrary, previous: DeltaFormat.Manifest?, generation: Int,
+                 afterSnapshot: () throws -> Void = {}) throws -> Capture {
+        let stage = root.appending(path: ".capture-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        defer { try? NoteFiles.remove(stage) }
+        let stampsURL = root.appending(path: id + ".paths.json")
+        let saved = (try? Data(contentsOf: stampsURL)).flatMap { try? JSONDecoder().decode([PathStamp].self, from: $0) } ?? []
+        let prior = Dictionary(saved.map { (WireKey($0.path), $0) }, uniquingKeysWith: { first, _ in first })
+        let (note, edits, inputs) = try NoteFiles.lock.withLock {
             guard let note = library.note(id: id), !note.driveOnly else { throw NoteEditError("이 맥으로 받은 뒤 편집해 주세요.") }
             let edits = try library.editGeneration(id: id)
-            let stampsURL = root.appending(path: id + ".paths.json")
-            let saved = (try? Data(contentsOf: stampsURL)).flatMap { try? JSONDecoder().decode([PathStamp].self, from: $0) } ?? []
-            let prior = Dictionary(uniqueKeysWithValues: saved.map { (WireKey($0.path), $0) })
-            var stamps: [PathStamp] = []
-            var files: [DeltaFormat.FileRef] = []
+            var inputs: [(path: String, url: URL, stamp: String)] = []
             func add(_ path: String, _ url: URL) throws {
-                guard DeltaFormat.safePath(path) else { throw DeltaFormat.bad }
+                guard DeltaFormat.safePath(path), inputs.count < 8000 else { throw DeltaFormat.bad }
                 let attr = try FileManager.default.attributesOfItem(atPath: url.path)
                 guard attr[.type] as? FileAttributeType == .typeRegular else { throw DeltaFormat.bad }
                 let stamp = "\(attr[.systemFileNumber] ?? "")/\(attr[.size] ?? "")/\((attr[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)/\((attr[.creationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
-                var ref: DeltaFormat.Ref
-                if let old = prior[WireKey(path)], old.stamp == stamp, FileManager.default.fileExists(atPath: file(old.hash).path) {
-                    ref = Self.reference(hash: old.hash, size: old.size, generation: generation)
-                } else { ref = try intern(url, generation: generation) }
-                stamps.append(PathStamp(path: path, stamp: stamp, hash: ref.sha256, size: ref.size))
-                if let old = previous?.byPath[WireKey(path)], old.sha256 == ref.sha256, old.size == ref.size { ref = old }
-                files.append(.init(path: WireKey(path), ref: ref))
+                let pinned = stage.appending(path: String(inputs.count))
+                try FileManager.default.linkItem(at: url, to: pinned)
+                inputs.append((path, pinned, stamp))
             }
             try add("notebook.json", note.directory.appending(path: "notebook.json"))
             if let pdf = note.pdfURL { try add("source.pdf", pdf) }
@@ -98,20 +98,39 @@ struct WriterStore: Sendable {
             }
             for row in try NoteAttachments(note).rows { try add("attach/" + row.name, note.directory.appending(path: "attach/" + row.file)) }
             for url in note.recordings() { try add("audio/" + url.lastPathComponent, url) }
-            guard files.count <= 8000, files.reduce(Int64(0), { $0 + $1.ref.size }) <= 2 << 30 else { throw DeltaFormat.bad }
-            try NoteFiles.atomic(JSONEncoder().encode(stamps), to: stampsURL)
-            let birthsFile = root.appending(path: id + ".births.json")
-            var births = ((try? Data(contentsOf: birthsFile)).flatMap { try? JSONDecoder().decode([String].self, from: $0) }) ?? []
-            while births.count < note.pages { births.append(DeltaFormat.hash(Data((UUID().uuidString + UUID().uuidString).utf8))) }
-            try NoteFiles.atomic(JSONEncoder().encode(births), to: birthsFile)
-            let h = try host, clock = previous?.clock ?? [h: 1]
-            let slots = (0..<note.pages).map { slot in
-                previous?.slots.first(where: { $0.slot == slot }) ?? .init(slot: slot, birth: births[slot], v: clock)
-            }
-            var m = DeltaFormat.Manifest(id: id, clock: clock, files: files.sorted { $0.path < $1.path }, slots: slots, revisions: previous?.revisions ?? [:])
-            for key in ["meta/name","meta/folder","layout","paper"] where m.revisions[WireKey(key)] == nil { m.revisions[WireKey(key)] = clock }
-            return try Capture(image: image(m), generation: edits)
+            return (note, edits, inputs)
         }
+        try afterSnapshot()
+        var stamps: [PathStamp] = [], files: [DeltaFormat.FileRef] = []
+        for input in inputs {
+            try Task.checkCancellation()
+            var ref: DeltaFormat.Ref
+            if let old = prior[WireKey(input.path)], old.stamp == input.stamp, FileManager.default.fileExists(atPath: file(old.hash).path) {
+                ref = Self.reference(hash: old.hash, size: old.size, generation: generation)
+            } else { ref = try intern(input.url, generation: generation) }
+            stamps.append(PathStamp(path: input.path, stamp: input.stamp, hash: ref.sha256, size: ref.size))
+            if let old = previous?.byPath[WireKey(input.path)], old.sha256 == ref.sha256, old.size == ref.size { ref = old }
+            files.append(.init(path: WireKey(input.path), ref: ref))
+        }
+        guard files.reduce(Int64(0), { $0 + $1.ref.size }) <= 2 << 30 else { throw DeltaFormat.bad }
+        let birthsFile = root.appending(path: id + ".births.json")
+        var births = ((try? Data(contentsOf: birthsFile)).flatMap { try? JSONDecoder().decode([String].self, from: $0) }) ?? []
+        while births.count < note.pages { births.append(DeltaFormat.hash(Data((UUID().uuidString + UUID().uuidString).utf8))) }
+        let h = try host, clock = previous?.clock ?? [h: 1]
+        let slots = (0..<note.pages).map { slot in
+            previous?.slots.first(where: { $0.slot == slot }) ?? .init(slot: slot, birth: births[slot], v: clock)
+        }
+        var m = DeltaFormat.Manifest(id: id, clock: clock, files: files.sorted { $0.path < $1.path }, slots: slots, revisions: previous?.revisions ?? [:])
+        for key in ["meta/name","meta/folder","layout","paper"] where m.revisions[WireKey(key)] == nil { m.revisions[WireKey(key)] = clock }
+        let captured = try Capture(image: image(m), generation: edits)
+        let stampData = try JSONEncoder().encode(stamps)
+        try NoteFiles.lock.withLock {
+            guard let current = library.note(id: id), !current.driveOnly, current.received == note.received,
+                  try library.editGeneration(id: id) == edits else { throw CaptureChanged() }
+            try NoteFiles.atomic(stampData, to: stampsURL)
+        }
+        try NoteFiles.atomic(JSONEncoder().encode(births), to: birthsFile)
+        return captured
     }
     func snapshot(_ image: DeltaMerge.Image) throws -> Data {
         let m = image.manifest
@@ -132,8 +151,10 @@ struct WriterStore: Sendable {
         return try SnapshotZip.encode(entries)
     }
     func trim(library: NoteLibrary) throws {
+        for path in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            where path.lastPathComponent.hasPrefix(".capture-") { try NoteFiles.remove(path) }
         var keep = Set<String>()
-        for note in library.allNotes() {
+        for note in library.allNotes() where !note.driveOnly {
             keep.insert(note.sha)
             if let m = library.deltaManifest(id: note.id) { keep.formUnion(m.files.map { $0.ref.sha256 }); keep.insert(DeltaFormat.hash(m.bytes)) }
             if let data = try? Data(contentsOf: root.appending(path: note.id + ".paths.json")) {
@@ -153,7 +174,8 @@ struct WriterStore: Sendable {
             let pending = try JSONDecoder().decode(NotePublisher.SwitchPending.self, from: data), f = try DeltaFormat.format(pending.format)
             keep.formUnion([f.legacyCatalog, f.legacyDeletions].compactMap { $0?.sha256 })
         }
-        for path in try FileManager.default.contentsOfDirectory(at: blobs, includingPropertiesForKeys: nil) where path.lastPathComponent.isLowerHex(count: 64) && !keep.contains(path.lastPathComponent) {
+        for path in try FileManager.default.contentsOfDirectory(at: blobs, includingPropertiesForKeys: nil)
+            where path.lastPathComponent.hasPrefix(".capture-") || path.lastPathComponent.isLowerHex(count: 64) && !keep.contains(path.lastPathComponent) {
             try? NoteFiles.remove(path)
         }
     }

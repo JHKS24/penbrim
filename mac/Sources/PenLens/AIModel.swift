@@ -211,10 +211,13 @@ final class AIModel {
         request.revisionOf = r.revision?.id
         request.recordedContext = r.revision == nil ? nil : r.noteText
         request.attachments = r.attachments
+        request.contextWindow = contextWindow(r.provider)
         return request
     }
 
     func pdfLimit(_ p: String) -> Int { ChatLimits.pdfBytes(provider(p)) / (1024 * 1024) }
+
+    func pdfPages(_ p: String) -> Int { ChatLimits.pdfPages(provider(p), window: contextWindow(p)) }
 
     func contextWindow(_ p: String) -> Int? {
         let chosen = provider(p)
@@ -225,7 +228,7 @@ final class AIModel {
         let chosen = provider(p)
         let effort = effort(p)
         return try await service.compact(space: space, thread: thread, provider: chosen, model: models.defaultModel(for: chosen),
-                                         effort: effort == "auto" ? nil : effort, by: answerer(p))
+                                         effort: effort == "auto" ? nil : effort, by: answerer(p), contextWindow: contextWindow(p))
     }
 
     var suggestOn: Bool {
@@ -342,7 +345,8 @@ final class AIModel {
         let folder = FileManager.default.temporaryDirectory.appending(path: "PenLens-ai-\(note.id)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: requestID + ".pdf")
-        try await Task.detached(priority: .userInitiated) { try content.exportPDF(to: url) }.value
+        let export = Task.detached(priority: .userInitiated) { try content.exportPDF(to: url) }
+        try await withTaskCancellationHandler { try await export.value } onCancel: { export.cancel() }
         return url
     }
 }

@@ -6,8 +6,10 @@ let package = Package(
     defaultLocalization: "ko",
     platforms: [.macOS(.v14)],
     products: [.library(name: "PenLensSync", targets: ["PenLensSync"])],
+    dependencies: [.package(path: "Vendor/SwiftMath")],
     targets: [
-        .target(name: "PenLensSync", resources: [.copy("Resources/answer")]),
+        .target(name: "PenLensSync", dependencies: [.product(name: "SwiftMath", package: "SwiftMath")],
+                resources: [.copy("Resources/answer"), .copy("Resources/math")]),
         .executableTarget(name: "PenLens", dependencies: ["PenLensSync"], resources: [.process("Resources")], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

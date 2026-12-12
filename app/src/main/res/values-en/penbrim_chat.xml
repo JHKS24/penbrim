@@ -101,6 +101,8 @@
     <string name="memo2_title_hint">"Title"</string>
     <string name="memo2_title">"Sticky note title"</string>
     <string name="memo2_collapse">"Collapse sticky note"</string>
+    <string name="chat_delete_failed">Could not delete it. Try again in a moment.</string>
+    <string name="memo2_edit">"Edit sticky note"</string>
     <string name="memo2_body_hint">"Write here"</string>
     <string name="memo2_body">"Sticky note text"</string>
     <string name="memo2_color_named">"Sticky note color %1$s"</string>
@@ -143,4 +145,8 @@
     <string name="memo2_put">"Add sticky note"</string>
     <string name="memo2_put_on_page">"Put on this page as a sticky note"</string>
     <string name="memo2_ai_answer">"AI answer"</string>
+    <string name="ai_turn_picture_desc">"Picture sent with this question: %1$s"</string>
+    <string name="ai_turn_file_desc">"File sent with this question: %1$s"</string>
+    <string name="ai_turn_file_missing">"This attachment isn't on this device yet. It opens once sync finishes."</string>
+    <string name="ai_turn_open_elsewhere">"Open in another app"</string>
 </resources>

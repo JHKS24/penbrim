@@ -170,4 +170,15 @@
         <item>Ink slate</item>
         <item>Ink brown</item>
     </string-array>
+    <string-array name="pen_gradients">
+        <item>Rainbow gradient</item>
+        <item>Rainbow pastel gradient</item>
+        <item>Blue, pink, and yellow gradient</item>
+        <item>Pink and peach gradient</item>
+        <item>Purple and light blue gradient</item>
+        <item>Purple, red, and orange gradient</item>
+        <item>Yellow and lime gradient</item>
+        <item>Light green, light blue, and light purple gradient</item>
+    </string-array>
+    <string name="pen_gradient_page">Gradient</string>
 </resources>

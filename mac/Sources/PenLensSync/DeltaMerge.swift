@@ -243,11 +243,32 @@ enum DeltaMerge {
             for (item, clock) in alternateTurns where selected[item.key] == nil {
                 chat[item.key] = item; selected[item.key] = Group(version: clock, value: item.value.bytes, paths: [], image: 0)
             }
+            var discarded: [ChatEntity] = []
             for (key,item) in chat where item.kind == "turn" {
                 let thread = chatKey("thread", WireKey(try item.value["thread"].text))
                 if chat[thread] == nil, let removed = selected[thread] {
+                    discarded.append(item)
                     chat[key] = nil
                     selected[key]!.version = try DeltaFormat.join([selected[key]!.version, removed.version])
+                }
+            }
+            if !discarded.isEmpty {
+                var shared = Set<String>(), opaque = false
+                for row in chat.values where row.kind == "turn" {
+                    let files = ChatTurnFile.readWire(try? row.value["att"].text) { _ in opaque = true }
+                    shared.formUnion((files ?? []).map(\.file))
+                }
+                for row in discarded where !opaque {
+                    let version = selected[row.key]!.version
+                    for file in ChatTurnFile.readWire(try? row.value["att"].text) ?? [] {
+                        let path = WireKey("attach/" + file.file), key = WireKey("file/" + path.text)
+                        guard !shared.contains(file.file), let suffix = file.file.lastIndex(of: "-"),
+                              file.file[..<suffix] == ChatTurnFile.prefix + row.id.text,
+                              let prior = selected[key], DeltaFormat.before(prior.version, version),
+                              all.allSatisfy({ $0[key]?.paths.contains(path) != true || $0[row.key]?.value == row.value.bytes }) else { continue }
+                        files[path] = nil
+                        selected[key]?.version = version
+                    }
                 }
             }
             try aggregate(conversationFile, chatBytes(chat), semantic: true)

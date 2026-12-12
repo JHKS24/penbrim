@@ -13,7 +13,7 @@ import kr.penlens.provider.ChatFile
 import kr.penlens.provider.ChatLimits
 import kr.penlens.provider.ChatText
 
-internal data class ChatAttachment(val name: String, val kind: Kind, val file: File) {
+internal data class ChatAttachment(val name: String, val kind: Kind, val file: File, val original: String = name) {
     enum class Kind { PICTURE, PDF, TEXT }
 }
 
@@ -69,7 +69,7 @@ internal object ChatAttachments {
         } catch (e: SecurityException) {
             dir.deleteRecursively(); throw IOException("$name: 파일을 열 권한이 없어요.", e)
         }
-        return ChatAttachment(safe, kind, file)
+        return ChatAttachment(safe, kind, file, name.filterNot { it.isISOControl() }.ifBlank { safe })
     }
 
     class Prepared(val pictures: List<String>, val files: List<ChatFile>, val texts: List<ChatText>)

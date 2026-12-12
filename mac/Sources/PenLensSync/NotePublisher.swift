@@ -289,7 +289,10 @@ actor NotePublisher {
                let image = legacy[note.id], let sha = lastV1[note.id], sha != (try LocalEdits.read(in: note.directory)?.base ?? note.sha) {
                 newerV1 = image
             }
-            let before = try await base(note), captured = try store.capture(note.id, library: library, previous: before?.manifest, generation: generation)
+            let before = try await base(note)
+            let captured: WriterStore.Capture
+            do { captured = try store.capture(note.id, library: library, previous: before?.manifest, generation: generation) }
+            catch is WriterStore.CaptureChanged { continue }
             if before == nil && library.meta(id: note.id)?["new"] as? Bool != true { try store.separateUnbasedBranch(owner: folder!.delta!.owner) }
             let seq = try store.allocate(), h = try store.host
             var clock = before?.manifest.clock ?? [:]; clock[h] = seq

@@ -139,10 +139,11 @@ final class TutorDriver: TutorOverlayHost {
                         ask.tutorKind = kind.rawValue
                         ask.tutorSessionID = self.overlay.sessionID
                         ask.tutorLog = self.log()
+                        ask.contextWindow = self.ai.models.metadata(choice.provider, choice.model)?.contextWindow
                         if chat.sharePdf && choice.provider != .compatible {
                             self.overlay.waiting(uiText("chat.preparing_the_note_pdf"))
                             let made = try await AIModel.notePDF(note: content.note, content: content, requestID: self.overlay.sessionID)
-                            notePDF = made; ask.pdf = made
+                            notePDF = made; ask.pdf = made; ask.pdfPageOrder = content.order
                             guard asked == self.token else { return }
                             self.overlay.waiting(uiText("생각하는 중"))
                         }

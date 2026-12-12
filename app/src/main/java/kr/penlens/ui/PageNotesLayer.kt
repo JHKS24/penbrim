@@ -159,7 +159,7 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
         close()
         val note = notes.firstOrNull { it.id == id } ?: return
         openId = id
-        val built = card(note)
+        val built = card(note, focusBody)
         card = built
         addView(built, LayoutParams(ui.dp(CARD_W), LayoutParams.WRAP_CONTENT))
         built.alpha = 0f; built.scaleX = .96f; built.scaleY = .96f
@@ -197,6 +197,7 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
 
     private fun dropCard() {
         card?.let { c -> hideKeyboard(c); removeView(c) }
+        answers?.release(); answers = null
         card = null; titleField = null; bodyField = null; openId = null; dirty = false
     }
 
@@ -309,7 +310,12 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
         place()
     }
 
-    private fun card(n: PageNote): LinearLayout = with(ui) {
+    private fun drawn(text: String): Boolean = text.isNotBlank() && (kr.penlens.render.MathSpans.mayHave(text) ||
+        text.contains("**") || text.contains("```") || MARKDOWN.containsMatchIn(text))
+
+    private var answers: AnswerViews? = null
+
+    private fun card(n: PageNote, focusBody: Boolean): LinearLayout = with(ui) {
         val fill = parse(n.color)
         val col = stack().apply {
             background = shape(fill, 12, darker(fill, .8f))
@@ -337,6 +343,30 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
             contentDescription = context.getString(R.string.memo2_body)
         }
         add(col, body, FILL, WRAP)
+        if (!focusBody && drawn(n.body)) {
+            val views = answers ?: AnswerViews(context, onResize = { post { if (card === col) placeCard() } }, light = true).also { answers = it }
+            val inner = stack()
+            val shown = object : android.widget.ScrollView(context) {
+                override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(dp(320), MeasureSpec.AT_MOST))
+            }.apply { isVerticalScrollBarEnabled = true; addView(inner); setPadding(0, dp(2), dp(8), dp(6)) }
+            views.attach(inner, "memo:${n.id}:${n.body.hashCode()}", n.body)
+            body.visibility = View.GONE
+            var pencil: View? = null
+            fun write() {
+                if (body.visibility == View.VISIBLE) return
+                shown.visibility = View.GONE; pencil?.visibility = View.GONE
+                body.visibility = View.VISIBLE
+                body.requestFocus(); body.setSelection(body.text.length); showKeyboard(body)
+                post { if (card === col) placeCard() }
+            }
+            val taps = android.view.GestureDetector(context, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean { write(); return true }
+            })
+            inner.getChildAt(0)?.setOnTouchListener { _, e -> taps.onTouchEvent(e); false }
+            add(col, shown, FILL, WRAP)
+            pencil = icon(R.drawable.ic_pencil, context.getString(R.string.memo2_edit), tint = INK) { write() }
+            top.addView(pencil, top.childCount - 1, LinearLayout.LayoutParams(dp(40), dp(40)))
+        }
         val watcher = object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -407,6 +437,7 @@ internal class PageNotesLayer(private val ui: Ui, private val host: Host) : Fram
         context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken, 0)
 
     companion object {
+        private val MARKDOWN = Regex("(^|\\n)\\s*(#{1,6} |[-*+] |\\d+[.)] |> )")
         private const val TAB_H = 28
         private const val TAB_MAX = 132
         private const val CARD_W = 272

@@ -81,7 +81,10 @@ struct PenCard: View {
                 .help(uiText("tool.on_a_drawing_tablet_pen_pressure_controls_stroke_width"))
             }
             Rectangle().fill(Pal.border).frame(height: 1)
-            ColorGrid(chosen: state.color) { state.color = $0 }
+            ColorGrid(chosen: highlighter || state.penGradient == 0 ? state.color : 0) { state.color = $0 }
+            if !highlighter {
+                GradientRow(chosen: state.penGradient) { state.pickGradient($0) }
+            }
         }
         .padding(16)
         .frame(width: 380)
@@ -130,7 +133,8 @@ struct PenCard: View {
             let scale = Float(min(12, max(0.6, state.pageWidth / max(size.width, 1))))
             let width = min(state.width(highlighter: highlighter) * scale, Float(0.7 / aspect))
             let stroke = InkStroke(tool: highlighter ? .highlighter : .pen, color: state.inkColor(highlighter: highlighter),
-                                   width: width, points: points, brush: highlighter ? .ballpoint : state.brush)
+                                   width: width, points: points, brush: highlighter ? .ballpoint : state.brush,
+                                   gradient: state.inkGradient(highlighter: highlighter))
             context.withCGContext { cg in
                 StrokeRenderer.draw([stroke], shapes: [StrokeRenderer.build(stroke, aspect: aspect)], in: cg, rect: rect)
             }
@@ -201,5 +205,40 @@ struct LassoCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(radius: 10))
+    }
+}
+
+struct GradientRow: View {
+    let chosen: Int
+    let pick: (Int) -> Void
+
+    static var names: [String] { [
+        uiText("무지개 그라데이션"), uiText("무지개색 파스텔 그라데이션"), uiText("파란색, 분홍색, 노란색 그라데이션"),
+        uiText("분홍색과 복숭아색 그라데이션"), uiText("보라색과 연한 파란색 그라데이션"), uiText("보라색, 빨간색, 오렌지색 그라데이션"),
+        uiText("노란색과 라임색 그라데이션"), uiText("연한 초록색, 연한 파란색, 연한 보라색 그라데이션"),
+    ] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(uiText("그라데이션")).font(.pen(13, true)).foregroundStyle(Pal.muted)
+            HStack(spacing: 4) {
+                ForEach(InkGradients.ids, id: \.self) { id in
+                    let on = id == chosen
+                    let name = Self.names[min(id - 1, Self.names.count - 1)]
+                    Button { pick(id) } label: {
+                        Circle()
+                            .fill(LinearGradient(colors: InkGradients.stops(id).map { Color(ink: $0) }, startPoint: .leading, endPoint: .trailing))
+                            .frame(width: 26, height: 26)
+                            .overlay { if on { Icon(name: "ic_check", size: 14, tint: .white).shadow(color: .black.opacity(0.35), radius: 1) } }
+                            .frame(width: 34, height: 32).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(name)
+                    .accessibilityLabel(name)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.top, 2)
     }
 }

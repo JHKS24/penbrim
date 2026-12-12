@@ -1,6 +1,8 @@
 package kr.penlens.context
 
+import kr.penlens.sync.DeltaChats
 import kr.penlens.sync.DeltaFormat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 
@@ -42,21 +44,45 @@ internal object ConversationWire {
         return DeltaFormat.canonical(JSONObject().put("version", 1).put("threads", threads).put("turns", turns).put("memos", memos))
     }
 
-    fun metadata(row: JSONObject, turn: Turn): JSONObject = row.put("pageSlot", turn.pageSlot)
+    fun metadata(row: JSONObject, turn: Turn, displayLimit: Int = 120): JSONObject = row.put("pageSlot", turn.pageSlot)
         .put("tutorKind", turn.tutorKind).put("tutorSessionId", turn.tutorSessionId)
         .put("createdAt", turn.createdAt).put("status", turn.status).put("error", turn.error)
         .put("replyTo", turn.replyTo).put("revisionOf", turn.revisionOf).put("sourceNoteId", turn.sourceNoteId).also { r ->
+            val saved = turn.preservedAtt
+            val files = turn.files.filter { ConversationFiles.valid(it) && saved?.names?.contains(it.file) != true }
+            if (files.isNotEmpty()) {
+                val start = saved?.raw?.substringBeforeLast(']')?.plus(",") ?: "["
+                r.put("att", files.joinToString(",", start, "]") {
+                    DeltaChats.canonical(JSONObject().put("f", it.file).put("k", it.kind).put("n", ConversationFiles.display(it.name, displayLimit)))
+                })
+            } else if (saved != null) r.put("att", saved.raw)
             turn.usage?.let { u ->
                 r.put("uModel", u.model).put("uIn", u.input).put("uCached", u.cached).put("uOut", u.output)
                 if (u.plan) r.put("uPlan", true)
             }
         }
 
-    fun turn(row: JSONObject, id: String, order: Long?) = Turn(row.getString("q"), row.getString("a"),
-        row.optString("c"), row.optString("r"), row.optString("p"), row.optString("m"), id, order,
-        row.optInt("pageSlot").takeIf { row.has("pageSlot") }, row.optLong("createdAt").takeIf { row.has("createdAt") },
-        row.opt("status") as? String, row.opt("error") as? String, row.opt("replyTo") as? String, row.opt("revisionOf") as? String, row.opt("sourceNoteId") as? String,
-        usage(row), row.opt("tutorKind") as? String, row.opt("tutorSessionId") as? String)
+    fun attachments(raw: String): JSONArray? = try { JSONArray(raw) } catch (_: org.json.JSONException) { null }
+
+    fun turn(row: JSONObject, id: String, order: Long?): Turn {
+        val raw = row.opt("att") as? String
+        val entries = raw?.let(::attachments)
+        val files = entries?.let { array ->
+            (0 until array.length()).mapNotNull { i ->
+                val value = array.optJSONObject(i) ?: return@mapNotNull null
+                val file = value.opt("f") as? String ?: return@mapNotNull null
+                val name = ConversationFiles.display(value.opt("n") as? String ?: file, 1000)
+                TurnFile(value.optString("k"), name, file).takeIf(ConversationFiles::valid)
+            }.distinctBy { it.file }
+        }.orEmpty()
+        val saved = if (raw == null || entries?.length() == files.size) null else PreservedAtt(raw,
+            entries?.let { array -> (0 until array.length()).mapNotNullTo(mutableSetOf()) { array.optJSONObject(it)?.opt("f") as? String } }.orEmpty())
+        return Turn(row.getString("q"), row.getString("a"),
+            row.optString("c"), row.optString("r"), row.optString("p"), row.optString("m"), id, order,
+            row.optInt("pageSlot").takeIf { row.has("pageSlot") }, row.optLong("createdAt").takeIf { row.has("createdAt") },
+            row.opt("status") as? String, row.opt("error") as? String, row.opt("replyTo") as? String, row.opt("revisionOf") as? String, row.opt("sourceNoteId") as? String,
+            usage(row), row.opt("tutorKind") as? String, row.opt("tutorSessionId") as? String, files, saved)
+    }
 
     private fun usage(row: JSONObject): kr.penlens.provider.TurnUsage? {
         if (!row.has("uIn") && !row.has("uOut")) return null

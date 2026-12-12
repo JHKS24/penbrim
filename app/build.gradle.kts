@@ -10,8 +10,8 @@ android {
         applicationId = "kr.penlens.next"
         minSdk = 33
         targetSdk = 37
-        versionCode = 107
-        versionName = "1.0.7"
+        versionCode = 109
+        versionName = "1.0.9"
         ndk.abiFilters += listOf("arm64-v8a")
         manifestPlaceholders["penlensLabel"] = "Penbrim"
     }
@@ -26,6 +26,7 @@ android {
 }
 dependencies {
     implementation("androidx.work:work-runtime:2.7.0")
+    implementation("ru.noties:jlatexmath-android:0.2.0")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("com.google.mlkit:language-id:17.0.6")
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")

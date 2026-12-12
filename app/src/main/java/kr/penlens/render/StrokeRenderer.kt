@@ -12,7 +12,10 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-internal class StrokePath(val path: Path, val filled: Boolean, val strokeWidth: Float, val bounds: RectF)
+internal class StrokePath(val path: Path, val filled: Boolean, val strokeWidth: Float, val bounds: RectF,
+                          val gradient: GradientRun? = null)
+
+internal class GradientRun(val pieces: List<Path>, val widths: FloatArray, val colors: IntArray)
 
 internal object StrokeRenderer {
     const val UNIT = StrokeGeometry.UNIT
@@ -28,10 +31,12 @@ internal object StrokeRenderer {
             val r = if (highlighter) width / 2 else max(.3f, width * StrokeGeometry.factor(stroke.brush, ps[0]) / 2)
             val path = Path().apply { addCircle(xs[0], ys[0], r, Path.Direction.CW) }
             bounds.set(xs[0] - r, ys[0] - r, xs[0] + r, ys[0] + r)
-            return StrokePath(path, true, 0f, bounds)
+            val dot = if (stroke.gradient != 0 && kr.penlens.domain.InkGradients.stops(stroke.gradient).isNotEmpty())
+                GradientRun(listOf(Path(path)), floatArrayOf(0f), intArrayOf(kr.penlens.domain.InkGradients.first(stroke.gradient))) else null
+            return StrokePath(path, true, 0f, bounds, dot)
         }
         val uniform = highlighter || (stroke.brush == Brush.BALLPOINT && (0 until n).all { ps[it] == ps[0] })
-        if (uniform) {
+        if (uniform && stroke.gradient == 0) {
             val w = if (highlighter) width else max(.3f, width * StrokeGeometry.factor(stroke.brush, ps[0]))
             val path = Path()
             path.moveTo(xs[0], ys[0])
@@ -41,7 +46,34 @@ internal object StrokeRenderer {
             bounds.inset(-w, -w)
             return StrokePath(path, false, w, bounds)
         }
+        if (stroke.gradient != 0 && kr.penlens.domain.InkGradients.stops(stroke.gradient).isNotEmpty()) {
+            val w = StrokeGeometry.widths(samples, width, stroke.brush)
+            val path = outline(samples, w, bounds)
+            return StrokePath(path, true, 0f, bounds, gradientRun(samples, w, stroke.gradient))
+        }
         return StrokePath(outline(samples, StrokeGeometry.widths(samples, width, stroke.brush), bounds), true, 0f, bounds)
+    }
+
+    private fun gradientRun(s: StrokeSamples, w: FloatArray, id: Int): GradientRun {
+        val xs = s.xs; val ys = s.ys; val n = s.n
+        val pieces = ArrayList<Path>(n)
+        val widths = FloatArray(n)
+        val colors = IntArray(n)
+        var distance = 0f
+        for (i in 0 until n) {
+            if (i > 0) distance += hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]) / UNIT
+            val path = Path()
+            val fromX = if (i == 0) xs[0] else (xs[i - 1] + xs[i]) / 2
+            val fromY = if (i == 0) ys[0] else (ys[i - 1] + ys[i]) / 2
+            val toX = if (i == n - 1) xs[i] else (xs[i] + xs[i + 1]) / 2
+            val toY = if (i == n - 1) ys[i] else (ys[i] + ys[i + 1]) / 2
+            path.moveTo(fromX, fromY)
+            if (i == 0 || i == n - 1) path.lineTo(toX, toY) else path.quadTo(xs[i], ys[i], toX, toY)
+            pieces += path
+            widths[i] = max(.3f, w[i])
+            colors[i] = kr.penlens.domain.InkGradients.colorAt(id, distance)
+        }
+        return GradientRun(pieces, widths, colors)
     }
 
     private fun outline(samples: StrokeSamples, w: FloatArray, bounds: RectF): Path {
@@ -91,6 +123,37 @@ internal object StrokeRenderer {
         }
     }
 
+    fun drawStroke(canvas: Canvas, paint: Paint, stroke: Stroke, shape: StrokePath, dark: Boolean = false, faint: Boolean = false) {
+        val run = shape.gradient
+        if (run == null) {
+            paint(paint, stroke, shape, dark, faint)
+            canvas.drawPath(shape.path, paint)
+            return
+        }
+        paint(paint, stroke, shape, dark, faint)
+        val alpha = paint.alpha
+        val layer = if (alpha < 255) canvas.saveLayerAlpha(shape.bounds, alpha) else -1
+        paint.reset()
+        paint.isAntiAlias = true
+        if (run.pieces.size == 1 && run.widths[0] == 0f) {
+            paint.style = Paint.Style.FILL
+            paint.color = NoteColors.shown(run.colors[0] or OPAQUE, dark)
+            canvas.drawPath(run.pieces[0], paint)
+        } else {
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
+            for (i in run.pieces.indices) {
+                paint.color = NoteColors.shown(run.colors[i] or OPAQUE, dark)
+                paint.strokeWidth = run.widths[i]
+                canvas.drawPath(run.pieces[i], paint)
+            }
+        }
+        if (layer >= 0) canvas.restoreToCount(layer)
+    }
+
+    private const val OPAQUE = 0xFF000000.toInt()
+
     fun draw(canvas: Canvas, rect: RectF, aspect: Float, strokes: List<Stroke>, cache: MutableMap<Stroke, StrokePath>?,
              paint: Paint, visible: RectF? = null, dark: Boolean = false, replay: InkReplay? = null) {
         if (strokes.isEmpty() || rect.isEmpty) return
@@ -101,8 +164,7 @@ internal object StrokeRenderer {
         for (stroke in strokes) {
             val shape = cache?.getOrPut(stroke) { build(stroke, aspect) } ?: build(stroke, aspect)
             if (visible != null && !RectF.intersects(visible, shape.bounds)) continue
-            paint(paint, stroke, shape, dark, InkReplay.ahead(replay, stroke.at))
-            canvas.drawPath(shape.path, paint)
+            drawStroke(canvas, paint, stroke, shape, dark, InkReplay.ahead(replay, stroke.at))
         }
         canvas.restoreToCount(save)
         paint.reset()

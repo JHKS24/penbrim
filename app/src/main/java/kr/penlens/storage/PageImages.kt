@@ -170,13 +170,13 @@ internal class PageImages internal constructor(private val documents: File) {
         return File(documents, "$bookId-attachments")
     }
 
-    private fun clamp(r: Region): Region {
-        val w = (r.right - r.left).coerceIn(.02f, 4f); val h = (r.bottom - r.top).coerceIn(.02f, 4f)
-        val left = r.left.coerceIn(-w + .02f, .98f); val top = r.top.coerceIn(-h + .02f, .98f)
-        return Region(left, top, left + w, top + h)
-    }
-
     companion object {
+        internal fun clamp(r: Region): Region {
+            val w = (r.right - r.left).coerceIn(.02f, 4f); val h = (r.bottom - r.top).coerceIn(.02f, 4f)
+            val left = r.left.coerceIn(-w + .02f, .98f); val top = r.top.coerceIn(-h + .02f, .98f)
+            return Region(left, top, left + w, top + h)
+        }
+
         private const val PREFIX = "penlens-page-image-v1-"
         private const val KIND = "penlens-page-image"
         internal const val MAX_PAGE_IMAGES = 40

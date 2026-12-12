@@ -33,7 +33,9 @@ extension AppModel {
         marks.notes.subtract(ids)
         setDriveMarks(marks)
     }
-    func newNote(title: String, in folder: String) throws -> LocalNote { try library.createNote(title: title, folder: folder) }
+    func newNote(title: String, in folder: String, style: NoteStyle) throws -> LocalNote {
+        try library.createNote(title: title, folder: folder, style: style)
+    }
     func importPDF(_ file: URL, title: String, in folder: String) async throws -> LocalNote {
         let library = library
         return try await Task.detached(priority: .userInitiated) {
@@ -190,15 +192,25 @@ struct LibraryFlows {
         }
     }
 
-    func newNote() {
+    func newNote(style: NoteStyle? = nil) {
         let format = DateFormatter()
         format.locale = Locale(identifier: "ko_KR")
         format.dateFormat = "M월 d일 HH:mm"
         do {
-            let note = try model.newNote(title: "노트 " + format.string(from: Date()), in: folderHere)
+            let note = try model.newNote(title: "노트 " + format.string(from: Date()), in: folderHere, style: style ?? NoteStyleDefaults.style)
             model.freshNote = FreshNote(id: note.id, name: note.name)
             open(note)
         } catch { fail(error) }
+    }
+
+    func newNoteStyled() {
+        let choice = NoteStyleDefaults.choice()
+        overlays.show(DialogSpec(title: uiText("새 노트 스타일"), width: 700, content: AnyView(NoteStylePicker(choice: choice)),
+                                 buttons: [DialogButton(label: uiText("c.cancel")) {},
+                                           DialogButton(label: uiText("새 노트 만들기")) {
+                                               if choice.keep { NoteStyleDefaults.keep(choice) }
+                                               newNote(style: choice.style)
+                                           }]))
     }
 
     func importPDFs() {

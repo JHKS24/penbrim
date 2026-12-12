@@ -1,6 +1,7 @@
 package kr.penlens.storage
 
 import android.content.Context
+import kr.penlens.domain.NoteLayout
 import kr.penlens.domain.Kind
 import kr.penlens.domain.Notebook
 import kr.penlens.domain.PaperSize
@@ -53,6 +54,24 @@ internal class NotePaper(private val documents: File) {
         NotebookChanges.changed(documents.parentFile!!, book.id, "attach/$SIZE_NAME")
     }
 
+    fun layout(book: Notebook): NoteLayout? = runCatching {
+        val file = File(directory(book), LAYOUT_NAME)
+        if (!Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) return@runCatching null
+        val raw = file.inputStream().use { it.readNBytes(25) }.toString(Charsets.UTF_8)
+        NoteLayout.entries.firstOrNull { raw == "v1:${it.name}\n" }
+    }.getOrNull()
+
+    fun saveLayout(book: Notebook, layout: NoteLayout) = synchronized(NotebookChanges.lock) {
+        val directory = directory(book)
+        if (!directory.isDirectory && !directory.mkdirs()) throw bad()
+        val staging = File(documents, ".paper-staging")
+        if (!staging.isDirectory && !staging.mkdirs()) throw bad()
+        if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS) ||
+            !Files.isDirectory(staging.toPath(), NOFOLLOW_LINKS)) throw bad()
+        StoredPageOrder.atomic(File(directory, LAYOUT_NAME), "v1:${layout.name}\n".toByteArray(Charsets.UTF_8), staging)
+        NotebookChanges.changed(documents.parentFile!!, book.id, "attach/$LAYOUT_NAME")
+    }
+
     fun color(book: Notebook): Int {
         if(book.kind != Kind.NOTE) return WHITE
         val file = File(directory(book),COLOR_NAME)
@@ -82,10 +101,11 @@ internal class NotePaper(private val documents: File) {
     companion object {
         const val NAME = "penlens-note-paper-v1.txt"
         const val SIZE_NAME = "penlens-note-size-v1.txt"
+        const val LAYOUT_NAME = "penlens-note-layout-v1.txt"
         const val COLOR_NAME = "penlens-note-color-v1.txt"
         const val WHITE = 0xFFFFFFFF.toInt()
         val COLORS = intArrayOf(WHITE, 0xFFEDEEF0.toInt(), 0xFFF7EEDF.toInt(), 0xFFF7E3E3.toInt(),
             0xFFDDE9EC.toInt(), 0xFFE3F0E4.toInt(), 0xFFFBF4D5.toInt(), 0xFFECE7F5.toInt())
-        fun isReservedFilename(name: String) = name == NAME || name == SIZE_NAME || name == COLOR_NAME
+        fun isReservedFilename(name: String) = name == NAME || name == SIZE_NAME || name == COLOR_NAME || name == LAYOUT_NAME
     }
 }

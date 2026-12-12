@@ -12,14 +12,15 @@ done
 
 swift build -c release --product PenLens
 
-version=1.0.8
-build=267
+version=1.0.9
+build=273
 app=build.noindex/Penbrim.app
 rm -rf build.noindex/Penbrim.app build.noindex/AppIcon.iconset
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/PenLens "$app/Contents/MacOS/PenLens"
 cp -R Sources/PenLens/Resources/{ko,en}.lproj "$app/Contents/Resources/"
 cp -R .build/release/PenLensMac_PenLensSync.bundle "$app/Contents/Resources/"
+cp -R .build/release/SwiftMath_SwiftMath.bundle "$app/Contents/Resources/"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

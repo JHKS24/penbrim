@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import PenLensSync
 import SwiftUI
 import UniformTypeIdentifiers
@@ -246,7 +247,7 @@ struct ChatPanel: View {
                         .padding(.bottom, 10)
                     }
                     ForEach(turns, id: \.offset) { index, turn in
-                        let again = index > 0 && all[index - 1].question == turn.question
+                        let again = index > 0 && all[index - 1].question == turn.question && (turn.files ?? []).isEmpty
                         let pending = turn.status == .pending
                         VStack(alignment: .leading, spacing: 0) {
                             if !again {
@@ -257,7 +258,8 @@ struct ChatPanel: View {
                                         .padding(.top, 4)
                                 }
                                 question(turn.question, pending: pending)
-                                    .padding(.top, 4).padding(.bottom, 8)
+                                    .padding(.top, 4).padding(.bottom, (turn.files ?? []).isEmpty ? 8 : 6)
+                                if let files = turn.files, !files.isEmpty { turnFiles(files).padding(.bottom, 8) }
                             }
                             if !turn.answer.isEmpty {
                                 if pending {
@@ -364,8 +366,11 @@ struct ChatPanel: View {
                 }
             }
             .onChange(of: all.count) { _, _ in if stickToEnd { proxy.scrollTo("end", anchor: .bottom) } }
-            .onChange(of: chat.busy) { _, _ in stickToEnd = true; proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: chat.failure) { _, _ in stickToEnd = true; proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: chat.busy) { _, busy in
+                if busy { stickToEnd = true }
+                if stickToEnd { proxy.scrollTo("end", anchor: .bottom) }
+            }
+            .onChange(of: chat.failure) { _, _ in if stickToEnd { proxy.scrollTo("end", anchor: .bottom) } }
         }
     }
 
@@ -467,6 +472,43 @@ struct ChatPanel: View {
                 .buttonStyle(PressStyle(radius: 8))
                 .padding(.top, 10)
             }
+        }
+    }
+
+    private func turnFiles(_ files: [ChatTurnFile]) -> some View {
+        TurnFiles(files: files, space: chat.space, conversations: ai.conversations, open: openTurnFile)
+    }
+
+    private func openTurnFile(_ file: ChatTurnFile, _ known: URL?) {
+        let space = chat.space
+        let conversations = ai.conversations
+        Task {
+            var found = known
+            if found == nil { found = await conversations.fileURLs(space: space, files: [file])[file.file] }
+            guard let local = found else {
+                overlays.show(DialogSpec(title: file.name, message: uiText("이 첨부는 아직 이 Mac에 없어요. 동기화가 끝나면 열 수 있어요."),
+                                         buttons: [DialogButton(label: uiText("range.close")) {}]))
+                return
+            }
+            func elsewhere() {
+                Task {
+                    guard let current = await conversations.fileURLs(space: space, files: [file])[file.file] else { return }
+                    let copy = await Task.detached(priority: .userInitiated) { () -> URL? in
+                        let manager = FileManager.default
+                        let folder = OpenCopies.root.appending(path: file.file, directoryHint: .isDirectory)
+                        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+                        let copy = folder.appending(path: file.name.replacingOccurrences(of: "/", with: "-"))
+                        try? manager.removeItem(at: copy)
+                        return (try? manager.copyItem(at: current, to: copy)) != nil ? copy : nil
+                    }.value
+                    NSWorkspace.shared.open(copy ?? current)
+                }
+            }
+            guard file.kind == "picture" else { elsewhere(); return }
+            guard let data = await Task.detached(operation: { try? Data(contentsOf: local) }).value else { return }
+            let source = "data:image/jpeg;base64," + data.base64EncodedString()
+            overlays.show(DialogSpec(title: file.name, width: 600, content: AnyView(AnswerPicture(source: source).frame(height: 460)),
+                                     buttons: [DialogButton(label: uiText("다른 앱으로 열기"), run: elsewhere), DialogButton(label: uiText("range.close")) {}]))
         }
     }
 
@@ -1076,15 +1118,14 @@ struct ChatPanel: View {
         }
         let lines = markdown.components(separatedBy: "\n").filter { line in
             let t = line.trimmingCharacters(in: .whitespaces)
-            return t.range(of: #"^\|?\s*:?-{3,}.*$"#, options: .regularExpression) == nil && !t.hasPrefix("```")
+            return t.range(of: #"^([-*_]\s*){3,}$"#, options: .regularExpression) == nil && !t.hasPrefix("```")
         }.map { line -> String in
             var l = sub(line, #"^\s{0,3}#{1,6}\s+"#, "")
             l = sub(l, #"^(\s*)[-*+]\s+"#, "$1• ")
             l = sub(l, #"^\s*>\s?"#, "")
             l = sub(l, #"\*\*(.+?)\*\*"#, "$1")
             l = sub(l, #"__(.+?)__"#, "$1")
-            l = l.replacingOccurrences(of: "`", with: "")
-            return sub(l, #"\$\$?([^$]+?)\$\$?"#, "$1")
+            return l.replacingOccurrences(of: "`", with: "")
         }
         return sub(lines.joined(separator: "\n"), #"\n{3,}"#, "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -1230,8 +1271,19 @@ struct ChatPanel: View {
                 var submission = accepted
                 if request.pdf, let content {
                     chat.status = uiText("chat.preparing_the_note_pdf")
-                    temporaryPDF = try await AIModel.notePDF(note: note, content: content, requestID: requestID)
-                    submission.pdf = temporaryPDF
+                    submission.pdfPageOrder = content.order
+                    if let reused = await ai.service.reusableNotePDF(for: submission) {
+                        submission.pdf = reused
+                    } else {
+                        temporaryPDF = try await AIModel.notePDF(note: note, content: content, requestID: requestID)
+                        submission.pdf = temporaryPDF
+                    }
+                    submission.onPDFSelection = { picked in
+                        if picked.kind == .part {
+                            chat.status = uiText("노트 PDF가 커서 %1$@쪽 중 %2$@쪽부터 %3$@쪽까지만 보내요", "\(picked.totalPages)",
+                                                 "\(picked.firstPage)", "\(picked.lastPage)")
+                        }
+                    }
                     chat.status = nil
                 }
                 try Task.checkCancellation()
@@ -1285,6 +1337,7 @@ struct ChatPanel: View {
         let sum = ChatTotals(turns)
         let window = contextWindow
         let pdfLimit = chat.provider.flatMap { ai.ready($0) ? ai.pdfLimit($0) : nil }
+        let pdfPages = chat.provider.flatMap { ai.ready($0) ? ai.pdfPages($0) : nil }
         let answered = turns.filter { !$0.answer.isEmpty && ($0.status == nil || $0.status == .complete) }.count
         let enabled = answered > 0 && !chat.busy && !chat.compacting
         return VStack(alignment: .leading, spacing: 0) {
@@ -1301,7 +1354,7 @@ struct ChatPanel: View {
                         usageSection(nil, UsageWords.costLines(sum))
                     } else {
                         usageSection(nil, UsageWords.contextLines(sum, window: window))
-                        usageSection(uiText("한 질문에 보내는 양"), UsageWords.limitLines(pdfLimit: pdfLimit))
+                        usageSection(uiText("한 질문에 보내는 양"), UsageWords.limitLines(pdfLimit: pdfLimit, pdfPages: pdfPages, window: window))
                     }
                 }
                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 2)
@@ -1850,6 +1903,80 @@ private struct ScrollViewFinder: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let view = enclosingScrollView { found(view) }
+        }
+    }
+}
+
+private enum OpenCopies {
+    static let root: URL = {
+        let root = FileManager.default.temporaryDirectory.appending(path: "PenLens-ai-files")
+        try? FileManager.default.removeItem(at: root)
+        return root
+    }()
+}
+
+private struct TurnFiles: View {
+    let files: [ChatTurnFile]
+    let space: String
+    let conversations: ChatConversations
+    let open: (ChatTurnFile, URL?) -> Void
+    @State private var urls: [String: URL] = [:]
+    @State private var looked = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Spacer(minLength: 40)
+            ForEach(Array(files.enumerated()), id: \.offset) { _, file in
+                let local = urls[file.file]
+                Button { open(file, local) } label: {
+                    if file.kind == "picture" {
+                        KeptThumb(url: local)
+                            .frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Pal.borderSoft, lineWidth: 1))
+                    } else {
+                        HStack(spacing: 6) {
+                            Icon(name: "ic_file_text", size: 14, tint: Pal.muted)
+                            Text(file.name).font(.pen(12.5)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.middle)
+                                .frame(maxWidth: 180, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Pal.paper))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Pal.border, lineWidth: 1))
+                    }
+                }
+                .buttonStyle(.plain)
+                .opacity(looked && local == nil ? 0.45 : 1)
+                .help(file.name)
+                .accessibilityLabel(uiText(file.kind == "picture" ? "함께 보낸 사진 %@" : "함께 보낸 파일 %@", file.name))
+            }
+        }
+        .task(id: Key(space: space, files: files.map(\.file), version: conversations.records(in: space).count)) {
+            urls = await conversations.fileURLs(space: space, files: files)
+            looked = true
+        }
+    }
+
+    private struct Key: Equatable { let space: String; let files: [String]; let version: Int }
+}
+
+private struct KeptThumb: View {
+    let url: URL?
+    @State private var image: CGImage?
+
+    var body: some View {
+        ZStack {
+            Pal.bg
+            if let image { Image(decorative: image, scale: 2).resizable().scaledToFill() }
+            else { Icon(name: "ic_image", size: 18, tint: Pal.quiet) }
+        }
+        .task(id: url) {
+            guard let url else { return }
+            image = await Task.detached(priority: .utility) {
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 112, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+            }.value
         }
     }
 }

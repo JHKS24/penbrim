@@ -39,6 +39,8 @@ internal class TextToolbar(private val ui: Ui, private val editor: PageTextEdito
         fun showPopup(popup: PopupWindow?)
         fun dismissPopup()
         fun faceChanged() {}
+        fun math() {}
+        fun calculator() {}
     }
 
     private val toggles = mutableMapOf<String, ImageButton>()
@@ -100,6 +102,8 @@ internal class TextToolbar(private val ui: Ui, private val editor: PageTextEdito
         outdentButton = icon(R.drawable.ic_indent_decrease, ui.context.getString(R.string.ui_decrease_indent)) { editor.indent(-1) }.also { put(it) }
         rule()
         put(icon(R.drawable.ic_text_box, ui.context.getString(R.string.insert_textbox)) { host.insertBox() })
+        put(icon(R.drawable.ic_sigma, ui.context.getString(R.string.math_open)) { host.math() })
+        put(icon(R.drawable.ic_calculator, ui.context.getString(R.string.calc_open)) { host.calculator() })
         refresh()
         strip
     }

@@ -1,5 +1,7 @@
 package kr.penlens.sync
 
+import kr.penlens.context.ConversationFiles
+import kr.penlens.context.ConversationWire
 import kr.penlens.storage.RecordingNames
 import kr.penlens.storage.PdfPageSources
 import org.json.JSONArray
@@ -224,6 +226,33 @@ internal object DeltaMerge {
         aggregate(DeltaTutors.PATH, tutor.bytes)
         val chat = DeltaChats.merge(images, all)
         chat.blob?.let { files[DeltaChats.PATH] = it }
+        if (images.size > 1 && chat.discarded.isNotEmpty()) {
+            val candidates = mutableMapOf<String, DeltaClock>()
+            val shared = mutableSetOf<String>()
+            branches@ for ((index, image) in images.withIndex()) for (turn in image.chats.values) {
+                val raw = turn.body.opt("att") as? String ?: continue
+                val rows = ConversationWire.attachments(raw)
+                if (rows == null) { candidates.clear(); break@branches }
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i) ?: continue
+                    val name = row.opt("f") as? String ?: continue
+                    val path = "attach/$name"
+                    val key = "file/$path"
+                    val branch = all[index]
+                    if (turn in chat.discarded && ConversationFiles.owner(name, row.optString("k")) == turn.id &&
+                        all.count { turn.key in it } == 1 &&
+                        path in image.files && all.count { key in it } == 1 &&
+                        branch[key]?.version == branch.getValue(turn.key).version) {
+                        candidates[path] = chat.versions.getValue(turn.key)
+                    } else shared += path
+                }
+            }
+            for ((path, clock) in candidates) if (path !in shared) {
+                files.remove(path)
+                val key = "file/$path"
+                selected[key] = selected.getValue(key).copy(version = clock)
+            }
+        }
         return Result.Merged(Draft(layout.manifest.id, DeltaFormat.join(images.map { it.manifest.clock }), files, slots,
             selected.filterKeys { !it.startsWith("slot/") }.mapValues { it.value.version } + chat.versions + tutor.versions))
     }

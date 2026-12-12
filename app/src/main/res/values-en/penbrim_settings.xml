@@ -113,6 +113,7 @@
     <string name="set2_connect_first">"Add a connection in AI connections first."</string>
     <string name="set2_ai_for_task">"AI for %1$s"</string>
     <string name="set2_translate_d_ai">"Used for translated view. The page's text goes to the chosen AI to be translated."</string>
+    <string name="set2_translate_d_google">"Used for translated view and word lookup. Text goes to Google Translate over the internet; without internet it translates on this device."</string>
     <string name="set2_translate_d_device">"Used for translated view. Translates on this device for free, without internet (Google ML Kit)."</string>
     <string name="set2_translate_d_ask">"Used for translated view. You can also choose when you turn on translation."</string>
     <string name="set2_summary_d">"Used for catch-up summaries and the note helper. A separate light model is faster and costs less."</string>

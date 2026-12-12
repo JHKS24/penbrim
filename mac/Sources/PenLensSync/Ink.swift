@@ -20,9 +20,10 @@ public struct InkStroke: Sendable, Equatable {
     public let points: [InkPoint]
     public let brush: Brush
     public let at: Int64
+    public let gradient: Int
 
-    public init(tool: Tool, color: UInt32, width: Float, points: [InkPoint], brush: Brush = .ballpoint, at: Int64 = 0) {
-        self.tool = tool; self.color = color; self.width = width; self.points = points; self.brush = brush; self.at = max(at, 0)
+    public init(tool: Tool, color: UInt32, width: Float, points: [InkPoint], brush: Brush = .ballpoint, at: Int64 = 0, gradient: Int = 0) {
+        self.tool = tool; self.color = color; self.width = width; self.points = points; self.brush = brush; self.at = max(at, 0); self.gradient = gradient
     }
 }
 
@@ -35,10 +36,11 @@ public enum Ink {
                 let points = stroke.points.map {
                     "[\(TabletJSON.number($0.x, compact: compact)),\(TabletJSON.number($0.y, compact: compact)),\(TabletJSON.number($0.pressure, compact: compact))]"
                 }.joined(separator: ",")
-                let named = stroke.at > 0 || !(stroke.tool == .highlighter || stroke.brush == .ballpoint)
+                let named = stroke.gradient != 0 || stroke.at > 0 || !(stroke.tool == .highlighter || stroke.brush == .ballpoint)
                 let brush = named ? ",\"\(stroke.tool == .highlighter ? InkStroke.Brush.ballpoint.rawValue : stroke.brush.rawValue)\"" : ""
-                let time = stroke.at > 0 ? ",\(stroke.at)" : ""
-                let row = "[\"\(stroke.tool.rawValue)\",\(Int32(bitPattern: stroke.color)),\(TabletJSON.number(stroke.width, compact: compact)),[\(points)]\(brush)\(time)]"
+                let time = stroke.at > 0 || stroke.gradient != 0 ? ",\(stroke.at)" : ""
+                let gradient = stroke.gradient != 0 ? ",\(stroke.gradient)" : ""
+                let row = "[\"\(stroke.tool.rawValue)\",\(Int32(bitPattern: stroke.color)),\(TabletJSON.number(stroke.width, compact: compact)),[\(points)]\(brush)\(time)\(gradient)]"
                 data.append(contentsOf: row.utf8)
                 if !compact && data.count >= 16 << 20 { return nil }
             }
@@ -69,8 +71,9 @@ public enum Ink {
             let points = try row.decode([PointRow].self).map(\.point)
             let brush = (try? row.decode(String.self)).flatMap(InkStroke.Brush.init(rawValue:)) ?? .ballpoint
             let at = row.isAtEnd ? 0 : (try? row.decode(Int64.self)) ?? 0
+            let gradient = row.isAtEnd ? 0 : (try? row.decode(Int.self)) ?? 0
             stroke = InkStroke(tool: tool, color: UInt32(truncatingIfNeeded: color), width: Float(width), points: points,
-                               brush: brush, at: at)
+                               brush: brush, at: at, gradient: gradient)
         }
     }
 
@@ -89,6 +92,7 @@ public struct StrokeShape: @unchecked Sendable {
     public let filled: Bool
     public let lineWidth: CGFloat
     public let bounds: CGRect
+    public var gradientRuns: [(shape: StrokeShape, color: UInt32)] = []
 }
 
 public enum StrokeRenderer {
@@ -112,6 +116,9 @@ public enum StrokeRenderer {
     static let nibSwing: Float = 0.9
 
     public static func build(_ stroke: InkStroke, aspect: CGFloat) -> StrokeShape {
+        if InkGradients.first(stroke.gradient) != 0 {
+            return gradientShape(stroke, aspect: aspect)
+        }
         let sy = Float(unit / aspect)
         var xs: [Float] = [], ys: [Float] = [], ps: [Float] = []
         xs.reserveCapacity(stroke.points.count); ys.reserveCapacity(stroke.points.count); ps.reserveCapacity(stroke.points.count)
@@ -146,6 +153,47 @@ public enum StrokeRenderer {
         }
         let path = outline(xs, ys, ps, width, stroke.brush)
         return StrokeShape(path: path, filled: true, lineWidth: 0, bounds: path.boundingBoxOfPath)
+    }
+
+    private static func gradientShape(_ stroke: InkStroke, aspect: CGFloat) -> StrokeShape {
+        let plain = InkStroke(tool: stroke.tool, color: stroke.color, width: stroke.width, points: stroke.points,
+                              brush: stroke.brush, at: stroke.at)
+        var shape = build(plain, aspect: aspect)
+        guard !stroke.points.isEmpty else { return shape }
+        let distances = InkGradients.distances(stroke, aspect: aspect)
+        let sy = Float(unit / aspect)
+        var xs: [Float] = [], ys: [Float] = [], ps: [Float] = [], ds: [CGFloat] = []
+        for (i, p) in stroke.points.enumerated() {
+            let x = p.x * Float(unit), y = p.y * sy
+            if let lx = xs.last, let ly = ys.last, abs(x - lx) < 0.04, abs(y - ly) < 0.04 {
+                ps[ps.count - 1] = max(ps[ps.count - 1], p.pressure); continue
+            }
+            xs.append(x); ys.append(y); ps.append(p.pressure); ds.append(distances[i])
+        }
+        guard xs.count > 1 else {
+            shape.gradientRuns = [(shape, InkGradients.first(stroke.gradient))]
+            return shape
+        }
+        smooth(&xs, &ys)
+        let width = min(max(stroke.width.isFinite ? stroke.width : 0.0025, 0.0001), 0.11) * Float(unit)
+        let ws = stroke.tool == .highlighter ? [Float](repeating: width, count: xs.count)
+            : widths(xs, ys, ps, width, stroke.brush)
+        for i in 1..<xs.count {
+            let steps = max(1, Int(min(512, ceil((ds[i] - ds[i - 1]) / 0.004))))
+            for j in 0..<steps {
+                let a = Float(j) / Float(steps), b = Float(j + 1) / Float(steps)
+                func point(_ t: Float) -> InkPoint {
+                    InkPoint(x: (xs[i - 1] + (xs[i] - xs[i - 1]) * t) / Float(unit),
+                             y: (ys[i - 1] + (ys[i] - ys[i - 1]) * t) / sy,
+                             pressure: (ws[i - 1] + (ws[i] - ws[i - 1]) * t) / width)
+                }
+                let run = InkStroke(tool: stroke.tool, color: stroke.color, width: width / Float(unit),
+                                    points: [point(a), point(b)])
+                let distance = ds[i - 1] + (ds[i] - ds[i - 1]) * CGFloat((a + b) / 2)
+                shape.gradientRuns.append((build(run, aspect: aspect), InkGradients.color(stroke.gradient, distance: distance)))
+            }
+        }
+        return shape
     }
 
     static func smooth(_ xs: inout [Float], _ ys: inout [Float]) {
@@ -243,26 +291,47 @@ public enum StrokeRenderer {
         let replay = InkReplay.active
         for (stroke, shape) in zip(strokes, shapes) {
             if let clip, !clip.intersects(shape.bounds) { continue }
-            var argb = NoteColors.active ? NoteColors.dark(stroke.color) : stroke.color
-            if stroke.brush == .pencil && stroke.tool != .highlighter { argb = (argb & 0x00FF_FFFF) | (min(argb >> 24, 0xD8) << 24) }
-            if InkReplay.ahead(replay, stroke.at) {
-                argb = (argb & 0x00FF_FFFF) | (UInt32((CGFloat(argb >> 24) * InkReplay.faint).rounded()) << 24)
-            }
-            let color = CGColor(srgbRed: CGFloat((argb >> 16) & 0xFF) / 255, green: CGFloat((argb >> 8) & 0xFF) / 255,
-                                blue: CGFloat(argb & 0xFF) / 255, alpha: CGFloat(argb >> 24) / 255)
             context.saveGState()
-            context.setBlendMode(stroke.tool == .highlighter ? (NoteColors.active ? .screen : .multiply) : .normal)
-            context.addPath(shape.path)
-            if shape.filled {
-                context.setFillColor(color)
-                context.fillPath(using: .winding)
-            } else {
-                context.setStrokeColor(color)
-                context.setLineWidth(shape.lineWidth)
-                context.setLineCap(stroke.tool == .highlighter ? .square : .round)
-                context.setLineJoin(.round)
-                context.strokePath()
+            if !shape.gradientRuns.isEmpty {
+                context.addPath(shape.path)
+                if !shape.filled {
+                    context.setLineWidth(shape.lineWidth)
+                    context.setLineCap(stroke.tool == .highlighter ? .square : .round)
+                    context.setLineJoin(.round)
+                    context.replacePathWithStrokedPath()
+                }
+                context.clip()
+                var alpha: CGFloat = stroke.brush == .pencil && stroke.tool != .highlighter ? 216 / 255 : 1
+                if InkReplay.ahead(replay, stroke.at) { alpha *= InkReplay.faint }
+                context.setAlpha(alpha)
+                context.setBlendMode(stroke.tool == .highlighter ? (NoteColors.active ? .screen : .multiply) : .normal)
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
             }
+            let runs = shape.gradientRuns.isEmpty ? [(shape: shape, color: stroke.color)] : shape.gradientRuns
+            for (piece, inkColor) in runs {
+                var argb = NoteColors.active ? NoteColors.dark(inkColor) : inkColor
+                if shape.gradientRuns.isEmpty && stroke.brush == .pencil && stroke.tool != .highlighter { argb = (argb & 0x00FF_FFFF) | (min(argb >> 24, 0xD8) << 24) }
+                if shape.gradientRuns.isEmpty && InkReplay.ahead(replay, stroke.at) {
+                    argb = (argb & 0x00FF_FFFF) | (UInt32((CGFloat(argb >> 24) * InkReplay.faint).rounded()) << 24)
+                }
+                let color = CGColor(srgbRed: CGFloat((argb >> 16) & 0xFF) / 255, green: CGFloat((argb >> 8) & 0xFF) / 255,
+                                    blue: CGFloat(argb & 0xFF) / 255, alpha: CGFloat(argb >> 24) / 255)
+                context.saveGState()
+                context.setBlendMode(shape.gradientRuns.isEmpty && stroke.tool == .highlighter ? (NoteColors.active ? .screen : .multiply) : .normal)
+                context.addPath(piece.path)
+                if piece.filled {
+                    context.setFillColor(color)
+                    context.fillPath(using: .winding)
+                } else {
+                    context.setStrokeColor(color)
+                    context.setLineWidth(piece.lineWidth)
+                    context.setLineCap(stroke.tool == .highlighter ? .square : .round)
+                    context.setLineJoin(.round)
+                    context.strokePath()
+                }
+                context.restoreGState()
+            }
+            if !shape.gradientRuns.isEmpty { context.endTransparencyLayer() }
             context.restoreGState()
         }
         context.restoreGState()

@@ -170,4 +170,15 @@
         <item>잉크 청회색</item>
         <item>잉크 갈색</item>
     </string-array>
+    <string-array name="pen_gradients">
+        <item>무지개 그라데이션</item>
+        <item>무지개색 파스텔 그라데이션</item>
+        <item>파란색, 분홍색, 노란색 그라데이션</item>
+        <item>분홍색과 복숭아색 그라데이션</item>
+        <item>보라색과 연한 파란색 그라데이션</item>
+        <item>보라색, 빨간색, 오렌지색 그라데이션</item>
+        <item>노란색과 라임색 그라데이션</item>
+        <item>연한 초록색, 연한 파란색, 연한 보라색 그라데이션</item>
+    </string-array>
+    <string name="pen_gradient_page">그라데이션</string>
 </resources>

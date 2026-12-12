@@ -247,6 +247,11 @@ class LocalNotebooks(context: Context) : NotebookStore {
     fun purge(id: String) {
         require(Regex("[A-Za-z0-9_-]{1,80}").matches(id))
         inkStore.settle(id)
+        purgeSettled(id)
+    }
+
+    internal fun purgeSettled(id: String) {
+        require(Regex("[A-Za-z0-9_-]{1,80}").matches(id))
         synchronized(lock) {
             NotebookChanges.willChange(root, id)
             inkStore.deleteNote(id)

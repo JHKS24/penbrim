@@ -20,10 +20,14 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         set { defaults.set(!newValue, forKey: "ai-cache-off") }
     }
     public var nameLanguage: () -> String = { "Korean" }
+    public var pdfCacheDirectory: URL = ChatKeptPDF.folder
     private let defaults: UserDefaults
     private let http: ChatHTTP
     private var deletionObserver: NSObjectProtocol?
     private var deletingConversations = false
+    private var archiveTask: Task<Void, Never>?
+    public private(set) var archivalIssue: String?
+    var archiveQueue: OpenAIArchiveQueue { OpenAIArchiveQueue(directory: conversations.directory.appending(path: "OpenAIArchives")) }
     public init(credentials: ChatCredentials, models: ChatModels, conversations: ChatConversations, defaults: UserDefaults = .standard) {
         self.credentials = credentials; self.models = models; self.conversations = conversations; self.defaults = defaults; self.http = .shared
         installForget(); installConversationDeletions()
@@ -31,10 +35,23 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
     init(credentials: ChatCredentials, models: ChatModels, conversations: ChatConversations, defaults: UserDefaults, http: ChatHTTP) {
         self.credentials = credentials; self.models = models; self.conversations = conversations; self.defaults = defaults; self.http = http; installForget(); installConversationDeletions()
     }
+    public func reusableNotePDF(for request: ChatAsk) async -> URL? {
+        guard aiCache, request.provider != .compatible, request.includeHistory else { return nil }
+        let continuing = !conversations.read(request.space).history(for: request.conversationId, replyTo: request.replyTo,
+            revisionOf: request.revisionOf, before: request.again, window: request.contextWindow).isEmpty
+        let page = request.pageSlot.flatMap { slot in request.pdfPageOrder?.firstIndex(of: slot) ?? slot } ?? 0
+        let key = ChatRequestBuilder.cacheKey(space: request.space, conversation: request.conversationId)
+        let folder = request.pdfCacheDirectory ?? pdfCacheDirectory
+        return await Task.detached {
+            ChatPDF.reusableURL(provider: request.provider, page: page, window: request.contextWindow,
+                                cacheKey: key, continuing: continuing, folder: folder)
+        }.value
+    }
     public func ask(_ request: ChatAsk) -> AsyncThrowingStream<ChatEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 var request = request
+                request.space = ChatConversations.normalizedSpace(request.space)
                 let pendingKey = request.space + "\u{0}" + request.conversationId
                 guard conversations.pending.insert(pendingKey).inserted else {
                     let problem = ChatProblem("앞 질문의 답을 기다리는 중이에요.")
@@ -48,6 +65,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                 let turnID = request.acceptedID ?? request.tutorSessionID ?? UUID().uuidString
                 var turn: ChatTurn?
                 var rawAnswer = ""
+                var nextCheckpoint = ContinuousClock.now
                 var checkpoint: Task<Void, Never>?
                 defer { checkpoint?.cancel() }
                 do {
@@ -59,14 +77,14 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                     guard ChatCapabilities.validChoice(request.provider, request.model) else { throw ChatProblem("설정에서 모델 목록을 불러오고 모델을 골라 주세요.") }
                     let previousModel = models.defaultModel(for: request.provider)
                     let previousEffort = models.effort(for: request.provider)
-                    do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch {}
+                    do { try await credentials.refreshSharedForQuestion(provider: request.provider) } catch is CancellationError { throw CancellationError() } catch {}
                     if request.model == previousModel {
                         let selected = models.defaultModel(for: request.provider)
                         if selected != previousModel { request.model = selected; request.effort = models.effort(for: request.provider) }
                         else if request.effort == previousEffort { request.effort = models.effort(for: request.provider) }
                     }
-                    let all = request.includeHistory ? space.history(for: request.conversationId, replyTo: request.replyTo, revisionOf: request.revisionOf) : []
-                    let history = request.again.map { Array(all.prefix(max(0, $0))) } ?? all
+                    let all = request.includeHistory ? space.history(for: request.conversationId, replyTo: request.replyTo, revisionOf: request.revisionOf, before: request.again, window: request.contextWindow) : []
+                    let history = all
                     let memos = [request.includeHistory ? space.memos : "", request.tutorMemory].filter { !$0.isEmpty }.joined(separator: "\n\n")
                     if request.isTutor {
                         let log = request.tutorLog ?? conversations.tutorLog(request.sourceNoteID ?? request.space)
@@ -88,36 +106,45 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                     let transient = conversations.isHeldTutorTurn(turnID) || history.contains { conversations.isHeldTutorTurn($0.id) }
                     let keep = keepOnOpenAI && request.provider == .openAI && !transient
                     let durable = keep && openAIKeepLength == .untilDeleted
-                    if request.provider == .openAI { await retryOpenAIConversationDeletions() }
+                    if request.provider == .openAI { Task { await self.retryOpenAIConversationDeletions() }; retryOpenAIArchives() }
                     let serverThread = durable ? conversations.read(request.space).conversations.first { $0.id == request.conversationId } : nil
                     let server = serverThread?.openaiConversation
                     let cache = aiCache
-                    if cache, let fresh = request.pdf {
-                        request.pdf = ChatKeptPDF.pick(fresh: fresh, key: ChatRequestBuilder.cacheKey(space: request.space, conversation: request.conversationId),
-                                                       continuing: !history.isEmpty)
+                    request.pdfPageOrder = request.pdfPageOrder ?? conversations.pageOrder(noteID: request.sourceNoteID ?? request.space)
+                    request.pdfCacheDirectory = request.pdfCacheDirectory ?? pdfCacheDirectory
+                    let attached = try await ChatPreparedAttachments.prepare(request.attachments)
+                    if !attached.kept.isEmpty {
+                        let files = await conversations.keepFiles(space: request.space, thread: request.conversationId, turnID: turnID, items: attached.kept)
+                        turn?.files = files.isEmpty ? nil : files
                     }
-                    let result = try await ChatRun.execute(request, history: history, memos: memos, metadata: metadata,
+                    try Task.checkCancellation()
+                    let result = try await ChatRun.execute(request, attached: attached, history: history, memos: memos, metadata: metadata,
                                                            keep: keep, cache: cache, key: key, base: base, http: http,
                                                            untilDeleted: durable, conversation: server, material: serverThread?.openaiMaterial,
                                                            saveConversation: { id in try self.conversations.setOpenAIConversation(id, for: request.conversationId, in: request.space) }) { event in
                         if case .text(let part) = event {
-                            let first = turn?.answer.isEmpty == true
                             rawAnswer += part
                             turn?.answer = request.isTutor ? TutorScript.plain(rawAnswer, finished: false) : rawAnswer
-                            if first, let turn {
-                                try self.conversations.save(turn, in: request.space, thread: request.conversationId, publish: false)
+                            if let turn {
+                                try self.conversations.save(turn, in: request.space, thread: request.conversationId, publish: false, persist: false)
+                            }
+                            if checkpoint == nil, ContinuousClock.now >= nextCheckpoint {
+                                try self.conversations.checkpoint(request.space)
+                                nextCheckpoint = .now + .milliseconds(750)
                             } else if checkpoint == nil {
                                 checkpoint = Task { @MainActor in
-                                    try? await Task.sleep(for: .milliseconds(500))
-                                    guard !Task.isCancelled, let turn else { return }
+                                    try? await Task.sleep(until: nextCheckpoint, clock: .continuous)
+                                    guard !Task.isCancelled else { return }
                                     checkpoint = nil
-                                    do { try self.conversations.save(turn, in: request.space, thread: request.conversationId, publish: false) }
+                                    nextCheckpoint = .now + .milliseconds(750)
+                                    do { try self.conversations.checkpoint(request.space) }
                                     catch { continuation.finish(throwing: error) }
                                 }
                             }
                         }
                         continuation.yield(event)
                     }
+                    checkpoint?.cancel(); checkpoint = nil
                     if durable { try conversations.setOpenAIMaterial(result.material, for: request.conversationId, in: request.space) }
                     if var turn {
                         turn.answer = request.isTutor ? TutorScript.plain(result.answer) : result.answer
@@ -131,8 +158,17 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                         nameAfterAnswer(space: request.space, thread: request.conversationId, completed: turnID,
                                         provider: request.provider, model: request.model)
                     }
+                    if let server = result.conversation {
+                        do {
+                            try archiveQueue.enqueue(.init(id: String(Int64(Date().timeIntervalSince1970 * 1000)) + "-" + UUID().uuidString,
+                                space: request.space, thread: request.conversationId, conversation: server,
+                                question: request.question, context: result.context, answer: result.answer))
+                        } catch { archivalIssue = "OpenAI 보관 재시도를 기록하지 못했어요. 답은 이 맥에 저장했어요." }
+                    }
                     continuation.yield(.done(answer: result.answer)); continuation.finish()
+                    if result.conversation != nil { retryOpenAIArchives() }
                 } catch {
+                    checkpoint?.cancel(); checkpoint = nil
                     let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
                     let problem = error as? ChatProblem ?? ChatProblem("제공자에 연결하지 못했어요. 네트워크를 확인해 주세요.")
                     if var turn {
@@ -163,12 +199,12 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         try conversations.append(turn, to: request.conversationId, in: request.space, holdFor: hold ? note : nil)
     }
 
-    public func compact(space: String, thread: String, provider: ChatProvider, model: String, effort: String?, by: String) async throws -> String {
+    public func compact(space: String, thread: String, provider: ChatProvider, model: String, effort: String?, by: String, contextWindow: Int? = nil) async throws -> String {
         let value = conversations.read(space)
         let chat = value.conversations.first { $0.id == thread }
-        let turns = Array((chat?.turns ?? []).filter { !$0.answer.isEmpty && ($0.status == nil || $0.status == .complete) }.suffix(30))
+        let turns = Array((chat?.turns ?? []).filter { !$0.answer.isEmpty && ($0.status == nil || $0.status == .complete) })
         guard let chat, !turns.isEmpty else { throw ChatProblem("요약할 답이 아직 없어요.") }
-        let sent = value.history(for: thread)
+        let sent = value.history(for: thread, window: contextWindow)
         do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch {}
         var key = try await credentials.authorization(for: provider)
         var base: String?
@@ -176,8 +212,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
             guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem("그 연결이 지워졌어요. 모델을 다시 골라 주세요.") }
             key = credentials.otherKey(id); base = api.baseURL
         }
-        let history = !sent.isEmpty ? sent : turns.map { ChatTurn(question: $0.question.chatPrefix(ChatAsk.questionLimit), answer: $0.answer.chatPrefix(11000),
-                                                                  context: $0.context.chatPrefix(4500)) }
+        let history = !sent.isEmpty ? sent : ChatHistory.select(turns, window: contextWindow)
         let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort, question: ChatInstructions.compact, context: nil,
                                                history: history, cacheKey: ChatRequestBuilder.cacheKey(space: space, conversation: thread), cache: aiCache,
                                                metadata: models.metadata(provider, model))
@@ -304,12 +339,41 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         turn.locallyPending = nil
         try conversations.save(turn, in: request.space, thread: request.conversationId)
     }
+    func retryOpenAIArchives() {
+        guard archiveTask == nil, credentials.hasKey(for: .openAI) else { return }
+        archiveTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.archiveTask = nil }
+            guard let key = try? await self.credentials.authorization(for: .openAI) else { return }
+            do {
+                var deferred = Set<String>()
+                while let entry = try self.archiveQueue.pending().first(where: { !deferred.contains($0.conversation) }) {
+                    guard self.conversations.read(entry.space).conversations.contains(where: {
+                        $0.id == entry.thread && $0.openaiConversation == entry.conversation
+                    }) else { try self.archiveQueue.complete(entry); continue }
+                    let kept: Bool
+                    do {
+                        kept = try await OpenAIConversations.archive(entry.conversation, question: entry.question,
+                            context: entry.context, answer: entry.answer, key: key, http: self.http)
+                    } catch {
+                        deferred.insert(entry.conversation)
+                        continue
+                    }
+                    if !kept, self.conversations.read(entry.space).conversations.contains(where: {
+                        $0.id == entry.thread && $0.openaiConversation == entry.conversation
+                    }) { try self.conversations.setOpenAIConversation(nil, for: entry.thread, in: entry.space) }
+                    try self.archiveQueue.complete(entry)
+                }
+            } catch {  }
+        }
+    }
+    func waitForArchives() async { await archiveTask?.value }
     private func installConversationDeletions() {
         deletionObserver = NotificationCenter.default.addObserver(forName: OpenAIConversationDeletions.changed, object: nil, queue: nil) { [weak self] notification in
             guard let path = notification.object as? String else { return }
             Task { @MainActor [weak self] in await self?.retryOpenAIConversationDeletions(queue: OpenAIConversationDeletions(file: URL(fileURLWithPath: path))) }
         }
-        Task { [weak self] in await self?.retryOpenAIConversationDeletions() }
+        Task { [weak self] in self?.retryOpenAIArchives(); await self?.retryOpenAIConversationDeletions() }
     }
     public func retryOpenAIConversationDeletions() async { await retryOpenAIConversationDeletions(queue: conversations.openAIDeletions) }
     private func retryOpenAIConversationDeletions(queue: OpenAIConversationDeletions) async {
@@ -334,63 +398,39 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
 }
 
 private enum ChatRun {
-    struct Result: Sendable { let answer: String; let context: String; let chain: String; let digest: String; let material: String; let interrupted: Bool; let usage: ChatUsage? }
+    struct Result: Sendable { let answer: String; let context: String; let chain: String; let digest: String; let material: String; let interrupted: Bool; let usage: ChatUsage?; let conversation: String? }
 
-    static func attachments(_ list: [ChatAttachment]) throws -> (pictures: [String], files: [(name: String, data: Data)], texts: [(name: String, text: String)]) {
-        func read(_ item: ChatAttachment, limit: Int) throws -> Data {
-            let size = (try? item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size <= limit else { throw ChatProblem("\(item.name): \(limit / (1024 * 1024))MB보다 커서 보낼 수 없어요.") }
-            guard let data = try? Data(contentsOf: item.url, options: .mappedIfSafe), !data.isEmpty else {
-                throw ChatProblem("\(item.name): 파일을 읽지 못했어요. 다시 붙여 주세요.")
-            }
-            return data
-        }
-        var pictures: [String] = [], files: [(name: String, data: Data)] = [], texts: [(name: String, text: String)] = []
-        for item in list {
-            switch item.kind {
-            case .picture:
-                let data = try read(item, limit: 40 * 1024 * 1024)
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                      let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-                    throw ChatProblem("\(item.name): 사진을 읽지 못했어요.")
-                }
-                pictures.append(try ChatRequestBuilder.jpeg(image, edge: Double(ChatLimits.pictureEdge)))
-            case .pdf:
-                files.append((item.name, try read(item, limit: 30 * 1024 * 1024)))
-            case .text:
-                let data = try read(item, limit: 2 * 1024 * 1024)
-                guard let text = String(data: data, encoding: .utf8) else { throw ChatProblem("\(item.name): UTF-8 텍스트가 아니라서 보낼 수 없어요.") }
-                texts.append((item.name, String(text.prefix(ChatLimits.textCharacters))))
-            }
-        }
-        return (pictures, files, texts)
-    }
-    static func execute(_ ask: ChatAsk, history: [ChatTurn], memos: String, metadata: ChatModel?, keep: Bool, cache: Bool = true, key: String, base: String? = nil,
+    static func execute(_ ask: ChatAsk, attached: ChatPreparedAttachments, history: [ChatTurn], memos: String, metadata: ChatModel?, keep: Bool, cache: Bool = true, key: String, base: String? = nil,
                         http: ChatHTTP, untilDeleted: Bool = false, conversation: String? = nil, material: String? = nil,
                         saveConversation: @MainActor (String?) throws -> Void = { _ in }, emit: @MainActor @Sendable (ChatEvent) throws -> Void) async throws -> Result {
         try Task.checkCancellation()
-        let context = ask.sentContext
+        var context = ask.sentContext
         let image = try ask.image.map { try ChatRequestBuilder.jpeg($0.image) }
-        let attached = try attachments(ask.attachments)
-        if ask.pdf != nil && ask.provider == .compatible { try await emit(.notice("다른 API로는 노트 PDF를 보내지 않아요. 화면과 노트 글은 같이 가요.")) }
-        let document = try ask.pdf.flatMap { ask.provider == .compatible ? nil : try ChatPDF.load($0, provider: ask.provider) }
-        let pdf = document?.0
-        if let skipped = document?.1 { try await emit(.notice(skipped)) }
+        if ask.pdf != nil && ask.provider == .compatible {
+            await ask.onPDFSelection?(ChatPDFSelection(kind: .none, firstPage: 0, lastPage: 0, totalPages: ask.pdfPageOrder?.count ?? 0, reason: "unsupported"))
+            try await emit(.notice("다른 API로는 노트 PDF를 보내지 않아요. 화면과 노트 글은 같이 가요."))
+        }
+        let page = ask.pageSlot.flatMap { slot in ask.pdfPageOrder?.firstIndex(of: slot) ?? slot } ?? 0
+        let document = try ask.pdf.flatMap { ask.provider == .compatible ? nil : try ChatPDF.prepare($0, provider: ask.provider,
+            page: page, window: ask.contextWindow, cacheKey: cache ? ChatRequestBuilder.cacheKey(space: ask.space, conversation: ask.conversationId) : nil,
+            continuing: !history.isEmpty, folder: ask.pdfCacheDirectory ?? ChatKeptPDF.folder) }
+        let pdf = document?.pdf
+        if let selection = document?.selection {
+            await ask.onPDFSelection?(selection)
+            if let line = selection.contextLine { context = line + "\n" + context }
+        }
+        if let skipped = document?.notice { try await emit(.notice(skipped)) }
         let digest = pdf?.digest ?? ""
         let pageDigest = untilDeleted ? DeltaFormat.hash(Data(context.utf8) + Data([0]) + Data((image ?? "").utf8)) : ""
-        let last = history.last
         var server = conversation
-        let continuing = server != nil
         if untilDeleted && server == nil {
             server = try await OpenAIConversations.create(key: key, http: http)
             try await saveConversation(server)
         }
-        let previous = !untilDeleted && keep && last?.pdf == digest && !(last?.chain.isEmpty ?? true) ? last?.chain : nil
-        func send(_ previous: String?, fallback: Bool = false) async throws -> ChatHTTPReply {
+        func send() async throws -> ChatHTTPReply {
             let body = try ChatRequestBuilder.body(provider: ask.provider, model: ask.model, effort: ask.effort, question: ask.question,
                 context: context, memos: memos, imageJPEG: image, history: history, pdf: pdf, web: ask.web,
-                cacheKey: ChatRequestBuilder.cacheKey(space: ask.space, conversation: ask.conversationId), cache: cache, keep: fallback ? false : keep, previous: previous,
-                conversation: server, conversationHasHistory: continuing, materialUnchanged: continuing && material == pageDigest, pdfUnchanged: continuing && last?.pdf == digest,
+                cacheKey: ChatRequestBuilder.cacheKey(space: ask.space, conversation: ask.conversationId), cache: cache, keep: keep,
                 metadata: metadata,
                 pictures: attached.pictures, files: attached.files, texts: attached.texts, tutorDirections: ask.tutorDirections)
             let data = try JSONSerialization.data(withJSONObject: body)
@@ -398,17 +438,8 @@ private enum ChatRun {
                 : ChatHTTP.request(provider: ask.provider, path: ask.provider == .claude ? "/messages" : "/responses", key: key, body: data)
             return try await http.answer(request, provider: ask.provider) { try await emit(.text($0)) }
         }
-        var reply = try await send(previous)
-        if server != nil, reply.status == 404 {
-            server = nil
-            try await saveConversation(nil)
-            reply = try await send(nil, fallback: true)
-        }
-        let error = reply.body["error"] as? [String: Any] ?? [:]
-        if previous != nil, [400, 404].contains(reply.status), error["param"] as? String == "previous_response_id" || (error["code"] as? String ?? "").contains("previous_response") {
-            reply = try await send(nil)
-        }
-        guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: ask.provider, web: ask.web, pdf: pdf != nil && previous == nil, requestId: reply.requestId) }
+        let reply = try await send()
+        guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: ask.provider, web: ask.web, pdf: pdf != nil, requestId: reply.requestId) }
         APIUsage.shared.record(ask.provider, body: reply.body)
         let answer = try ChatResponse.answer(reply.body, provider: ask.provider, web: ask.web)
         if !reply.streamed { try await emit(.text(answer)) }
@@ -416,6 +447,6 @@ private enum ChatRun {
         let interrupted = reply.body["status"] as? String == "incomplete" ||
             ["max_tokens", "pause_turn"].contains(reply.body["stop_reason"] as? String ?? "")
         return Result(answer: answer, context: context, chain: interrupted ? "" : chain, digest: digest, material: pageDigest, interrupted: interrupted,
-                      usage: APIUsage.turn(ask.provider, body: reply.body, model: ask.model))
+                      usage: APIUsage.turn(ask.provider, body: reply.body, model: ask.model), conversation: untilDeleted ? server : nil)
     }
 }

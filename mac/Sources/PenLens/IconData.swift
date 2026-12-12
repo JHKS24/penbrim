@@ -58,6 +58,11 @@ extension IconData {
         "ic_brush": .init(viewport: 24, shapes: [
             .init(d: "M 9.06 11.9 L 17.13 3.84 C 17.846 3.101 18.905 2.805 19.9 3.066 C 20.895 3.327 21.673 4.105 21.934 5.1 C 22.195 6.095 21.899 7.154 21.16 7.87 L 13.1 15.95", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 7.07 14.94 C 5.41 14.94 4.07 16.29 4.07 17.96 C 4.07 19.29 1.57 19.48 2.07 19.98 C 3.15 21.08 4.56 22 6.07 22 C 8.27 22 10.07 20.2 10.07 17.96 C 10.073 17.162 9.758 16.395 9.195 15.829 C 8.633 15.262 7.868 14.943 7.07 14.94 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_calculator": .init(viewport: 24, shapes: [
+            .init(d: "M 6 2 L 18 2 C 19.105 2 20 2.895 20 4 L 20 20 C 20 21.105 19.105 22 18 22 L 6 22 C 4.895 22 4 21.105 4 20 L 4 4 C 4 2.895 4.895 2 6 2 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 8 6 L 16 6", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 16 14 L 16 18", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 16 10 L 16.01 10 M 12 10 L 12.01 10 M 8 10 L 8.01 10 M 12 14 L 12.01 14 M 8 14 L 8.01 14 M 12 18 L 12.01 18 M 8 18 L 8.01 18", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_camera": .init(viewport: 24, shapes: [
             .init(d: "M 13.997 4 C 14.732 4 15.408 4.403 15.757 5.05 L 16.243 5.95 C 16.592 6.597 17.268 7 18.003 7 L 20 7 C 21.105 7 22 7.895 22 9 L 22 18 C 22 19.105 21.105 20 20 20 L 4 20 C 2.895 20 2 19.105 2 18 L 2 9 C 2 7.895 2.895 7 4 7 L 5.997 7 C 6.731 7 7.406 6.598 7.756 5.952 L 8.245 5.048 C 8.595 4.402 9.27 4 10.004 4 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 9 13 C 9 14.657 10.343 16 12 16 C 13.657 16 15 14.657 15 13 C 15 11.343 13.657 10 12 10 C 10.343 10 9 11.343 9 13", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
@@ -107,6 +112,15 @@ extension IconData {
             .init(d: "M 12 15 L 18 15", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 10 8 L 20 8 C 21.105 8 22 8.895 22 10 L 22 20 C 22 21.105 21.105 22 20 22 L 10 22 C 8.895 22 8 21.105 8 20 L 8 10 C 8 8.895 8.895 8 10 8 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 4 16 C 2.9 16 2 15.1 2 14 L 2 4 C 2 2.9 2.9 2 4 2 L 14 2 C 15.1 2 16 2.9 16 4", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_crop": .init(viewport: 24, shapes: [
+            .init(d: "M 6 2 L 6 16 C 6 17.105 6.895 18 8 18 L 22 18", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 18 22 L 18 8 C 18 6.895 17.105 6 16 6 L 2 6", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_crop_free": .init(viewport: 24, shapes: [
+            .init(d: "M 7 22 C 5.741 21.056 5 19.574 5 18", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 7 16.93 C 7.96 17.36 8.96 17.67 9.99 17.84", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 3.34 14 C 2.481 12.842 2.011 11.442 2 10 C 2 5.58 6.48 2 12 2 C 17.52 2 22 5.58 22 10 C 21.985 10.679 21.874 11.352 21.67 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 5 18 C 6.105 18 7 17.105 7 16 C 7 14.895 6.105 14 5 14 C 3.895 14 3 14.895 3 16 C 3 17.105 3.895 18 5 18 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 14.33 22 L 14.24 22 C 14.101 21.954 14.005 21.826 14 21.68 L 14 11.68 C 14 11.496 14.146 11.345 14.33 11.34 C 14.41 11.34 14.48 11.37 14.54 11.42 L 21.88 17.42 C 21.992 17.507 22.035 17.657 21.988 17.791 C 21.94 17.925 21.812 18.013 21.67 18.01 L 17.18 18.01 L 14.61 21.86 C 14.544 21.948 14.44 22 14.33 22 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_dollar_sign": .init(viewport: 24, shapes: [
             .init(d: "M 12 2 L 12 22", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 17 5 L 9.5 5 C 7.567 5 6 6.567 6 8.5 C 6 10.433 7.567 12 9.5 12 L 14.5 12 C 16.433 12 18 13.567 18 15.5 C 18 17.433 16.433 19 14.5 19 L 6 19", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
@@ -209,6 +223,11 @@ extension IconData {
             .init(d: "M 5 3 L 19 3 C 20.105 3 21 3.895 21 5 L 21 19 C 21 20.105 20.105 21 19 21 L 5 21 C 3.895 21 3 20.105 3 19 L 3 5 C 3 3.895 3.895 3 5 3 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 7 9 C 7 10.105 7.895 11 9 11 C 10.105 11 11 10.105 11 9 C 11 7.895 10.105 7 9 7 C 7.895 7 7 7.895 7 9", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 21 15 L 17.914 11.914 C 17.133 11.133 15.867 11.133 15.086 11.914 L 6 21", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_image_down": .init(viewport: 24, shapes: [
+            .init(d: "M 10.3 21 L 5 21 C 3.895 21 3 20.105 3 19 L 3 5 C 3 3.895 3.895 3 5 3 L 19 3 C 20.105 3 21 3.895 21 5 L 21 15 L 17.9 11.9 C 17.117 11.132 15.862 11.139 15.086 11.914 L 6 21", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 14 19 L 17 22 L 17 16.5", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 17 22 L 20 19", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 9 11 C 10.105 11 11 10.105 11 9 C 11 7.895 10.105 7 9 7 C 7.895 7 7 7.895 7 9 C 7 10.105 7.895 11 9 11 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_image_plus": .init(viewport: 24, shapes: [
             .init(d: "M 16 5 L 22 5", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 19 2 L 19 8", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
@@ -477,6 +496,8 @@ extension IconData {
             .init(d: "M 4 12 L 4 20 C 4 21.105 4.895 22 6 22 L 18 22 C 19.105 22 20 21.105 20 20 L 20 12", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 16 6 L 12 2 L 8 6", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 12 2 L 12 15", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_sigma": .init(viewport: 24, shapes: [
+            .init(d: "M 18 7 L 18 5 C 18 4.448 17.552 4 17 4 L 6.5 4 C 6.311 4 6.137 4.107 6.053 4.276 C 5.968 4.446 5.986 4.648 6.1 4.8 L 10.6 10.8 C 11.133 11.511 11.133 12.489 10.6 13.2 L 6.1 19.2 C 5.986 19.352 5.968 19.554 6.053 19.724 C 6.137 19.893 6.311 20 6.5 20 L 17 20 C 17.552 20 18 19.552 18 19 L 18 17", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
         "ic_sort": .init(viewport: 24, shapes: [
             .init(d: "M 3 16 L 7 20 L 11 16", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 7 20 L 7 4", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),

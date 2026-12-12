@@ -402,6 +402,24 @@ struct NoteCard: View {
     @Bindable var model: NoteCardModel
     var focusBody = false
     @FocusState private var bodyFocused: Bool
+    @State private var writing: Bool
+    @State private var drawnHeight: CGFloat = 48
+
+    init(model: NoteCardModel, focusBody: Bool = false) {
+        self.model = model
+        self.focusBody = focusBody
+        _writing = State(initialValue: focusBody || !Self.drawn(model.body))
+    }
+
+    static func drawn(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (MathDraw.mayHave(text) || text.contains("**")
+            || text.contains("```") || text.range(of: #"(^|\n)\s*(#{1,6} |[-*+] |\d+[.)] |> )"#, options: .regularExpression) != nil)
+    }
+
+    private func write() {
+        writing = true
+        DispatchQueue.main.async { bodyFocused = true }
+    }
     private static let ink = Color(nsColor: NSColor(ink: 0xFF1F_2330))
     private static var names: [String] { [uiText("노랑"), uiText("분홍"), uiText("파랑"), uiText("초록"), uiText("보라")] }
 
@@ -414,16 +432,31 @@ struct NoteCard: View {
                     .font(Font(TextFace.typing(15, bold: true)))
                     .foregroundStyle(Self.ink)
                     .accessibilityLabel(uiText("메모지 제목"))
+                if !writing {
+                    Button { write() } label: { Icon(name: "ic_pencil", size: 18, tint: Self.ink).frame(width: 30, height: 30).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).help(uiText("메모지 고치기"))
+                }
                 Button { model.close() } label: { Icon(name: "ic_minus", size: 18, tint: Self.ink).frame(width: 30, height: 30).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help(uiText("메모지 접기"))
             }
-            TextEditor(text: $model.body)
-                .font(Font(TextFace.typing(14, bold: false)))
-                .foregroundStyle(Self.ink)
-                .scrollContentBackground(.hidden)
-                .frame(minHeight: 96, idealHeight: 160, maxHeight: 320)
-                .focused($bodyFocused)
+            if writing {
+                TextEditor(text: $model.body)
+                    .font(Font(TextFace.typing(14, bold: false)))
+                    .foregroundStyle(Self.ink)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 96, idealHeight: 160, maxHeight: 320)
+                    .focused($bodyFocused)
+                    .accessibilityLabel(uiText("메모지 내용"))
+            } else {
+                ScrollView {
+                    AnswerWeb(markdown: model.body, dark: false, height: $drawnHeight, quote: nil) { _, _ in }
+                        .frame(height: drawnHeight)
+                        .overlay(Color.clear.contentShape(Rectangle()).onTapGesture { write() })
+                }
+                .frame(height: min(320, drawnHeight))
+                .padding(.trailing, 6)
                 .accessibilityLabel(uiText("메모지 내용"))
+            }
             HStack(spacing: 8) {
                 ForEach(Array(PageNotes.colors.enumerated()), id: \.offset) { i, c in
                     let chosen = c.caseInsensitiveCompare(model.color) == .orderedSame

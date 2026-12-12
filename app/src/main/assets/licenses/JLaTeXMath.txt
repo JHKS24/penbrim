@@ -1,0 +1,10 @@
+Math in text boxes and sticky notes is typeset with jlatexmath-android 0.2.0 (ru.noties:jlatexmath-android,
+https://github.com/noties/jlatexmath-android), an Android port of JLaTeXMath (https://github.com/opencollab/jlatexmath).
+Penbrim uses it unchanged, as a separate library.
+
+License: GNU General Public License, version 2, as the package declares, with the JLaTeXMath linking exception
+(the GNU Classpath exception): the copyright holders permit linking the library with independent modules to produce
+an executable, regardless of the license terms of those modules. Source: the two repositories above.
+
+Fonts: the TeX fonts the library carries keep their own licences (Knuth's license for Computer Modern, the SIL Open
+Font License, and the dsrom license), shipped beside them in assets/org/scilab/forge/jlatexmath/fonts/licences.

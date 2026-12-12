@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 internal object InkCodec {
     private const val MAGIC = 0x504C4931
     private const val TIMES = 0x504C5431
+    private const val GRADIENTS = 0x504C4731
     const val MAX_STROKES = 100_000
     const val MAX_POINTS = 2_000_000
 
@@ -43,6 +44,10 @@ internal object InkCodec {
             if (strokes.any { it.at > 0L }) {
                 out.writeInt(TIMES)
                 for (stroke in strokes) out.writeLong(stroke.at.coerceAtLeast(0L))
+            }
+            if (strokes.any { it.gradient != 0 }) {
+                out.writeInt(GRADIENTS)
+                for (stroke in strokes) out.writeInt(stroke.gradient)
             }
         }
         return bytes.toByteArray()
@@ -69,8 +74,21 @@ internal object InkCodec {
             }
             Stroke(tool, color, width, points, brush)
         }
-        val times = runCatching { if (input.readInt() == TIMES) LongArray(count) { input.readLong() } else null }.getOrNull()
-        if (times == null) strokes else strokes.mapIndexed { i, s -> if (times[i] > 0L) s.copy(at = times[i]) else s }
+        var result = strokes
+        while (true) {
+            when (runCatching { input.readInt() }.getOrNull()) {
+                TIMES -> {
+                    val times = runCatching { LongArray(count) { input.readLong() } }.getOrNull() ?: break
+                    result = result.mapIndexed { i, s -> s.copy(at = times[i].coerceAtLeast(0L)) }
+                }
+                GRADIENTS -> {
+                    val ids = runCatching { IntArray(count) { input.readInt() } }.getOrNull() ?: break
+                    result = result.mapIndexed { i, s -> s.copy(gradient = ids[i]) }
+                }
+                else -> break
+            }
+        }
+        result
     }
 
     fun decodeJson(raw: String): List<Stroke> {
@@ -82,7 +100,7 @@ internal object InkCodec {
                 List(points.length()) { j ->
                     val point = points.getJSONArray(j)
                     Point(point.getDouble(0).toFloat(), point.getDouble(1).toFloat(), point.getDouble(2).toFloat())
-                }, Brush.parse(item.optString(4, "")), item.optLong(5, 0L).coerceAtLeast(0L))
+                }, Brush.parse(item.optString(4, "")), item.optLong(5, 0L).coerceAtLeast(0L), item.optInt(6, 0))
         }
     }
 
@@ -91,8 +109,9 @@ internal object InkCodec {
         val points = JSONArray()
         for (p in stroke.points) points.put(JSONArray().put(number(p.x)).put(number(p.y)).put(number(p.pressure)))
         val row = JSONArray().put(stroke.tool.name).put(stroke.color).put(number(stroke.width)).put(points)
-        if (stroke.brush != Brush.BALLPOINT || stroke.at > 0L) row.put(stroke.brush.name)
-        if (stroke.at > 0L) row.put(stroke.at)
+        if (stroke.brush != Brush.BALLPOINT || stroke.at > 0L || stroke.gradient != 0) row.put(stroke.brush.name)
+        if (stroke.at > 0L || stroke.gradient != 0) row.put(stroke.at.coerceAtLeast(0L))
+        if (stroke.gradient != 0) row.put(stroke.gradient)
         return row
     }
 

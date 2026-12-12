@@ -320,6 +320,35 @@
     <string name="tool_bold">"굵게"</string>
     <string name="tool_color">"펜 색상"</string>
     <string name="tool_copy">"복사"</string>
+    <string name="object_lock">"잠그기"</string>
+    <string name="object_unlock">"잠금 풀기"</string>
+    <string name="object_locked_toast">"잠긴 항목이에요. 잠금을 풀면 옮기거나 지울 수 있어요."</string>
+    <string name="object_locked_done">"잠갔어요. 이제 옮기거나 크기를 바꾸거나 지울 수 없어요."</string>
+    <string name="object_unlocked_done">"잠금을 풀었어요."</string>
+    <string name="object_lock_failed">"잠금을 저장하지 못했어요."</string>
+    <string name="translate_from">"원래 언어"</string>
+    <string name="translate_auto">"자동"</string>
+    <string name="word_ai_meaning">"AI로 뜻 보기"</string>
+    <string name="word_on_device">"이 기기에서 번역했어요"</string>
+    <string name="word_by_ai">"%1$s에게 물었어요"</string>
+    <string name="word_languages">"번역 언어"</string>
+    <string name="obj_crop">"자르기"</string>
+    <string name="obj_lasso_crop">"자유형 자르기"</string>
+    <string name="obj_rotate">"회전"</string>
+    <string name="obj_extract_text">"텍스트 추출"</string>
+    <string name="obj_save_image">"이미지 저장"</string>
+    <string name="obj_share">"공유"</string>
+    <string name="obj_saved_image">"콘텐츠를 갤러리에 저장했어요."</string>
+    <string name="obj_save_failed">"이미지를 저장하지 못했어요."</string>
+    <string name="obj_cropped">"그림을 잘랐어요."</string>
+    <string name="obj_rotated">"그림을 돌렸어요."</string>
+    <string name="obj_reordered">"순서를 바꿨어요."</string>
+    <string name="obj_edit_failed">"그림을 바꾸지 못했어요."</string>
+    <string name="crop_hint">"모서리나 가장자리를 끌어 남길 부분을 정해요."</string>
+    <string name="crop_free_hint">"남길 부분을 따라 그려요."</string>
+    <string name="crop_reset">"초기화"</string>
+    <string name="text_translate_typed">"입력된 텍스트 번역"</string>
+    <string name="no_app_to_share">"공유할 앱이 없어요."</string>
     <string name="tool_cut">"잘라내기"</string>
     <string name="tool_edit">"툴바 직접 설정"</string>
     <string name="tool_eraser">"지우개"</string>
@@ -1266,4 +1295,8 @@
     <plurals name="toolbar_width_count">
         <item quantity="other">굵기 %1$d개</item>
     </plurals>
+    <string name="tip_new_note_style">"새 노트 단추를 길게 누르면 용지와 넘기는 방향을 골라 만들 수 있어요."</string>
+    <string name="translate_google_web">"Google 번역 (온라인)"</string>
+    <string name="translate_google_web_note">"글자는 이 기기에서 읽고, 읽은 글만 Google 번역에 보내요. 인터넷이 없으면 이 기기에서 번역해요."</string>
+    <string name="translate_google_web_offline">"온라인 번역에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."</string>
 </resources>

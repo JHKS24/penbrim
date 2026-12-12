@@ -70,11 +70,15 @@ internal object PagePainter {
     }
 
     fun image(page: Page, area: Region = Region(0f, 0f, 1f, 1f), width: Int = 1450): Bitmap {
-        val w = width.toFloat(); val h = w / page.aspect
+        val asked = width * (area.right - area.left) * (width / page.aspect) * (area.bottom - area.top)
+        val fit = if (asked > MAX_PIXELS) kotlin.math.sqrt(MAX_PIXELS / asked) else 1f
+        val w = width * fit; val h = w / page.aspect
         val bitmap = Bitmap.createBitmap(((area.right - area.left) * w).toInt().coerceAtLeast(1),
             ((area.bottom - area.top) * h).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val rect = RectF(-area.left * w, -area.top * h, (1 - area.left) * w, (1 - area.top) * h)
         draw(Canvas(bitmap), rect, page, Paint(), TypedBlockPainter())
         return bitmap
     }
+
+    private const val MAX_PIXELS = 24_000_000f
 }

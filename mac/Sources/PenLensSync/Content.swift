@@ -9,6 +9,8 @@ public enum PaperTemplate: String, CaseIterable, Sendable {
          CORNELL, MUSIC, CHECKLIST, WEEKLY, MONTHLY
 }
 
+public enum NoteLayout: String, Sendable { case CONTINUOUS, SINGLE }
+
 public enum PaperSize: String, Sendable {
     case LANDSCAPE, PORTRAIT
     public var aspect: CGFloat { self == .LANDSCAPE ? CGFloat(Float(850) / Float(568)) : CGFloat(Float(1) / Float(1.41421)) }
@@ -30,6 +32,7 @@ public final class NoteContent: @unchecked Sendable {
     public var order: [Int] { lock.withLock { storedOrder } }
     public let orderDamaged: Bool
     public let template: PaperTemplate
+    public let layout: NoteLayout?
     public let size: PaperSize
     public let background: UInt32
     let pdf: CGPDFDocument?
@@ -54,6 +57,37 @@ public final class NoteContent: @unchecked Sendable {
     private var layoutCache: [String: TextLayout] = [:]
     private var searchable: PDFDocument?
     private var pdfPageSizes: [Int: CGSize] = [:]
+    private var exportImages: [String: Data]?
+    private var exportInk: [Int: Data]?
+
+    func exportSnapshot() throws -> NoteContent {
+        try NoteFiles.lock.withLock { try lock.withLock { try NoteContent(copying: self) } }
+    }
+
+    private init(copying source: NoteContent) throws {
+        storedNote = source.storedNote; storedOrder = source.storedOrder
+        orderDamaged = source.orderDamaged; template = source.template; layout = source.layout
+        size = source.size; background = source.background; pdf = source.pdf
+        pdfSources = source.pdfSources; texts = source.texts
+        unreadableText = source.unreadableText; images = source.images
+        hidden = source.hidden; hiddenPictures = source.hiddenPictures
+        inkCache = source.inkCache
+        var ink: [Int: Data] = [:], pictures: [String: Data] = [:]
+        let directory = storedNote.directory
+        for slot in storedOrder where inkCache[slot] == nil {
+            try Task.checkCancellation()
+            let url = directory.appending(path: "ink/\(slot).json")
+            if FileManager.default.fileExists(atPath: url.path) {
+                ink[slot] = try Data(contentsOf: url, options: .alwaysMapped)
+            }
+        }
+        let names = Set(images.values.joined().map(\.file))
+        for row in storedNote.manifest() where names.contains(row.name) {
+            try Task.checkCancellation()
+            pictures[row.name] = try Data(contentsOf: directory.appending(path: "attach/" + row.file), options: .alwaysMapped)
+        }
+        exportInk = ink; exportImages = pictures
+    }
 
     func textDocument() -> PDFDocument? {
         lock.withLock {
@@ -110,6 +144,9 @@ public final class NoteContent: @unchecked Sendable {
         size = isNote ? line("penlens-note-size-v1.txt", 25).flatMap { raw in
             raw == "v1:PORTRAIT\n" ? .PORTRAIT : raw == "v1:LANDSCAPE\n" ? .LANDSCAPE : nil
         } ?? .LANDSCAPE : .LANDSCAPE
+        layout = line("penlens-note-layout-v1.txt", 25).flatMap { raw in
+            NoteLayout(rawValue: String(raw.dropFirst(3).dropLast())).flatMap { raw == "v1:\($0.rawValue)\n" ? $0 : nil }
+        }
         var colour: UInt32 = 0xFFFF_FFFF
         if isNote, let raw = line("penlens-note-color-v1.txt", 16), raw.count == 11, raw.hasPrefix("v1:#"), raw.hasSuffix("\n") {
             let hex = raw.dropFirst(4).dropLast()
@@ -188,6 +225,30 @@ public final class NoteContent: @unchecked Sendable {
         set { lock.lock(); hidden = newValue; lock.unlock() }
     }
 
+    private var hiddenPictures: Set<String> = []
+    public var hiddenImages: Set<String> {
+        get { lock.lock(); defer { lock.unlock() }; return hiddenPictures }
+        set { lock.lock(); hiddenPictures = newValue; lock.unlock() }
+    }
+
+    public func drawObjects(pictures: [(file: String, bounds: CGRect)], texts blocks: [TypedBlock], in context: CGContext, rect: CGRect) {
+        guard rect.width > 0, rect.height > 0 else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.interpolationQuality = .high
+        for picture in pictures {
+            guard let image = image(picture.file) else { continue }
+            let target = CGRect(x: rect.minX + picture.bounds.minX * rect.width, y: rect.minY + picture.bounds.minY * rect.height,
+                                width: picture.bounds.width * rect.width, height: picture.bounds.height * rect.height)
+            context.saveGState()
+            context.translateBy(x: target.minX, y: target.maxY)
+            context.scaleBy(x: 1, y: -1)
+            context.draw(image, in: CGRect(origin: .zero, size: target.size))
+            context.restoreGState()
+        }
+        if !blocks.isEmpty { TextPainter.draw(blocks, in: context, rect: rect, layouts: { self.layout($0, width: $1) }) }
+    }
+
     public func draw(slot: Int, in context: CGContext, rect: CGRect, visible: CGRect? = nil, dark: Bool = false,
                      replay: InkReplay? = nil) {
         InkReplay.drawing(replay) {
@@ -235,7 +296,7 @@ public final class NoteContent: @unchecked Sendable {
             context.saveGState()
             context.clip(to: rect)
             context.interpolationQuality = .high
-            for row in rows {
+            for row in rows where !hiddenPictures.contains(row.id) {
                 guard let image = image(row.file) else { continue }
                 let target = CGRect(x: rect.minX + row.bounds.minX * rect.width, y: rect.minY + row.bounds.minY * rect.height,
                                     width: row.bounds.width * rect.width, height: row.bounds.height * rect.height)
@@ -292,6 +353,7 @@ public final class NoteContent: @unchecked Sendable {
     func strokes(slot: Int) -> [InkStroke] {
         lock.lock(); defer { lock.unlock() }
         if let cached = inkCache[slot] { return cached.0 }
+        if let exportInk { return exportInk[slot].flatMap { try? Ink.decode($0) } ?? [] }
         let strokes = note.inkData(page: slot).flatMap { try? Ink.decode($0) } ?? []
         inkCache[slot] = (strokes, nil)
         return strokes
@@ -303,15 +365,20 @@ public final class NoteContent: @unchecked Sendable {
         let strokes = strokes(slot: slot)
         let aspect = aspect(slot: slot)
         let built = (strokes, strokes.map { StrokeRenderer.build($0, aspect: aspect) })
-        inkCache[slot] = built
+        if exportInk == nil { inkCache[slot] = built }
         return built
     }
 
     public func image(_ file: String) -> CGImage? {
         lock.lock(); defer { lock.unlock() }
         if let cached = imageCache.object(forKey: file as NSString) { return cached }
-        guard let url = note.attachmentURL(file), let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let source: CGImageSource?
+        if let exportImages {
+            source = exportImages[file].flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+        } else {
+            source = note.attachmentURL(file).flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+        }
+        guard let source, let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
         imageCache.setObject(image, forKey: file as NSString, cost: image.bytesPerRow * image.height)
         return image
     }
@@ -478,6 +545,32 @@ public enum PageBookmarks {
     }
 }
 
+public enum ObjectLocks {
+    public static let name = "penlens-object-locks-v1.json"
+
+    public static func isReservedFilename(_ name: String) -> Bool { name == self.name }
+
+    public static func decode(_ raw: Data?) -> Set<String> {
+        guard let raw, raw.count <= 256 * 1024,
+              let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              let version = json["version"] as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(), version == 1,
+              let ids = json["ids"] as? [String], ids.count <= 4_000,
+              ids.allSatisfy(validID), ids == Set(ids).sorted() else { return [] }
+        return Set(ids)
+    }
+
+    public static func encode(_ ids: Set<String>) throws -> Data {
+        guard ids.count <= 4_000, ids.allSatisfy(validID) else { throw NoteEditError("잠금 항목을 확인해 주세요.") }
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "ids": ids.sorted()], options: .sortedKeys)
+        guard data.count <= 256 * 1024 else { throw NoteEditError("잠금 파일이 너무 커요.") }
+        return data
+    }
+
+    private static func validID(_ id: String) -> Bool {
+        id.utf8.count == 36 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) || $0 == 45 }
+    }
+}
+
 public struct PageNote: Sendable, Equatable, Identifiable {
     public let id: String
     public var slot: Int
@@ -593,6 +686,22 @@ enum PageOrder {
     static func isWhole(_ n: NSNumber) -> Bool {
         let type = String(cString: n.objCType)
         return ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(type) && n.int64Value == Int64(Int32(truncatingIfNeeded: n.int64Value))
+    }
+}
+
+extension PaperTemplate {
+    public func preview(size: CGSize, scale: CGFloat = 2) -> CGImage? {
+        let w = max(1, Int(size.width * scale)), h = max(1, Int(size.height * scale))
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.translateBy(x: 0, y: CGFloat(h))
+        context.scaleBy(x: 1, y: -1)
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(rect)
+        PaperPainter.draw(self, in: context, rect: rect)
+        return context.makeImage()
     }
 }
 

@@ -375,6 +375,36 @@ final class PageTextView: NSTextView, NSLayoutManagerDelegate {
         super.deleteBackward(sender)
     }
 
+    func mathAtCursor() -> (range: NSRange, tex: String, display: Bool)? {
+        let text = string
+        guard MathDraw.mayHave(text) else { return nil }
+        let at = selectedRange().location
+        guard let m = MathText.parse(text).math.first(where: { at > $0.start && at < $0.end }) else { return nil }
+        let tex = (text as NSString).substring(with: NSRange(location: m.texStart, length: m.texEnd - m.texStart))
+        return (NSRange(location: m.start, length: m.end - m.start), tex, m.kind == .display)
+    }
+
+    func insertMath(_ tex: String, display: Bool, replacing: NSRange?) {
+        let ns = string as NSString
+        let range = replacing.map { NSIntersectionRange($0, NSRange(location: 0, length: ns.length)) } ?? selectedRange()
+        let body = tex.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"(?<!\\)\$"#, with: #"\\\$"#, options: .regularExpression)
+        let before = display && range.location > 0 && ns.character(at: range.location - 1) != 10 ? "\n" : ""
+        let end = NSMaxRange(range)
+        let after = display && end < ns.length && ns.character(at: end) != 10 ? "\n" : ""
+        let mark = display ? "$$" : "$"
+        put(before + mark + body + mark + after, over: range, back: (after as NSString).length)
+    }
+
+    func insertPlain(_ value: String) { put(value, over: selectedRange(), back: 0) }
+
+    private func put(_ value: String, over range: NSRange, back: Int) {
+        window?.makeFirstResponder(self)
+        insertText(value, replacementRange: range)
+        let length = (string as NSString).length
+        setSelectedRange(NSRange(location: min(length, range.location + (value as NSString).length - back), length: 0))
+    }
+
     override func didChangeText() {
         super.didChangeText()
         needsDisplay = true
@@ -485,6 +515,8 @@ struct TextToolbar: View {
     @Bindable var text: TextEditState
     let handwriting: () -> Void
     let insertBox: () -> Void
+    var math: () -> Void = {}
+    var calculator: () -> Void = {}
     @State private var card: String?
 
     var body: some View {
@@ -520,6 +552,8 @@ struct TextToolbar: View {
                 .disabled(text.para.indent == 0).opacity(text.para.indent > 0 ? 1 : 0.35)
             divider
             IconButton(icon: "ic_text_box", help: uiText("insert.textbox"), box: 40, action: insertBox)
+            IconButton(icon: "ic_sigma", help: uiText("수식 넣기"), box: 40, action: math)
+            IconButton(icon: "ic_calculator", help: uiText("공학용 계산기"), box: 40, action: calculator)
         }
         .padding(.horizontal, 10)
         .frame(height: 52)

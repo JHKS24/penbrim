@@ -230,4 +230,5 @@ The app code is under the [MIT License](LICENSE). The third-party components bel
 
 - Lucide icons: `Lucide-LICENSE.txt`
 - KaTeX, markdown-it, mermaid and the other libraries in the answer view: `app/src/main/assets/answer/THIRD-PARTY-LICENSES.txt`
+- Math drawing on the Mac (SwiftMath) and its math fonts: `mac/Vendor/SwiftMath/LICENSE`, `mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/`
 - Other notices: `app/src/main/assets/licenses/`

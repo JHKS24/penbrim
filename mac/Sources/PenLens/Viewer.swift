@@ -20,6 +20,7 @@ struct PagesView: NSViewRepresentable {
     var askAI: ((String) -> Void)? = nil
     var quoteAI: ((String) -> Void)? = nil
     var editAsk: (() -> Void)? = nil
+    var translate: ((String, CGRect) -> Void)? = nil
     var audio: RecordingPlayer? = nil
     var resume: ReadingSpot? = nil
     var bookmarks: Set<Int> = []
@@ -30,11 +31,19 @@ struct PagesView: NSViewRepresentable {
     static let maxZoom: CGFloat = 16
 
     static func fit(_ stack: PageStack, in scroll: NSScrollView) {
-        func room(bar: AnyClass?) -> NSSize {
-            NSScrollView.contentSize(forFrameSize: scroll.frame.size, horizontalScrollerClass: nil, verticalScrollerClass: bar,
+        func room(bar: AnyClass?, across: AnyClass? = nil) -> NSSize {
+            NSScrollView.contentSize(forFrameSize: scroll.frame.size, horizontalScrollerClass: across, verticalScrollerClass: bar,
                                      borderType: scroll.borderType, controlSize: .regular, scrollerStyle: scroll.scrollerStyle)
         }
+        if stack.sideways {
+            let many = stack.content.order.count > 1 && scroll.scrollerStyle == .legacy
+            let open = room(bar: nil, across: many ? NSScroller.self : nil)
+            stack.viewportHeight = open.height
+            stack.layout(width: open.width)
+            return
+        }
         let open = room(bar: nil)
+        stack.viewportHeight = open.height
         stack.layout(width: open.width)
         if scroll.scrollerStyle == .legacy, stack.frame.height * scroll.magnification > open.height {
             stack.layout(width: room(bar: NSScroller.self).width)
@@ -67,6 +76,7 @@ struct PagesView: NSViewRepresentable {
         stack.askAI = askAI
         stack.quoteAI = quoteAI
         stack.editAsk = editAsk
+        stack.translate = translate
         scroll.documentView = stack
         scroll.contentView.postsBoundsChangedNotifications = true
         context.coordinator.attach(scroll, stack)
@@ -86,6 +96,7 @@ struct PagesView: NSViewRepresentable {
         stack.askAI = askAI
         stack.quoteAI = quoteAI
         stack.editAsk = editAsk
+        stack.translate = translate
         let editable = stack as? EditablePageStack
         if let editable, editable.tutor !== tutor { editable.tutor = tutor }
         let newEditor = editable != nil && editor != nil && editable?.editor !== editor
@@ -166,6 +177,10 @@ struct PagesView: NSViewRepresentable {
             followed = heard
             guard heard >= 0, let position = stack.content.order.firstIndex(of: marks[heard].slot),
                   stack.frames.indices.contains(position) else { return }
+            if stack.sideways {
+                if stack.position(at: scroll.contentView.bounds) != position { stack.turnTo(position, animated: true) }
+                return
+            }
             let page = stack.frames[position]
             let y = page.minY + marks[heard].y * page.height
             let visible = scroll.contentView.bounds
@@ -205,10 +220,16 @@ struct PagesView: NSViewRepresentable {
             let clip = scroll.contentView
             let before = clip.bounds
             let spot = stack.spot(at: CGPoint(x: before.midX, y: before.midY))
+            let page = stack.frames.isEmpty ? nil : stack.position(at: before)
             PagesView.fit(stack, in: scroll)
+            if stack.sideways, scroll.magnification < 1.01, resuming == nil, let page {
+                stack.turnTo(page, animated: false)
+                return
+            }
             if let pending = resuming, scroll.contentSize.width > 40, !stack.frames.isEmpty {
                 resuming = nil
                 if let page = stack.content.order.firstIndex(of: pending.slot) {
+                    if stack.sideways, scroll.magnification < 1.01 { stack.turnTo(page, animated: false); return }
                     center(PageStack.Spot(page: page, x: pending.x, y: pending.y))
                     return
                 }
@@ -271,6 +292,7 @@ struct PagesView: NSViewRepresentable {
 
         func show(position: Int, hit: SearchHit?, animated: Bool = true) {
             guard let scroll, let stack, stack.frames.indices.contains(position) else { return }
+            if stack.sideways { stack.turnTo(position, animated: animated); return }
             let page = stack.frames[position]
             var target = CGPoint(x: scroll.contentView.bounds.minX, y: page.minY - PageStack.gap)
             if let hit, let box = hit.boxes.first {
@@ -316,9 +338,11 @@ struct ReadingSpot: Codable, Equatable {
 
 final class PagesScrollView: NSScrollView {
     static let notch: CGFloat = 1.1
+    let turn = PageTurn()
 
     override func scrollWheel(with event: NSEvent) {
         guard allowsMagnification, !event.modifierFlags.intersection([.command, .control]).isEmpty else {
+            if let stack = documentView as? PageStack, stack.sideways, magnification < 1.01 { turnPage(event, stack); return }
             super.scrollWheel(with: event)
             return
         }
@@ -330,6 +354,41 @@ final class PagesScrollView: NSScrollView {
         guard abs(target - magnification) > 0.0001 else { return }
         setMagnification(target, centeredAt: contentView.convert(event.locationInWindow, from: nil))
     }
+}
+
+extension PagesScrollView {
+    fileprivate func turnPage(_ event: NSEvent, _ stack: PageStack) {
+        let clip = contentView
+        guard event.hasPreciseScrollingDeltas else {
+            let d = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+            guard d != 0, Date().timeIntervalSince(turn.last) > 0.18 else { return }
+            turn.last = Date()
+            stack.turn(d < 0 ? 1 : -1)
+            return
+        }
+        guard event.momentumPhase.isEmpty else { return }
+        if event.phase.contains(.began) || event.phase.contains(.mayBegin) {
+            turn.travel = 0
+            turn.startX = clip.bounds.minX
+            turn.page = stack.position(at: clip.bounds)
+        } else if event.phase.contains(.changed) {
+            turn.travel += abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
+            var bounds = clip.bounds
+            bounds.origin.x = turn.startX - turn.travel
+            clip.setBoundsOrigin(clip.constrainBoundsRect(bounds).origin)
+            reflectScrolledClipView(clip)
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            let step = turn.travel < -48 ? 1 : turn.travel > 48 ? -1 : 0
+            stack.turnTo(min(max(0, turn.page + step), max(0, stack.frames.count - 1)), animated: true)
+        }
+    }
+}
+
+final class PageTurn {
+    var travel: CGFloat = 0
+    var startX: CGFloat = 0
+    var page = 0
+    var last = Date.distantPast
 }
 
 final class CenteringClipView: NSClipView {
@@ -349,6 +408,9 @@ class PageStack: NSView, EscapeConsumer {
     var hits: [SearchHit] = []
     var current: Int?
     static let gap: CGFloat = 18
+    var viewportHeight: CGFloat = 0
+    var sideways: Bool { content.layout == .SINGLE && viewportHeight > 0 }
+    private(set) var lane: CGFloat = 0
 
     init(content: NoteContent) {
         self.content = content
@@ -406,6 +468,7 @@ class PageStack: NSView, EscapeConsumer {
     var notify: (String) -> Void = { _ in }
     var askAI: ((String) -> Void)?
     var quoteAI: ((String) -> Void)?
+    var translate: ((String, CGRect) -> Void)?
 
     var pdfPick: PDFTextPick? {
         didSet {
@@ -510,6 +573,9 @@ class PageStack: NSView, EscapeConsumer {
             if quoteAI != nil { item(uiText("인용")) { [weak self] in self?.quotePick() } }
             if askAI != nil { item(uiText("menu.ask_ai")) { [weak self] in self?.askAboutPick() } }
             if askAI != nil, editAsk != nil { item(uiText("AI에게 묻기 문구 고치기")) { [weak self] in self?.editAsk?() } }
+            menu.addItem(.separator())
+            let spot = pickRects(pick).reduce(CGRect.null) { $0.union($1) }
+            addTextTools(to: menu, text: pick.text, at: spot)
             return menu
         }
         guard printed, printedText(at: p) != nil else { return nil }
@@ -518,6 +584,38 @@ class PageStack: NSView, EscapeConsumer {
     }
 
     @objc private func runPickItem(_ sender: NSMenuItem) { (sender.representedObject as? MenuRun)?.run() }
+
+    func addTextTools(to menu: NSMenu, text: String, at spot: CGRect) {
+        func item(_ title: String, _ run: @escaping () -> Void) {
+            let entry = NSMenuItem(title: title, action: #selector(runPickItem(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = MenuRun(run)
+            menu.addItem(entry)
+        }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        if translate != nil, TranslatePopover.available {
+            item(uiText("번역")) { [weak self] in self?.translateText(words, at: spot) }
+        }
+        item(uiText("찾아보기")) { [weak self] in self?.lookUp(words, at: spot) }
+        item(uiText("웹에서 검색")) { ObjectTools.webSearch(words) }
+        item(uiText("공유")) { [weak self] in
+            guard let self else { return }
+            ObjectTools.share([words], from: self, rect: spot)
+        }
+    }
+
+    func translateText(_ text: String, at spot: CGRect) {
+        guard let scroll = enclosingScrollView else { return }
+        var r = convert(spot, to: scroll)
+        if !scroll.isFlipped { r.origin.y = scroll.bounds.height - r.maxY }
+        translate?(String(text.prefix(5000)), r)
+    }
+
+    func lookUp(_ text: String, at spot: CGRect) {
+        let shown = NSAttributedString(string: String(text.prefix(300)), attributes: [.font: NSFont.systemFont(ofSize: 15)])
+        showDefinition(for: shown, at: CGPoint(x: spot.minX, y: spot.isNull ? 0 : spot.maxY))
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         pickMenu(at: convert(event.locationInWindow, from: nil), printed: true)
@@ -569,6 +667,21 @@ class PageStack: NSView, EscapeConsumer {
     func layout(width available: CGFloat) {
         laidOutWidth = available
         let margin = Self.margin(for: available)
+        if sideways {
+            lane = available
+            let roomWidth = max(160, available - 2 * margin), roomHeight = max(160, viewportHeight - 2 * margin)
+            frames = content.order.enumerated().map { index, slot in
+                let aspect = content.aspect(slot: slot)
+                var width = roomWidth, height = (roomWidth / aspect).rounded()
+                if height > roomHeight { height = roomHeight; width = (roomHeight * aspect).rounded() }
+                return CGRect(x: (CGFloat(index) * available + (available - width) / 2).rounded(),
+                              y: ((viewportHeight - height) / 2).rounded(), width: width, height: height)
+            }
+            setFrameSize(CGSize(width: CGFloat(max(1, frames.count)) * available, height: viewportHeight))
+            needsDisplay = true
+            return
+        }
+        lane = 0
         let width = max(160, (available - 2 * margin).rounded())
         var y = margin
         frames = content.order.map { slot in
@@ -584,9 +697,59 @@ class PageStack: NSView, EscapeConsumer {
 
     func relayout() { if laidOutWidth > 0 { layout(width: laidOutWidth) } }
 
+    func refit(keeping index: Int? = nil) {
+        guard let scroll = enclosingScrollView else { relayout(); return }
+        let page = index.map { min(max(0, $0), max(0, frames.count - 1)) } ?? (frames.isEmpty ? 0 : position(at: scroll.contentView.bounds))
+        PagesView.fit(self, in: scroll)
+        if sideways { turnTo(page, animated: false) } else { bringToView(page) }
+    }
+
+    func bringToView(_ index: Int) {
+        guard frames.indices.contains(index) else { return }
+        if sideways { turnTo(index, animated: true); return }
+        let page = frames[index]
+        scrollToVisible(CGRect(x: page.midX, y: page.minY, width: 1, height: min(page.height, visibleRect.height)))
+    }
+
+    func turn(_ step: Int) {
+        guard sideways, let scroll = enclosingScrollView, !frames.isEmpty else { return }
+        turnTo(min(max(0, position(at: scroll.contentView.bounds) + step), frames.count - 1), animated: true)
+    }
+
+    func turnTo(_ index: Int, animated: Bool) {
+        guard let scroll = enclosingScrollView, frames.indices.contains(index) else { return }
+        let clip = scroll.contentView, size = clip.bounds.size, page = frames[index]
+        let origin = clip.constrainBoundsRect(NSRect(x: page.midX - size.width / 2, y: page.midY - size.height / 2,
+                                                     width: size.width, height: size.height)).origin
+        if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                context.allowsImplicitAnimation = true
+                clip.animator().setBoundsOrigin(origin)
+            }
+        } else {
+            clip.setBoundsOrigin(origin)
+        }
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard sideways, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { super.keyDown(with: event); return }
+        switch event.keyCode {
+        case 123, 116: turn(-1)
+        case 124, 121: turn(1)
+        default: super.keyDown(with: event)
+        }
+    }
+
     struct Spot { let page: Int; let x: CGFloat; let y: CGFloat }
 
     func spot(at point: CGPoint) -> Spot? {
+        if sideways, lane > 0, !frames.isEmpty {
+            let page = min(max(0, Int(point.x / lane)), frames.count - 1), frame = frames[page]
+            return Spot(page: page, x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
+        }
         guard let page = frames.firstIndex(where: { $0.maxY + Self.gap / 2 >= point.y }) ?? (frames.isEmpty ? nil : frames.count - 1)
         else { return nil }
         let frame = frames[page]
@@ -614,6 +777,7 @@ class PageStack: NSView, EscapeConsumer {
 
     func position(at visible: CGRect) -> Int {
         guard !frames.isEmpty else { return 0 }
+        if sideways, lane > 0 { return min(max(0, Int(visible.midX / lane)), frames.count - 1) }
         let y = visible.minY + visible.height * 0.35
         var lo = 0, hi = frames.count - 1
         while lo < hi {

@@ -103,7 +103,7 @@ internal class EditorScreen(
     private val rename: (String) -> Unit,
     private val otherPageSnapshot: (Int, (Result<Bitmap>) -> Unit) -> Unit,
     private val assist: (Provider, AssistRequest, (Result<String>) -> Unit) -> Unit,
-    private val translateOverlay: (Provider, String, List<Block>, (Result<List<Pair<Region, String>>>) -> Unit) -> Unit,
+    private val translateOverlay: (Provider, String, String?, List<Block>, (Result<List<Pair<Region, String>>>) -> Unit) -> Unit,
     private val pageImages: kr.penlens.storage.PageImages,
     private val pickImage: (ImagePick) -> Unit,
     private val hidePage: (Int, Int?, (Result<Notebook>) -> Unit) -> Unit,
@@ -123,6 +123,7 @@ internal class EditorScreen(
     private val chatTools: NoteChatPanel.Tools? = null,
     private val tutor: TutorHost? = null,
     private val noteColors: Pair<() -> Boolean, (Boolean) -> Unit>? = null,
+    private val wordMeaning: ((Provider, String, (Result<kr.penlens.assist.WordLookup.Lookup>) -> Unit) -> Unit)? = null,
 ) {
     private val context get() = ui.context
     private val notebook get() = editor.notebook
@@ -226,6 +227,7 @@ internal class EditorScreen(
         val pen = inkInput.last(Tool.PEN)
         editor.tool = Tool.PEN
         editor.color = pen.color; editor.thickness = pen.thickness; editor.brush = pen.brush; editor.opacity = pen.opacity
+        editor.gradient = pen.gradient
     }
 
     internal fun displayNumber(slot: Int) = (slotOrder.indexOf(slot).takeIf { it >= 0 } ?: slot) + 1
@@ -304,6 +306,7 @@ internal class EditorScreen(
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private val io = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "penlens-editor-io").apply { isDaemon = true } }
+    private val webTranslate = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "penlens-web-translate").apply { isDaemon = true } }
 
     fun insertImage(from: android.graphics.ImageDecoder.Source, cleanup: () -> Unit = {}) = place(cleanup) {
         android.graphics.ImageDecoder.decodeBitmap(from) { decoder, info, _ ->
@@ -441,7 +444,8 @@ internal class EditorScreen(
     private fun canvas(): PaperView {
         if (!::paper.isInitialized) {
             paper = PaperView(context, editor, Palette.accent, source).apply {
-                layoutMode = if (inkInput.singlePage) PaperView.Layout.SINGLE else PaperView.Layout.CONTINUOUS
+                lockedIds = locks()
+                layoutMode = if (turnsSideways()) PaperView.Layout.SINGLE else PaperView.Layout.CONTINUOUS
                 onViewport = { placeSelectionBar(); textEditor.place(); if (pdfPickLazy.isInitialized()) pdfPick.place()
                     if (notesLayerLazy.isInitialized()) notesLayer.place(); if (tutorLazy.isInitialized()) tutorLayer.place(); flashPill() }
             }
@@ -1452,7 +1456,7 @@ internal class EditorScreen(
 
     private fun applyQuickColor(c: Int) {
         if (!penInHand) setTool(Tool.PEN)
-        editor.color = c; inkInput.useColor(c); penChanged()
+        editor.color = c; editor.gradient = 0; inkInput.useColor(c); penChanged()
     }
 
     private fun applyQuickSize(size: Float) {
@@ -1466,7 +1470,7 @@ internal class EditorScreen(
         strip.removeAllViews()
         val colors = toolbarPrefs.quickColors.take(fitColors)
         colors.forEachIndexed { slot, c ->
-            val chosen = penInHand && (editor.color or 0xFF000000.toInt()) == (c or 0xFF000000.toInt())
+            val chosen = penInHand && editor.gradient == 0 && (editor.color or 0xFF000000.toInt()) == (c or 0xFF000000.toInt())
             val cell = FrameLayout(context).apply {
                 contentDescription = context.getString(R.string.ui_pen_color) + (ColorSets.nameOf(context, c) ?: "#" + Integer.toHexString(c and 0xFFFFFF).padStart(6, '0').uppercase()) +
                     if (chosen) context.getString(R.string.ui_selected_tap_again_to_change_color) else ""
@@ -1551,7 +1555,8 @@ internal class EditorScreen(
     private fun chosenSets(): List<ColorSets.Set> = inkInput.colorSets.mapNotNull { ColorSets.byId(it) }
 
     private fun currentPen() = InkSettings.Preset(editor.tool, editor.color, editor.thickness,
-        if (editor.tool == Tool.HIGHLIGHTER) Brush.BALLPOINT else editor.brush, editor.opacity)
+        if (editor.tool == Tool.HIGHLIGHTER) Brush.BALLPOINT else editor.brush, editor.opacity,
+        if (editor.tool == Tool.PEN) editor.gradient else 0)
 
     private fun setTool(tool: Tool) {
         val previous = editor.tool
@@ -1566,6 +1571,7 @@ internal class EditorScreen(
         if (tool == Tool.PEN || tool == Tool.HIGHLIGHTER) {
             val p = inkInput.last(tool)
             editor.color = p.color; editor.thickness = p.thickness; editor.brush = p.brush; editor.opacity = p.opacity
+            editor.gradient = p.gradient
         }
         editor.tool = tool
         if (tool != Tool.SELECT && tool != previous) editor.region = null
@@ -1587,6 +1593,7 @@ internal class EditorScreen(
         editor.thickness = pen.thickness
         editor.brush = pen.brush
         editor.opacity = pen.opacity
+        editor.gradient = if (pen.tool == Tool.PEN) pen.gradient else 0
         inkInput.remember(pen)
         if (::paper.isInitialized) paper.clearSelection()
         refreshTools()
@@ -1889,15 +1896,15 @@ internal class EditorScreen(
                 { editor.opacity = (editor.opacity + .05f).coerceIn(.1f, 1f); o.set((editor.opacity - .1f) / .9f); penChanged() }, context.getString(R.string.pen_opacity))
         }
         add(col, colorPages(ui, inkInput.recentColors(), chosenSets(), editor.color, inkInput.myColor, pick = { c ->
-            editor.color = c; inkInput.useColor(c); shelf.invalidate(); opacity?.let { it.gradient = c; it.invalidate() }; penChanged()
+            editor.color = c; editor.gradient = 0; inkInput.useColor(c); shelf.invalidate(); opacity?.let { it.gradient = c; it.invalidate() }; penChanged()
         }, spectrum = {
             if (foot == null) popup?.dismiss()
             PenColorPicker.show(context, editor.color, onApply = { custom ->
-                inkInput.myColor = custom; editor.color = custom; inkInput.useColor(custom); shelf.invalidate(); penChanged()
+                inkInput.myColor = custom; editor.color = custom; editor.gradient = 0; inkInput.useColor(custom); shelf.invalidate(); penChanged()
             }, eyedropper = { got -> paper.colorPick = got; toast(context.getString(R.string.ui_tap_a_color_to_sample_it)) })
         }, eyedropper = {
             popup?.dismiss()
-            paper.colorPick = { c -> editor.color = c; inkInput.useColor(c); penChanged(); toast(context.getString(R.string.ui_color_sampled)) }
+            paper.colorPick = { c -> editor.color = c; editor.gradient = 0; inkInput.useColor(c); penChanged(); toast(context.getString(R.string.ui_color_sampled)) }
             toast(context.getString(R.string.ui_tap_a_color_to_sample_it))
         }, chooseSets = {
             if (foot == null) popup?.dismiss()
@@ -1905,6 +1912,8 @@ internal class EditorScreen(
                 inkInput.colorSets = sets
                 if (foot == null) toolButtons[tool]?.let { settings(it, tool) }
             }
+        }, gradient = if (tool == Tool.PEN) editor.gradient else 0, pickGradient = if (tool != Tool.PEN) null else { id ->
+            editor.gradient = id; editor.color = kr.penlens.domain.InkGradients.first(id); shelf.invalidate(); penChanged()
         }), FILL, WRAP, top = 4)
         if (tool == Tool.PEN) {
             val more = stack().apply { visibility = View.GONE; pad(this, 0, 6, 0, 0) }
@@ -1959,7 +1968,7 @@ internal class EditorScreen(
         val scale = (root / r.width()).coerceIn(.6f, 12f)
         val width = (StrokeRenderer.widthFor(tool, editor.thickness) * scale).coerceAtMost(.7f / aspect)
         val stroke = Stroke(tool, StrokeRenderer.colorFor(tool, editor.color, editor.opacity), width, points,
-            if (tool == Tool.HIGHLIGHTER) Brush.BALLPOINT else editor.brush)
+            if (tool == Tool.HIGHLIGHTER) Brush.BALLPOINT else editor.brush, 0L, if (tool == Tool.PEN) editor.gradient else 0)
         StrokeRenderer.draw(canvas, r, aspect, listOf(stroke), null, samplePaint)
     }
 
@@ -2163,10 +2172,15 @@ internal class EditorScreen(
         val cut = word(context.getString(R.string.tool_cut)) { copySelection(cut = true) }
         val copy = word(context.getString(R.string.tool_copy)) { copySelection(cut = false) }
         val pasteButton = word(context.getString(R.string.tool_paste)) { paste() }
+        val delete = word(context.getString(R.string.c_delete)) { paper.deleteSelection(); pageEdited(notebook.page) }
+        val lock = word(context.getString(R.string.object_lock)) { setLocked(paper.selectedObjectIds, true) }
+        val unlock = word(context.getString(R.string.object_unlock)) { setLocked(paper.selectedObjectIds, false) }
         add(bar, cut, WRAP, 42)
         add(bar, copy, WRAP, 42)
         add(bar, pasteButton, WRAP, 42)
-        add(bar, word(context.getString(R.string.c_delete)) { paper.deleteSelection(); pageEdited(notebook.page) }, WRAP, 42)
+        add(bar, delete, WRAP, 42)
+        add(bar, lock, WRAP, 42)
+        add(bar, unlock, WRAP, 42)
         val restyle = word(context.getString(R.string.select_restyle)) {}
         restyle.setOnClickListener { restyleSelection(restyle) }
         val toText = word(context.getString(R.string.select_to_text)) { selectionToText() }
@@ -2181,17 +2195,32 @@ internal class EditorScreen(
         inkOnlyActions = listOf(restyle, toText, find)
         wideActions = listOf(restyle, toText, find)
         pasteAction = pasteButton
+        changeActions = listOf(cut, delete, more)
+        lockAction = lock; unlockAction = unlock
         selectionBar = bar
         bar
     }
 
     private var inkOnlyActions: List<View> = emptyList()
+    private var changeActions: List<View> = emptyList()
+    private var lockAction: View? = null
+    private var unlockAction: View? = null
     private var wideActions: List<View> = emptyList()
     private var pasteAction: View? = null
 
     private fun selectionMenu(anchor: View) {
         val ink = paper.hasInkSelection
-        ui.menuCard(anchor, listOf(
+        val locked = paper.selectionLocked
+        val pictures = paper.selectedImages().isNotEmpty()
+        val arrange = !locked && (ink || (pictures && paper.pageImageCount() > paper.selectedImages().size))
+        val picture = paper.selectedImages().singleOrNull()?.takeIf { !ink && !paper.hasBoxSelection }
+        val pictureTools = if (picture == null) emptyList() else listOf(listOf(
+            MenuEntry(context.getString(R.string.obj_crop), R.drawable.ic_crop, enabled = !locked) { cropPicture(picture, false) },
+            MenuEntry(context.getString(R.string.obj_lasso_crop), R.drawable.ic_crop_free, enabled = !locked) { cropPicture(picture, true) },
+            MenuEntry(context.getString(R.string.obj_rotate), R.drawable.ic_rotate_cw, enabled = !locked) { rotatePicture(picture) },
+            MenuEntry(context.getString(R.string.obj_extract_text), R.drawable.ic_scan_text) { readPicture(picture) },
+        ))
+        ui.menuCard(anchor, pictureTools + listOf(
             listOf(
                 MenuEntry(context.getString(R.string.select_restyle), R.drawable.ic_palette, enabled = ink) { restyleSelection(anchor) },
                 MenuEntry(context.getString(R.string.select_to_text), R.drawable.ic_type, enabled = ink) { selectionToText() },
@@ -2202,19 +2231,191 @@ internal class EditorScreen(
                 MenuEntry(context.getString(R.string.ui_search_the_web), R.drawable.ic_globe, enabled = ink) { searchSelection(true) },
             ),
             listOf(
-                MenuEntry(context.getString(R.string.ui_bring_forward), R.drawable.ic_bring_to_front, enabled = ink) { paper.reorderSelection(true); pageEdited(notebook.page) },
-                MenuEntry(context.getString(R.string.ui_send_backward), R.drawable.ic_send_to_back, enabled = ink) { paper.reorderSelection(false); pageEdited(notebook.page) },
+                MenuEntry(context.getString(R.string.ui_bring_forward), R.drawable.ic_bring_to_front, enabled = arrange) { reorder(true) },
+                MenuEntry(context.getString(R.string.ui_send_backward), R.drawable.ic_send_to_back, enabled = arrange) { reorder(false) },
                 MenuEntry(context.getString(R.string.ui_select_all_on_this_page), R.drawable.ic_square_dashed_mouse_pointer) { paper.selectAll() },
             ),
+            listOf(
+                MenuEntry(context.getString(R.string.obj_save_image), R.drawable.ic_image_down) { saveSelectionImage(picture) },
+                MenuEntry(context.getString(R.string.obj_share), R.drawable.ic_share) { shareSelectionImage(picture) },
+            ),
         ), width = 248)
+    }
+
+    private fun reorder(front: Boolean) {
+        val slot = notebook.page
+        if (paper.hasInkSelection) { paper.reorderSelection(front); pageEdited(slot) }
+        val chosen = paper.selectedImages()
+        if (chosen.isEmpty()) return
+        val id = notebook.id
+        val ids = chosen.map { it.id }.toSet()
+        io.execute {
+            val done = runCatching {
+                synchronized(NotebookChanges.lock) {
+                    val rows = pageImages.page(id, slot)
+                    val rest = rows.filter { it.id !in ids }
+                    val edge = if (front) (rest.maxOfOrNull { it.createdAt } ?: 0L) + 1 else (rest.minOfOrNull { it.createdAt } ?: 2L) - chosen.size
+                    chosen.sortedBy { it.createdAt }.forEachIndexed { i, img -> pageImages.update(id, img.copy(createdAt = (edge + i).coerceAtLeast(1L))) }
+                    rows.filter { it.id in ids }.associate { it.id to it.createdAt }
+                }
+            }
+            paper.post {
+                if (isDisposed) return@post
+                paper.imagesChanged(slot, select = chosen.singleOrNull()?.id)
+                pageEdited(slot)
+                done.onSuccess { was ->
+                    notice(context.getString(R.string.obj_reordered), context.getString(R.string.ui_undo)) {
+                        io.execute {
+                            runCatching {
+                                synchronized(NotebookChanges.lock) {
+                                    pageImages.page(id, slot).forEach { row -> was[row.id]?.let { pageImages.update(id, row.copy(createdAt = it)) } }
+                                }
+                            }
+                            paper.post { if (!isDisposed) { paper.imagesChanged(slot, select = chosen.singleOrNull()?.id); pageEdited(slot) } }
+                        }
+                    }
+                }.onFailure { toast(context.getString(R.string.obj_edit_failed)) }
+            }
+        }
+    }
+
+    private fun pictureBitmap(image: PageImage): Bitmap? =
+        runCatching { android.graphics.BitmapFactory.decodeFile(pageImages.file(notebook.id, image).path) }.getOrNull()
+
+    private fun replacePicture(image: PageImage, next: Bitmap, bounds: Region, done: String) {
+        val id = notebook.id
+        val slot = image.page
+        io.execute {
+            val result = runCatching {
+                val old = pageImages.file(id, image).readBytes()
+                val (ext, bytes) = PageImages.encode(next)
+                val row = PageImage(UUID.randomUUID().toString(), slot, bounds, image.createdAt, ext)
+                synchronized(NotebookChanges.lock) {
+                    pageImages.restore(id, row, bytes)
+                    pageImages.remove(id, image)
+                }
+                row to old
+            }
+            next.recycle()
+            paper.post {
+                if (isDisposed) return@post
+                result.onSuccess { (row, old) ->
+                    paper.imagesChanged(slot, select = row.id)
+                    pageEdited(slot)
+                    notice(done, context.getString(R.string.ui_undo)) {
+                        io.execute {
+                            runCatching { synchronized(NotebookChanges.lock) { pageImages.restore(id, image, old); pageImages.remove(id, row) } }
+                            paper.post { if (!isDisposed) { paper.imagesChanged(slot, select = image.id); pageEdited(slot) } }
+                        }
+                    }
+                }.onFailure { toast(context.getString(R.string.obj_edit_failed)) }
+            }
+        }
+    }
+
+    private fun cropPicture(image: PageImage, freeform: Boolean) {
+        if (isLocked(image.id)) { toast(context.getString(R.string.object_locked_toast)); return }
+        val bitmap = pictureBitmap(image) ?: run { toast(context.getString(R.string.ui_could_not_read_this_picture)); return }
+        PictureCrop(ui, bitmap, freeform) { kept, part ->
+            val b = image.bounds
+            val w = b.right - b.left; val h = b.bottom - b.top
+            replacePicture(image, kept, Region(b.left + part.left * w, b.top + part.top * h, b.left + part.right * w, b.top + part.bottom * h),
+                context.getString(R.string.obj_cropped))
+        }.show()
+    }
+
+    private fun rotatePicture(image: PageImage) {
+        if (isLocked(image.id)) { toast(context.getString(R.string.object_locked_toast)); return }
+        val bitmap = pictureBitmap(image) ?: run { toast(context.getString(R.string.ui_could_not_read_this_picture)); return }
+        val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, android.graphics.Matrix().apply { postRotate(90f) }, true)
+        if (turned !== bitmap) bitmap.recycle()
+        val aspect = aspectOf(image.page)
+        val b = image.bounds
+        var w = (b.bottom - b.top) / aspect; var h = (b.right - b.left) * aspect
+        val fit = minOf(1f, .96f / w, .96f / h); w *= fit; h *= fit
+        val cx = (b.left + b.right) / 2; val cy = (b.top + b.bottom) / 2
+        val left = (cx - w / 2).coerceIn(.02f, (.98f - w).coerceAtLeast(.02f))
+        val top = (cy - h / 2).coerceIn(.02f, (.98f - h).coerceAtLeast(.02f))
+        replacePicture(image, turned, Region(left, top, left + w, top + h), context.getString(R.string.obj_rotated))
+    }
+
+    private fun readPicture(image: PageImage) {
+        val bitmap = pictureBitmap(image) ?: run { toast(context.getString(R.string.ui_could_not_read_this_picture)); return }
+        readBitmap(bitmap)
+    }
+
+    private fun selectionImageFile(picture: PageImage?, done: (java.io.File?, String) -> Unit) {
+        val id = notebook.id
+        val drawn = if (picture == null) paper.selectionPicture() else null
+        if (picture == null && drawn == null) { done(null, ""); return }
+        io.execute {
+            val result = runCatching {
+                val folder = java.io.File(context.cacheDir, "exports").apply { mkdirs() }
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.ROOT).format(java.util.Date())
+                if (picture != null) {
+                    val out = java.io.File(folder, "Penbrim_$stamp.${picture.ext}")
+                    pageImages.file(id, picture).copyTo(out, overwrite = true)
+                    out to (if (picture.ext == "png") "image/png" else "image/jpeg")
+                } else {
+                    val out = java.io.File(folder, "Penbrim_$stamp.png")
+                    out.outputStream().use { drawn!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    drawn!!.recycle()
+                    out to "image/png"
+                }
+            }
+            paper.post { if (!isDisposed) result.fold({ (file, type) -> done(file, type) }, { done(null, "") }) }
+        }
+    }
+
+    private fun saveSelectionImage(picture: PageImage?) = selectionImageFile(picture) { file, type ->
+        if (file == null) { toast(context.getString(R.string.obj_save_failed)); return@selectionImageFile }
+        io.execute {
+            val saved = runCatching {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, file.name)
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, type)
+                    put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/Penbrim")
+                    put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IOException()
+                try {
+                    resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } ?: throw IOException()
+                    resolver.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+                } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
+            }
+            file.delete()
+            paper.post { if (!isDisposed) toast(context.getString(if (saved.isSuccess) R.string.obj_saved_image else R.string.obj_save_failed)) }
+        }
+    }
+
+    private fun shareSelectionImage(picture: PageImage?) = selectionImageFile(picture) { file, type ->
+        if (file == null) { toast(context.getString(R.string.obj_save_failed)); return@selectionImageFile }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.note-files", file)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(type)
+            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        share(send)
+    }
+
+    private fun shareText(text: String) =
+        share(android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text))
+
+    private fun share(send: android.content.Intent) {
+        try { context.startActivity(android.content.Intent.createChooser(send, context.getString(R.string.obj_share))) }
+        catch (_: android.content.ActivityNotFoundException) { toast(context.getString(R.string.no_app_to_share)) }
     }
 
     private fun placeSelectionBar() {
         val bar = selectionBar ?: return
         if (!::paper.isInitialized) return
         val ink = paper.hasInkSelection
+        val locked = paper.selectionLocked
         inkOnlyActions.forEach { it.visibility = if (ink) View.VISIBLE else View.GONE }
-        pasteAction?.visibility = if (canPaste()) View.VISIBLE else View.GONE
+        pasteAction?.visibility = if (canPaste() && !locked) View.VISIBLE else View.GONE
+        changeActions.forEach { it.visibility = if (locked) View.GONE else View.VISIBLE }
+        lockAction?.visibility = if (!locked && paper.selectedObjectIds.isNotEmpty()) View.VISIBLE else View.GONE
+        unlockAction?.visibility = if (locked) View.VISIBLE else View.GONE
         val box = if (!readMode) paper.selectionOnScreen() else null
         if (box == null || paper.width == 0) { bar.visibility = View.GONE; return }
         bar.visibility = View.VISIBLE
@@ -2241,6 +2442,7 @@ internal class EditorScreen(
     }
 
     private fun copySelection(cut: Boolean, held: TypedBlock? = null) {
+        if (cut && held == null && paper.selectionLocked) { toast(context.getString(R.string.object_locked_toast)); return }
         val slot = notebook.page
         val bounds = held?.bounds ?: paper.selectionBounds(clamp = false) ?: return
         val boxes = held?.let { listOf(it) } ?: paper.selectedBoxes()
@@ -2394,7 +2596,7 @@ internal class EditorScreen(
                 background = shape(c, 20, if ((c and 0xFFFFFF) == 0xFFFFFF) Palette.border else null)
                 contentDescription = context.getString(R.string.label_color) + Integer.toHexString(c and 0xFFFFFF).padStart(6, '0').uppercase()
                 setOnClickListener {
-                    paper.transformSelection { s -> s.copy(color = StrokeRenderer.colorFor(s.tool, c, ((s.color ushr 24) / 255f).coerceAtLeast(.1f))) }
+                    paper.transformSelection { s -> s.copy(color = StrokeRenderer.colorFor(s.tool, c, ((s.color ushr 24) / 255f).coerceAtLeast(.1f)), gradient = 0) }
                     pageEdited(notebook.page)
                 }
             }, 28, 28, right = 8)
@@ -2412,7 +2614,8 @@ internal class EditorScreen(
             val pen = inkInput.last(Tool.PEN)
             paper.transformSelection { s ->
                 if (s.tool == Tool.HIGHLIGHTER) s
-                else s.copy(color = StrokeRenderer.colorFor(Tool.PEN, pen.color, pen.opacity), width = StrokeRenderer.widthFor(Tool.PEN, pen.thickness), brush = pen.brush)
+                else s.copy(color = StrokeRenderer.colorFor(Tool.PEN, if (pen.gradient != 0) kr.penlens.domain.InkGradients.first(pen.gradient) else pen.color, pen.opacity),
+                    width = StrokeRenderer.widthFor(Tool.PEN, pen.thickness), brush = pen.brush, gradient = pen.gradient)
             }
             pageEdited(notebook.page); popup?.dismiss()
         }, FILL, 42)
@@ -2557,6 +2760,34 @@ internal class EditorScreen(
 
     private var pageBadge: android.widget.Button? = null
     private var bookmarkButton: android.widget.ImageButton? = null
+
+    private val objectLocks by lazy { kr.penlens.storage.ObjectLocks(context) }
+    private var lockCache: Set<String>? = null
+    private fun locks(): Set<String> = lockCache ?: runCatching { objectLocks.read(notebook.id) }.getOrDefault(emptySet()).also { lockCache = it }
+    private fun isLocked(id: String) = id in locks()
+
+    private fun setLocked(ids: Set<String>, locked: Boolean, slot: Int = notebook.page) {
+        if (ids.isEmpty() || isDisposed) return
+        val now = locks()
+        val next = if (locked) now + ids.filter(LOCK_ID::matches) else now - ids
+        if (next == now) { if (locked) toast(context.getString(R.string.object_lock_failed)); return }
+        runCatching { objectLocks.write(notebook.id, next) }
+            .onSuccess {
+                lockCache = next
+                if (::paper.isInitialized) {
+                    paper.lockedIds = next
+                    if (locked && ids.size == 1) paper.selectObject(slot, ids.first())
+                }
+                placeSelectionBar()
+                toast(context.getString(if (locked) R.string.object_locked_done else R.string.object_unlocked_done))
+            }
+            .onFailure { toast(context.getString(R.string.object_lock_failed)) }
+    }
+
+    private fun showLocked(slot: Int, id: String) {
+        if (textEditor.active) { textEditor.commit { if (!isDisposed) paper.selectObject(slot, id) }; return }
+        paper.selectObject(slot, id)
+    }
 
     private val pageBookmarks by lazy { kr.penlens.storage.PageBookmarks(context) }
     private var bookmarkCache: Set<Int>? = null
@@ -2963,6 +3194,8 @@ internal class EditorScreen(
                 MenuEntry(context.getString(R.string.insert_image), R.drawable.ic_image) { pickImage(ImagePick.GALLERY) },
                 MenuEntry(context.getString(R.string.insert_camera), R.drawable.ic_camera) { pickImage(ImagePick.CAMERA) },
                 MenuEntry(context.getString(R.string.insert_textbox), R.drawable.ic_text_box) { insertTextBox() },
+                MenuEntry(context.getString(R.string.math_open), R.drawable.ic_sigma, enabled = !readMode) { openMath() },
+                MenuEntry(context.getString(R.string.calc_open), R.drawable.ic_calculator) { openCalculator() },
                 MenuEntry(context.getString(R.string.library_artifacts), R.drawable.ic_app_window) { pickArtifact { picture -> place({}) { picture } } },
                 MenuEntry(context.getString(R.string.insert_file), R.drawable.ic_paperclip) { attach() },
             ),
@@ -3062,7 +3295,9 @@ internal class EditorScreen(
         group.check(if (single) horizontal.id else vertical.id)
         group.setOnCheckedChangeListener { _, id ->
             val toSingle = id == horizontal.id
-            inkInput.singlePage = toSingle
+            val layout = if (toSingle) kr.penlens.domain.NoteLayout.SINGLE else kr.penlens.domain.NoteLayout.CONTINUOUS
+            runCatching { kr.penlens.storage.NotePaper(context).saveLayout(notebook, layout) }
+                .onFailure { toast(it.message ?: context.getString(R.string.ui_could_not_change_the_note_style)) }
             paper.layoutMode = if (toSingle) PaperView.Layout.SINGLE else PaperView.Layout.CONTINUOUS
         }
         add(col, group, FILL, WRAP)
@@ -3100,6 +3335,10 @@ internal class EditorScreen(
     }
     private var dialog: PenDialog? = null
 
+    private fun turnsSideways(): Boolean =
+        runCatching { kr.penlens.storage.NotePaper(context).layout(notebook) }.getOrNull()
+            ?.let { it == kr.penlens.domain.NoteLayout.SINGLE } ?: inkInput.singlePage
+
     private fun readPaperColor(): Int = if (notebook.kind != Kind.NOTE) kr.penlens.storage.NotePaper.WHITE
         else runCatching { kr.penlens.storage.NotePaper(context).color(notebook) }.getOrDefault(kr.penlens.storage.NotePaper.WHITE)
 
@@ -3133,7 +3372,7 @@ internal class EditorScreen(
 
     private fun chooseTemplate() {
         if (isDisposed || notebook.kind != Kind.NOTE) return
-        templateDialog(ui, context.getString(R.string.psettings_template), template, aspectOf(notebook.page), false, context.getString(R.string.ui_apply)) { picked, sameForNew ->
+        templateDialog(ui, context.getString(R.string.psettings_template), template, aspectOf(notebook.page), false, context.getString(R.string.ui_apply)) { picked, sameForNew, _ ->
             if (sameForNew) inkInput.newNoteTemplate = picked.name
             if (picked == template) return@templateDialog
             setTemplate(picked) { result ->
@@ -3850,6 +4089,10 @@ internal class EditorScreen(
             override fun ask(text: String) = openChat(kr.penlens.context.Quotes.compose(text, pdfQuestion()))
             override fun editAsk() = chatPanel.editPrompt(PDF_QUESTION, context.getString(R.string.menu_ask_ai),
                 context.getString(R.string.pdf_ask_q), context.getString(R.string.pdf_ask_note))
+            override fun translate(text: String, line: String?, at: RectF) = translateWord(text, line, at)
+            override fun webSearch(text: String) = this@EditorScreen.webSearch(text.replace(Regex("\\s+"), " ").trim().take(300))
+            override fun share(text: String) = shareText(text)
+            override fun find(text: String) = showSearch(true, text.replace(Regex("\\s+"), " ").trim().take(120))
         })
     }
     private val pdfPick by pdfPickLazy
@@ -3879,6 +4122,9 @@ internal class EditorScreen(
             override fun moved() = placeHeldBar()
             override fun pageAt(x: Float, y: Float) = if (::paper.isInitialized && !isDisposed) paper.slotAt(x, y) else null
             override fun carryBox(block: TypedBlock, to: Int, bounds: Region) = carryHeldBox(block, to, bounds)
+            override fun translate(text: String, line: String?, at: RectF, anchor: View) =
+                translateWord(text, line?.takeIf { it != text }, at, anchor)
+            override fun webSearch(text: String) = this@EditorScreen.webSearch(text.replace(Regex("\\s+"), " ").trim().take(300))
             override fun scrollBy(dy: Float) { if (::paper.isInitialized && !isDisposed) paper.nudge(dy) }
             override fun boxMenu(anchor: View, x: Float, y: Float) = textBoxMenu(anchor.left + x, anchor.top + y)
             override fun toast(message: String) = this@EditorScreen.toast(message)
@@ -3889,6 +4135,7 @@ internal class EditorScreen(
                 val slot = textEditor.slot ?: return false
                 val rect = paper.rectOf(slot) ?: return false
                 val box = boxUnder(slot, Point((x - rect.left) / rect.width(), (y - rect.top) / rect.height())) ?: return false
+                if (isLocked(box.id)) { showLocked(slot, box.id); return true }
                 textEditor.commit {
                     if (!isDisposed) textEditor.open(slot, box, TextRole.BOX, box.bounds, box.text, box.rich, android.graphics.PointF(x, y))
                 }
@@ -3914,6 +4161,8 @@ internal class EditorScreen(
             override fun showPopup(popup: PopupWindow?) { this@EditorScreen.popup = popup }
             override fun dismissPopup() { popup?.dismiss(); popup = null }
             override fun faceChanged() { textEditor.commit { if (::paper.isInitialized && !isDisposed) paper.reload() } }
+            override fun math() = openMath()
+            override fun calculator() = openCalculator()
         })
     }
 
@@ -3937,7 +4186,10 @@ internal class EditorScreen(
         val rect = paper.rectOf(slot) ?: return
         val screen = android.graphics.PointF(rect.left + at.x * rect.width(), rect.top + at.y * rect.height())
         val box = blocks.lastOrNull { b -> b.role == TextRole.BOX && at.x in b.bounds.left..b.bounds.right && at.y in b.bounds.top..b.bounds.bottom }
-        if (box != null) { textEditor.open(slot, box, TextRole.BOX, box.bounds, box.text, box.rich, screen); return }
+        if (box != null) {
+            if (isLocked(box.id)) { paper.selectObject(slot, box.id); toast(context.getString(R.string.object_locked_toast)); return }
+            textEditor.open(slot, box, TextRole.BOX, box.bounds, box.text, box.rich, screen); return
+        }
         val body = blocks.firstOrNull { it.role == TextRole.BODY }
         if (body != null && at.y <= body.bounds.bottom) {
             textEditor.open(slot, body, TextRole.BODY, body.bounds, body.text, body.rich, screen); return
@@ -3963,10 +4215,11 @@ internal class EditorScreen(
         if (isDisposed || readMode || textEditor.saving) return false
         val box = boxUnder(slot, at)
         if (textEditor.active) {
-            textEditor.commit { if (box != null && !isDisposed) holdOpen(slot, box) }
+            textEditor.commit { if (box != null && !isDisposed) { if (isLocked(box.id)) paper.selectObject(slot, box.id) else holdOpen(slot, box) } }
             return true
         }
         if (box == null) return false
+        if (isLocked(box.id)) { showLocked(slot, box.id); return true }
         holdOpen(slot, box)
         return true
     }
@@ -4000,7 +4253,28 @@ internal class EditorScreen(
         textEditor.open(slot, body, TextRole.BODY, bounds, body?.text.orEmpty(), body?.rich ?: RichText.PLAIN, null)
     }
 
-    private fun insertTextBox() {
+    private val mathPanel by lazy { MathPanel(ui) }
+    private val calculatorPanel by lazy { CalculatorPanel(ui) }
+
+    private fun openMath() {
+        if (readMode || isDisposed) return
+        val here = if (textEditor.active) textEditor.mathAtCursor() else null
+        mathPanel.show(here) { tex, display ->
+            if (isDisposed) return@show
+            if (textEditor.active) textEditor.insertMath(tex, display, here?.range)
+            else insertTextBox { textEditor.insertMath(tex, display) }
+        }
+    }
+
+    private fun openCalculator() {
+        if (isDisposed) return
+        calculatorPanel.show { value ->
+            if (isDisposed || readMode) return@show
+            if (textEditor.active) textEditor.insertText(value) else insertTextBox { textEditor.insertText(value) }
+        }
+    }
+
+    private fun insertTextBox(then: (() -> Unit)? = null) {
         if (readMode || isDisposed || textEditor.saving) return
         if (editor.tool != Tool.TEXT) setTool(Tool.TEXT)
         val caret = textEditor.boxSpot()
@@ -4021,6 +4295,7 @@ internal class EditorScreen(
             val top = y.coerceIn(.01f, (.99f - tall).coerceAtLeast(.01f))
             val bounds = Region(BODY_LEFT, top, BODY_LEFT + .45f, (top + tall).coerceAtMost(1f))
             textEditor.open(slot, null, TextRole.BOX, bounds, "", RichText.PLAIN, null)
+            then?.invoke()
         }
         if (textEditor.active) textEditor.commit { open() } else open()
     }
@@ -4054,6 +4329,11 @@ internal class EditorScreen(
                 word(context.getString(R.string.tool_cut)) { textEditor.heldBlock()?.let { copySelection(true, it) } }
                 word(context.getString(R.string.tool_copy)) { textEditor.heldBlock()?.let { copySelection(false, it) } }
                 word(context.getString(R.string.c_delete)) { deleteOpenBox() }
+                word(context.getString(R.string.object_lock)) {
+                    val slot = textEditor.slot
+                    val id = textEditor.heldBlock()?.id
+                    if (slot != null && id != null) textEditor.commit { if (!isDisposed) setLocked(setOf(id), true, slot) }
+                }
             }
         }.also { heldBar = it; textLayer.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, ui.dp(46))) }
         bar.visibility = View.VISIBLE
@@ -4371,16 +4651,21 @@ internal class EditorScreen(
             return
         }
         val providers = connectedProviders()
-        if (providers.isEmpty() && deviceTranslate == null) { toast(context.getString(R.string.ui_connect_an_ai_provider_in_settings_for_translation)); return }
-        val saved = translatePrefs.getString("provider", null)
+        val saved = translateEngine()
         val language = translatePrefs.getString("language", null)
-        val ready = if (saved == DEVICE_TRANSLATE) deviceTranslate != null
-            else providers.any { it.name == saved } && translatePrefs.getBoolean("consent-$saved", false)
+        val ready = when (saved) {
+            GOOGLE_WEB -> true
+            DEVICE_TRANSLATE -> deviceTranslate != null
+            else -> providers.any { it.name == saved } && translatePrefs.getBoolean("consent-$saved", false)
+        }
         if (!ready || language == null) translateSetup(providers) else startTranslate()
     }
 
-    private fun translateSetup(providers: List<Provider>) = with(ui) {
+    private fun translateSetup(providers: List<Provider>, title: String? = null, then: () -> Unit = ::startTranslate) = with(ui) {
         val box = stack().apply { pad(this, 20, 8, 20, 0) }
+        add(box, text(context.getString(R.string.translate_from), 13, Palette.muted, true), FILL, 24)
+        val from = sourceSpinner()
+        add(box, from, FILL, 48, bottom = 8)
         add(box, text(context.getString(R.string.set_translate_to), 13, Palette.muted, true), FILL, 24)
         val lang = android.widget.Spinner(context).apply {
             adapter = android.widget.ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, translateLanguages.map { it.first })
@@ -4389,10 +4674,11 @@ internal class EditorScreen(
         add(box, lang, FILL, 48, bottom = 8)
         add(box, text(context.getString(R.string.ui_translation_service), 13, Palette.muted, true), FILL, 24)
         val engines = buildList {
+            add(GOOGLE_WEB to context.getString(R.string.translate_google_web))
             if (deviceTranslate != null) add(DEVICE_TRANSLATE to context.getString(R.string.ui_on_this_device_free))
             providers.forEach { add(it.name to it.label) }
         }
-        val saved = translatePrefs.getString("provider", null)
+        val saved = translateEngine()
         val how = android.widget.Spinner(context).apply {
             adapter = android.widget.ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, engines.map { it.second })
             setSelection(engines.indexOfFirst { it.first == saved }.coerceAtLeast(0))
@@ -4401,27 +4687,47 @@ internal class EditorScreen(
         val note = text("", 13, Palette.muted).apply { setLineSpacing(dp(3).toFloat(), 1f) }
         add(box, note, FILL, WRAP)
         fun explain() {
-            note.text = if (engines.getOrNull(how.selectedItemPosition)?.first == DEVICE_TRANSLATE)
-                context.getString(R.string.label_text_recognition_and_translation_run_on_this_device)
-            else context.getString(R.string.ui_reads_text_on_this_device_and_sends_it_to_the_selected_ai_provide)
+            note.text = when (engines.getOrNull(how.selectedItemPosition)?.first) {
+                DEVICE_TRANSLATE -> context.getString(R.string.label_text_recognition_and_translation_run_on_this_device)
+                GOOGLE_WEB -> context.getString(R.string.translate_google_web_note)
+                else -> context.getString(R.string.ui_reads_text_on_this_device_and_sends_it_to_the_selected_ai_provide)
+            }
         }
         how.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = explain()
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
         }
         explain()
-        PenDialog.Builder(context).setTitle(context.getString(R.string.ui_show_translation)).setView(box).setNegativeButton(context.getString(R.string.c_cancel), null)
-            .setPositiveButton(context.getString(R.string.set_crypto_on_btn)) { _, _ ->
+        PenDialog.Builder(context).setTitle(title ?: context.getString(R.string.ui_show_translation)).setView(box).setNegativeButton(context.getString(R.string.c_cancel), null)
+            .setPositiveButton(context.getString(if (title == null) R.string.set_crypto_on_btn else R.string.ui_ok)) { _, _ ->
                 val engine = engines[how.selectedItemPosition.coerceIn(0, engines.lastIndex)].first
                 val target = translateLanguages[lang.selectedItemPosition.coerceIn(0, translateLanguages.lastIndex)].second
-                if (translatePrefs.getString("language", null) != target || translatePrefs.getString("provider", null) != engine) {
-                    translated.clear(); googleTranslated.clear()
-                }
-                translatePrefs.edit().putString("provider", engine).putString("language", target)
-                    .apply { if (engine != DEVICE_TRANSLATE) putBoolean("consent-$engine", true) }.apply()
-                startTranslate()
+                val source = sourceChoices.getOrNull(from.selectedItemPosition)?.second
+                if (translatePrefs.getString("provider", null) != engine) { translated.clear(); googleTranslated.clear() }
+                saveLanguages(source, target)
+                translatePrefs.edit().putString("provider", engine)
+                    .apply { if (engine != DEVICE_TRANSLATE && engine != GOOGLE_WEB) putBoolean("consent-$engine", true) }.apply()
+                then()
             }.show()
         Unit
+    }
+
+    private val sourceChoices get() = listOf(context.getString(R.string.translate_auto) to null) + translateLanguages.map { it.first to it.second }
+
+    private fun sourceSpinner() = android.widget.Spinner(context).apply {
+        adapter = android.widget.ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, sourceChoices.map { it.first })
+        setSelection(sourceChoices.indexOfFirst { it.second == translateSource() }.coerceAtLeast(0))
+    }
+
+    private fun translateSource(): String? = translatePrefs.getString("source", null)?.takeIf { s -> translateLanguages.any { it.second == s } }
+
+    private fun languageLabel(key: String?) = translateLanguages.firstOrNull { it.second == key }?.first ?: context.getString(R.string.translate_auto)
+
+    private fun saveLanguages(source: String?, target: String) {
+        if (translateSource() == source && translatePrefs.getString("language", null) == target) return
+        translatePrefs.edit().putString("language", target).apply { if (source == null) remove("source") else putString("source", source) }.apply()
+        translated.clear(); googleTranslated.clear()
+        if (translateMode && !isDisposed) { paper.translations = emptyList(); translateSlot(if (visibleSlot >= 0) visibleSlot else notebook.page) }
     }
 
     @androidx.annotation.VisibleForTesting internal fun showTranslationText() { translationOpen = true; paintTranslationCard() }
@@ -4439,6 +4745,156 @@ internal class EditorScreen(
         }
     }
 
+    private var wordCard: PopupWindow? = null
+    private var wordRequest: kr.penlens.assist.DeviceTranslateEngine.Request? = null
+    private var wordTicket = 0
+
+    private fun translateWord(text: String, line: String?, at: RectF, origin: View? = null) {
+        if (isDisposed) return
+        val providers = connectedProviders()
+        val saved = translateEngine()
+        val ready = translatePrefs.getString("language", null) != null && when (saved) {
+            GOOGLE_WEB -> true
+            DEVICE_TRANSLATE -> deviceTranslate != null
+            else -> wordMeaning != null && providers.any { it.name == saved } && translatePrefs.getBoolean("consent-$saved", false)
+        }
+        if (!ready) { translateSetup(providers, context.getString(R.string.word_languages)) { translateWord(text, line, at, origin) }; return }
+        lookUpWord(text, line, at, if (saved == DEVICE_TRANSLATE || saved == GOOGLE_WEB) null else providers.first { it.name == saved }, origin)
+    }
+
+    private fun lookUpWord(text: String, line: String?, at: RectF, ai: Provider?, origin: View? = null): Unit = with(ui) {
+        val place = origin ?: pdfPick
+        val target = translatePrefs.getString("language", "Korean") ?: "Korean"
+        val from = translateSource()
+        wordRequest?.cancel(); wordRequest = null
+        val ticket = ++wordTicket
+        val box = stack()
+        val head = row()
+        add(head, button("${languageLabel(from)} → ${languageLabel(target)}", R.drawable.ic_languages, size = 13) {
+            wordCard?.dismiss()
+            translateSetup(connectedProviders(), context.getString(R.string.word_languages)) { translateWord(text, line, at, origin) }
+        }.apply { contentDescription = context.getString(R.string.word_languages) }, WRAP, 34)
+        flex(head)
+        add(head, icon(R.drawable.ic_x, context.getString(R.string.c_close)) { wordCard?.dismiss() }, 34, 34)
+        add(box, head, FILL, WRAP, bottom = 4)
+        add(box, text(text, 13, Palette.muted).apply { maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END }, FILL, WRAP, left = 4, right = 4)
+        val body = stack()
+        add(box, body, FILL, WRAP, left = 4, top = 8, right = 4)
+        add(body, text(context.getString(R.string.ui_translating), 15, Palette.quiet), FILL, WRAP)
+        val foot = row()
+        add(box, foot, FILL, WRAP, top = 10)
+        wordCard?.dismiss()
+        val card = FrameLayout(context).apply {
+            background = shape(Palette.paper, 18, Palette.border)
+            elevation = dp(10).toFloat()
+            pad(this, 10, 8, 10, 10)
+            addView(box)
+        }
+        val width = dp(320)
+        val popup = PopupWindow(card, width, WRAP, false).apply {
+            elevation = dp(10).toFloat(); isOutsideTouchable = true
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+            setOnDismissListener { if (wordCard === this) { wordCard = null; wordRequest?.cancel(); wordRequest = null } }
+        }
+        fun spot(): Pair<Int, Int> {
+            val corner = IntArray(2).also { place.getLocationInWindow(it) }
+            val room = place.rootView
+            card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+            val x = (corner[0] + at.centerX() - width / 2f).toInt().coerceAtMost(room.width - width - dp(12)).coerceAtLeast(dp(12))
+            val below = (corner[1] + at.bottom).toInt() + dp(10)
+            val above = (corner[1] + at.top).toInt() - dp(10) - card.measuredHeight
+            val y = if (below + card.measuredHeight <= room.height - dp(24) || above < dp(12)) below else above
+            return x to y.coerceAtLeast(dp(12))
+        }
+        val (x0, y0) = spot()
+        popup.showAtLocation(place, Gravity.TOP or Gravity.START, x0, y0)
+        wordCard = popup
+
+        fun show(result: Result<kr.penlens.assist.WordLookup.Lookup>, by: View?, google: Boolean) {
+            if (isDisposed || ticket != wordTicket || wordCard !== popup) return
+            body.removeAllViews(); foot.removeAllViews()
+            result.onFailure { add(body, text(it.message ?: context.getString(R.string.ui_could_not_translate), 14, Palette.danger), FILL, WRAP) }
+            result.onSuccess { found ->
+                add(body, text(found.translation, 19, Palette.ink, true).apply { setTextIsSelectable(true) }, FILL, WRAP)
+                if (found.reading.isNotBlank()) add(body, text(found.reading, 13, Palette.muted), FILL, WRAP, top = 2)
+                found.senses.forEach { sense ->
+                    val entry = row().apply { gravity = Gravity.TOP }
+                    if (sense.pos.isNotBlank()) add(entry, text(sense.pos, 12, Palette.accent, true), WRAP, WRAP, top = 1, right = 8)
+                    add(entry, text(sense.meaning, 14, Palette.ink).apply { setTextIsSelectable(true) }, 0, WRAP, 1f)
+                    add(body, entry, FILL, WRAP, top = 8)
+                }
+            }
+            if (by != null) add(foot, by, 0, WRAP, 1f, left = 4) else flex(foot)
+            if (google) add(foot, translateCreditBadge(), WRAP, 24, right = 4)
+            result.onSuccess { found ->
+                add(foot, button(context.getString(R.string.tool_copy), R.drawable.ic_copy, size = 13) {
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(text, found.translation))
+                    toast(context.getString(R.string.ui_text_copied))
+                }, WRAP, 34)
+            }
+            val asker = if (ai == null && wordMeaning != null) connectedProviders().let { list ->
+                list.firstOrNull { translatePrefs.getBoolean("consent-${it.name}", false) } ?: list.firstOrNull() } else null
+            if (asker != null) add(foot, button(context.getString(R.string.word_ai_meaning), R.drawable.ic_sparkles, size = 13) {
+                if (translatePrefs.getBoolean("consent-${asker.name}", false)) lookUpWord(text, line, at, asker, origin)
+                else PenDialog.Builder(context).setTitle(context.getString(R.string.word_ai_meaning))
+                    .setMessage(context.getString(R.string.ui_reads_text_on_this_device_and_sends_it_to_the_selected_ai_provide))
+                    .setNegativeButton(context.getString(R.string.c_cancel), null)
+                    .setPositiveButton(context.getString(R.string.ui_ok)) { _, _ ->
+                        translatePrefs.edit().putBoolean("consent-${asker.name}", true).apply()
+                        lookUpWord(text, line, at, asker, origin)
+                    }.show()
+            }, WRAP, 34)
+            val (x, y) = spot()
+            popup.update(x, y, -1, -1)
+        }
+        fun note(words: String) = text(words, 12, Palette.quiet).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+
+        fun onDevice(afterWeb: Boolean = false) {
+            val engine = deviceTranslate
+            if (engine == null) {
+                show(Result.failure(java.io.IOException(context.getString(R.string.translate_google_web_offline))), null, false)
+                return
+            }
+            wordRequest = engine.translateText(from, target, text) { result ->
+                if (isDisposed || ticket != wordTicket) return@translateText
+                wordRequest = null
+                val error = result.exceptionOrNull()
+                if (error is kr.penlens.assist.DeviceTranslateEngine.ModelsNeeded) {
+                    if (afterWeb && !online()) {
+                        show(Result.failure(java.io.IOException(context.getString(R.string.translate_google_web_offline))), null, false)
+                        return@translateText
+                    }
+                    popup.dismiss()
+                    offerTranslateModels(engine, error.availability, -1) { lookUpWord(text, line, at, null, origin) }
+                    return@translateText
+                }
+                val done = result.getOrNull()
+                show(result.map { kr.penlens.assist.WordLookup.Lookup(it.text, emptyList(), "") },
+                    note(context.getString(R.string.word_on_device)), done?.requiresGoogleAttribution == true)
+            }
+        }
+
+        if (ai == null && translateEngine() == GOOGLE_WEB) {
+            webTranslate.execute {
+                val result = runCatching { kr.penlens.assist.GoogleWebTranslate.lookup(text, from, target) }
+                paper.post {
+                    if (isDisposed || ticket != wordTicket || wordCard !== popup) return@post
+                    if (result.isFailure && deviceTranslate != null) onDevice(afterWeb = true)
+                    else show(result, note(context.getString(R.string.translate_google_web)), true)
+                }
+            }
+        } else if (ai == null) {
+            onDevice()
+        } else {
+            val ask = wordMeaning ?: return@with
+            ask(ai, kr.penlens.assist.WordLookup.source(text, line, from, target)) { result ->
+                show(result, note(context.getString(R.string.word_by_ai, ai.label)), false)
+            }
+        }
+    }
+
+    private fun translateEngine(): String = translatePrefs.getString("provider", null) ?: GOOGLE_WEB
+
     private fun startTranslate() {
         translateMode = true
         redraw()
@@ -4446,17 +4902,25 @@ internal class EditorScreen(
         translateSlot(slot)
     }
 
+    private fun online(): Boolean = runCatching {
+        val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+        manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
+
     private fun translateSlot(slot: Int) {
         if (!translateMode || isDisposed) return
         translated[slot]?.let { if (slot == notebook.page) { paper.translations = it; paintTranslateCredit() }; return }
         if (translating >= 0) return
-        val onDevice = translatePrefs.getString("provider", null) == DEVICE_TRANSLATE
+        val choice = translateEngine()
+        val onWeb = choice == GOOGLE_WEB
+        val onDevice = choice == DEVICE_TRANSLATE
         val engine = deviceTranslate
-        val provider = if (onDevice) null else connectedProviders().firstOrNull { it.name == translatePrefs.getString("provider", null) }
-        if (testTranslator == null && ((onDevice && engine == null) || (!onDevice && provider == null))) {
+        val provider = if (onDevice || onWeb) null else connectedProviders().firstOrNull { it.name == choice }
+        if (testTranslator == null && !onWeb && ((onDevice && engine == null) || (!onDevice && provider == null))) {
             toast(context.getString(R.string.ui_the_translation_provider_was_disconnected_connect_it_again)); translateMode = false; return
         }
         val language = translatePrefs.getString("language", "Korean") ?: "Korean"
+        val from = translateSource()
         val pdf = notebook.kind == Kind.PDF
         if (pdf && !pageImageReady.contains(slot)) {
             translating = slot
@@ -4505,7 +4969,7 @@ internal class EditorScreen(
             }
             fun got(indices: List<Int>, out: List<String>) {
                 indices.forEachIndexed { j, k -> texts[k] = out.getOrNull(j) }
-                if (slot == notebook.page) paper.translations = shown()
+                if (slot == notebook.page && translateMode) paper.translations = shown()
             }
             fun run(i: Int) {
                 if (i >= parts.size || !translateMode || isDisposed) {
@@ -4523,8 +4987,30 @@ internal class EditorScreen(
                 val indices = parts[i]
                 val input = indices.map { pieces[it].block() }
                 testTranslator?.let { stub -> got(indices, stub(input.map { it.text })); run(i + 1); return }
+                if (onWeb) {
+                    webTranslate.execute {
+                        val result = runCatching { kr.penlens.assist.GoogleWebTranslate.translate(input.map { it.text }, from, language) }
+                        paper.post {
+                            if (isDisposed) return@post
+                            result.fold({ google = true; got(indices, it); run(i + 1) }) { error ->
+                                if (engine != null) {
+                                    deviceRequest = engine.translate(language, input, from) { output ->
+                                        if (isDisposed) return@translate
+                                        output.fold({ r -> if (r.requiresGoogleAttribution) google = true
+                                            got(indices, r.blocks.map { it.second }); run(i + 1) }) { e ->
+                                            if (e is kr.penlens.assist.DeviceTranslateEngine.ModelsNeeded && !online())
+                                                fail(java.io.IOException(context.getString(R.string.translate_google_web_offline)))
+                                            else fail(e)
+                                        }
+                                    }
+                                } else fail(error)
+                            }
+                        }
+                    }
+                    return
+                }
                 if (engine != null && provider == null) {
-                    deviceRequest = engine.translate(language, input) { output ->
+                    deviceRequest = engine.translate(language, input, from) { output ->
                         if (isDisposed) return@translate
                         output.fold({ result ->
                             if (result.requiresGoogleAttribution) google = true
@@ -4534,7 +5020,7 @@ internal class EditorScreen(
                     }
                     return
                 }
-                translateOverlay(provider!!, language, input) { output ->
+                translateOverlay(provider!!, language, from, input) { output ->
                     if (isDisposed) return@translateOverlay
                     output.fold({ got(indices, it.map { p -> p.second }); run(i + 1) }, ::fail)
                 }
@@ -4544,8 +5030,8 @@ internal class EditorScreen(
     }
 
     private fun offerTranslateModels(engine: kr.penlens.assist.DeviceTranslateEngine,
-        needed: kr.penlens.assist.DeviceTranslateEngine.Availability.NeedsDownload, slot: Int) {
-        if (isDisposed || !translateMode) return
+        needed: kr.penlens.assist.DeviceTranslateEngine.Availability.NeedsDownload, slot: Int, word: (() -> Unit)? = null) {
+        if (isDisposed || (word == null && !translateMode)) return
         val names = needed.models.map { languageName(it.language) }.distinct()
         val megabytes = ((needed.approximateBytes + (1 shl 20) - 1) shr 20).coerceAtLeast(1)
         val box = ui.stack().apply { ui.pad(this, 20, 8, 20, 0) }
@@ -4555,14 +5041,22 @@ internal class EditorScreen(
         ui.add(box, metered, FILL, 48)
         PenDialog.Builder(context).setTitle(context.getString(R.string.ui_download_translation_model)).setView(box)
             .setNegativeButton(context.getString(R.string.c_cancel)) { _, _ ->
-                translateMode = false; paper.translations = emptyList(); paintTranslateCredit(); redraw()
+                if (word == null) { translateMode = false; paper.translations = emptyList(); paintTranslateCredit(); redraw() }
             }
             .setPositiveButton(context.getString(R.string.ui_download)) { _, _ ->
-                if (isDisposed || !translateMode) return@setPositiveButton
+                if (isDisposed || (word == null && !translateMode)) return@setPositiveButton
                 val wifiOnly = !metered.isChecked
                 val onWifi = context.getSystemService(android.net.ConnectivityManager::class.java)?.let { cm ->
                     cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 } == true
+                if (word != null) {
+                    toast(context.getString(if (wifiOnly && !onWifi) R.string.ui_the_model_will_download_over_wi_fi else R.string.ui_downloading_model))
+                    deviceRequest = engine.download(needed.models, wifiOnly) { result ->
+                        if (isDisposed) return@download
+                        result.fold({ word() }, { toast(it.message ?: context.getString(R.string.ui_could_not_download_the_translation_model_check_the_internet_conne)) })
+                    }
+                    return@setPositiveButton
+                }
                 translating = slot
                 zoomLabel?.let { z ->
                     z.removeCallbacks(zoomHide); z.visibility = View.VISIBLE; z.alpha = 1f
@@ -4771,7 +5265,11 @@ internal class EditorScreen(
 
     private fun recognizePicture(range: Region) {
         if (ocrBusy || isDisposed || !::paper.isInitialized) return
-        val crop = paper.crop(range)
+        readBitmap(paper.crop(range))
+    }
+
+    private fun readBitmap(crop: Bitmap) {
+        if (ocrBusy || isDisposed || !::paper.isInitialized) return
         if (crop.width < 32 || crop.height < 32) { toast(context.getString(R.string.ui_select_a_larger_area)); return }
         ocrBusy = true
         updateRangeTray()
@@ -4824,8 +5322,9 @@ internal class EditorScreen(
         paperColor = readPaperColor()
         clearThumbs()
         bookmarkCache = null
+        lockCache = null
         if (notesLayerLazy.isInitialized()) notesLayer.load(readPageNotes())
-        if (::paper.isInitialized) paper.reload()
+        if (::paper.isInitialized) { paper.lockedIds = locks(); paper.reload() }
         updatePill()
     }
 
@@ -4841,6 +5340,7 @@ internal class EditorScreen(
         inkIndex?.close(); inkIndex = null
         isDisposed = true
         popup?.dismiss()
+        wordCard?.dismiss(); wordRequest?.cancel(); wordRequest = null
         if (chatPanelLazy.isInitialized()) chatPanel.dispose()
         cancelOcr?.invoke(); cancelOcr = null
         deviceRequest?.cancel(); deviceRequest = null
@@ -4850,6 +5350,7 @@ internal class EditorScreen(
         thumbs.evictAll()
         imageCache.evictAll()
         io.shutdown()
+        webTranslate.shutdown()
     }
 
     private fun toast(s: String) = Toast.makeText(context, s, Toast.LENGTH_SHORT).show()
@@ -4880,9 +5381,11 @@ internal class EditorScreen(
     }
 
     companion object {
+        private val LOCK_ID = Regex("[0-9a-f-]{36}")
         private const val RANGE_QUESTION = "range_explain"
         private const val PDF_QUESTION = "pdf_ask"
         const val DEVICE_TRANSLATE = "device"
+        const val GOOGLE_WEB = "google-web"
         private const val DICTATION_PARAGRAPH_GAP = 4_000L
         private const val BODY_LEFT = .045f
         private const val BODY_RIGHT = .955f

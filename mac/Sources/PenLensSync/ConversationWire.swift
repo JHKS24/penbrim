@@ -38,6 +38,7 @@ enum ConversationWire {
                 var fields: [(String, DeltaJSON)] = [("thread", .string(chat.id)), ("order", .number(String(turn.order!))),
                     ("q", .string(turn.question)), ("a", .string(turn.answer)), ("c", .string(turn.context)),
                     ("r", .string(turn.chain)), ("p", .string(turn.pdf)), ("m", .string(turn.by ?? ""))]
+                if let att = turn.preservedAtt ?? ChatTurnFile.wire(turn.files) { fields.append(("att", .string(att))) }
                 if let kind = turn.tutorKind { fields.append(("tutorKind", .string(kind))) }
                 if let id = turn.tutorSessionID { fields.append(("tutorSessionId", .string(id))) }
                 if let note = turn.sourceNoteID { fields.append(("sourceNoteId", .string(note))) }
@@ -65,7 +66,7 @@ enum ConversationWire {
         struct ThreadRow: Decodable { let name: String; let history: Bool; let order: Int64; let openaiConversation: String?; let openaiMaterial: String? }
         struct TurnRow: Decodable { let thread: String; let order: Int64; let q, a: String; let c, r, p, m: String?
             let pageSlot: Int?; let createdAt: Int64?; let status, error, replyTo, revisionOf, sourceNoteId: String?
-            let tutorKind, tutorSessionId: String?
+            let tutorKind, tutorSessionId, att: String?
             let uModel: String?; let uIn, uCached, uOut: Int64?; let uPlan: Bool?
             var usage: ChatUsage? {
                 guard uIn != nil || uOut != nil else { return nil }
@@ -80,10 +81,12 @@ enum ConversationWire {
         guard wire.version == 1 else { throw ChatProblem("지원하지 않는 AI 대화 기록 형식이에요.") }
         var turns: [String: [ChatTurn]] = [:]
         for (id, row) in wire.turns {
-            turns[row.thread, default: []].append(ChatTurn(question: row.q, answer: row.a, context: row.c ?? "",
+            var turn = ChatTurn(question: row.q, answer: row.a, context: row.c ?? "",
                 chain: row.r ?? "", pdf: row.p ?? "", id: id, by: row.m, order: row.order, pageSlot: row.pageSlot, createdAt: row.createdAt,
                 status: row.status.flatMap(ChatTurnStatus.init(rawValue:)), error: row.error, replyTo: row.replyTo, revisionOf: row.revisionOf, sourceNoteID: row.sourceNoteId,
-                usage: row.usage, tutorKind: row.tutorKind, tutorSessionID: row.tutorSessionId))
+                usage: row.usage, tutorKind: row.tutorKind, tutorSessionID: row.tutorSessionId)
+            turn.files = ChatTurnFile.readWire(row.att) { turn.preservedAtt = $0 }
+            turns[row.thread, default: []].append(turn)
         }
         var chats: [ChatConversation] = []
         for id in Set(wire.threads.keys).union(turns.keys) {

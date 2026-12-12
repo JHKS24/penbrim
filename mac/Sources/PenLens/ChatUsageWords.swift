@@ -101,12 +101,16 @@ struct ChatTotals {
         return lines
     }
 
-    static func limitLines(pdfLimit: Int?) -> [String] {
+    static func limitLines(pdfLimit: Int?, pdfPages: Int?, window: Int?) -> [String] {
         var lines = [uiText("질문: %@자까지", grouped(ChatConversations.questionLimit)),
                      uiText("노트 글(보이는 쪽, 글상자, 글자 읽기): %@자까지", grouped(ChatConversations.contextLimit)),
-                     uiText("앞 대화: 대화는 모두 남고, 질문에는 최근 %1$@개까지 함께 가요. 넘으면 캐시가 깨지지 않게 오래된 것부터 %2$@개씩 묶어 빼요. 답은 하나에 11,000자까지", "30", "10"),
+                     uiText("앞 대화: 대화는 모두 남아요. 질문에는 최근 대화를 이 모델에 맞춰 %1$@토큰 안쪽까지 함께 보내고, 넘친 앞부분은 짧게 줄여 맨 앞에 붙여요. 캐시가 깨지지 않게 오래된 것부터 %2$@개씩 묶어 빼요. 답은 하나에 11,000자까지",
+                            grouped(ChatHistory.budget(window: window)), "\(ChatHistory.blockSize)"),
                      uiText("체크한 메모: 합쳐서 %@자까지", grouped(ChatConversations.memoBudget))]
-        if let pdfLimit { lines.append(uiText("노트 PDF와 첨부 PDF: %1$@쪽, 합쳐서 %2$@MB까지", "\(ChatLimits.pdfPages)", "\(pdfLimit)")) }
+        if let pdfLimit {
+            lines.append(uiText("노트 PDF와 첨부 PDF: %1$@쪽, 합쳐서 %2$@MB까지. 노트가 더 크면 묻는 쪽을 가운데 두고 앞뒤 쪽만 담아 보내요",
+                                "\(pdfPages ?? ChatLimits.pdfPages)", "\(pdfLimit)"))
+        }
         lines.append(uiText("첨부: 사진 %1$@장(긴 변 %2$@px로 줄임), 파일 %3$@개, 텍스트 파일은 %4$@자까지",
                             "\(ChatLimits.pictures)", "\(ChatLimits.pictureEdge)", "\(ChatLimits.files)", grouped(ChatLimits.textCharacters)))
         lines.append(uiText("웹 검색: 답 하나에 %@번까지", "\(ChatLimits.webSearches)"))

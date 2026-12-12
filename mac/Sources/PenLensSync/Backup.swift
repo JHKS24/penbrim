@@ -320,13 +320,30 @@ public actor BackupReader {
         return read
     }
 
+    static let controlNames = [Catalog.name, Deletions.name, DeltaFormat.formatName, "penlens-gc-v2.json", TranscriptionProtocol.requestsName]
+    static func controlCacheName(_ file: RemoteFile) -> String {
+        "control-" + DeltaFormat.hash(Data("\(file.id)\n\(file.version ?? file.created)\n\(file.size ?? 0)\n\(file.name)".utf8))
+    }
+    func trimControls(_ folder: Folder, cache: URL) throws {
+        let keep = Set(Self.controlNames.compactMap { folder.file($0) }.filter { $0.version != nil }.map(Self.controlCacheName))
+        for file in try FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
+            where file.lastPathComponent.hasPrefix("control-") && !keep.contains(file.lastPathComponent) {
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+    func trimWriterAfterOffload() async throws {
+        guard let destination = source as? any RemoteDestination else { return }
+        let store = try await WriterStore(library: library, scope: destination.writerScope())
+        try store.trim(library: library)
+    }
+
     func read(_ logical: String, in folder: Folder, limit: Int64,
                       progress: (@Sendable (Int64) -> Void)? = nil) async throws -> (Data, RemoteFile)? {
         guard let file = folder.file(logical) else { return nil }
-        let controls = [Catalog.name, Deletions.name, DeltaFormat.formatName, "penlens-gc-v2.json", TranscriptionProtocol.requestsName]
+        let controls = Self.controlNames
         let cache = try deltaCache(folder)
-        let cacheKey = DeltaFormat.hash(Data("\(file.id)\n\(file.version ?? file.created)\n\(file.size ?? 0)\n\(file.name)".utf8))
-        let cached = cache.appending(path: "control-" + cacheKey)
+        try trimControls(folder, cache: cache)
+        let cached = cache.appending(path: Self.controlCacheName(file))
         if file.version != nil, controls.contains(logical), progress == nil, let value = try? Data(contentsOf: cached), value.count <= limit { return (value, file) }
         let size = folder.sealed == nil ? limit : SealedBackup.sealedSize(plain: limit)
         let raw = if let progress { try await source.download(file, limit: size, progress: progress) }
@@ -426,6 +443,7 @@ public actor BackupReader {
                   !Self.idle([fresh], policy: policy).isEmpty else { continue }
             do { try library.leave(id: note.id, cover: cover); left += 1 } catch { continue }
         }
+        if left > 0 { try await trimWriterAfterOffload() }
         return left
     }
 

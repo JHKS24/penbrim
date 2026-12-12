@@ -65,6 +65,8 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
         fun moved() {}
         fun pageAt(x: Float, y: Float): Int? = null
         fun carryBox(block: TypedBlock, to: Int, bounds: Region) {}
+        fun translate(text: String, line: String?, at: RectF, anchor: View) {}
+        fun webSearch(text: String) {}
     }
 
     data class State(val style: TextStyle, val para: Paragraph, val canUndo: Boolean, val canRedo: Boolean,
@@ -118,6 +120,7 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
         scale.dark = host.darkPage()
         val e = PageEditText(context)
         e.owner = this
+        e.customSelectionActionModeCallback = selectionActions(e)
         e.setTextColor(ink)
         val sb = SpannableStringBuilder(text)
         RichSpans.apply(sb, rich, scale, ink, accent, fill = true)
@@ -276,6 +279,17 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
         edit = null; frame = null; session = null; held = false
     }
 
+    private fun textHeight(s: Session, width: Float): Float {
+        val e = edit ?: return 0f
+        val full = e.text.toString()
+        var len = full.length
+        while (len > 0 && (full[len - 1] == '\n' || full[len - 1] == ' ' || full[len - 1] == '\t')) len--
+        val text = full.substring(0, len)
+        val rich = RichText(RichSpans.runs(e.text), paras.toList()).clipped(full, len)
+        val logicalH = TypedBlockPainter.logicalHeight(host.aspect(s.slot)) ?: 1414f
+        return (TypedBlockPainter.height(text.ifEmpty { " " }, rich, width * TypedBlockPainter.LOGICAL_W) + 1f) / logicalH
+    }
+
     private fun boundsFor(s: Session, text: String, rich: RichText): Region {
         val logicalH = TypedBlockPainter.logicalHeight(host.aspect(s.slot)) ?: 1414f
         val width = (s.bounds.right - s.bounds.left) * TypedBlockPainter.LOGICAL_W
@@ -416,6 +430,46 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
 
     fun indent(step: Int) = paragraphs { it.copy(indent = (it.indent + step).coerceIn(0, Paragraph.MAX_INDENT)) }
 
+    fun mathAtCursor(): MathPanel.Here? {
+        val e = edit ?: return null
+        val text = e.text.toString()
+        if (!kr.penlens.render.MathSpans.mayHave(text)) return null
+        val at = e.selectionStart
+        val m = kr.penlens.domain.MathText.parse(text).math.firstOrNull { at > it.start && at < it.end } ?: return null
+        return MathPanel.Here(m.start until m.end, text.substring(m.texStart, m.texEnd), m.kind == kr.penlens.domain.MathText.Kind.DISPLAY)
+    }
+
+    fun insertMath(tex: String, display: Boolean, replace: IntRange? = null) = insertPlain(replace) { text, start, end ->
+        val body = tex.trim().replace(Regex("(?<!\\\\)\\$"), "\\\\\\$")
+        val before = if (display && start > 0 && text[start - 1] != '\n') "\n" else ""
+        val after = if (display && end < text.length && text[end] != '\n') "\n" else ""
+        val mark = if (display) "\$\$" else "\$"
+        (before + mark + body + mark + after) to after.length
+    }
+
+    fun insertText(value: String) = insertPlain(null) { _, _, _ -> value to 0 }
+
+    private fun insertPlain(replace: IntRange?, piece: (CharSequence, Int, Int) -> Pair<String, Int>) {
+        val e = edit ?: return
+        val text = e.text
+        val (start, end) = if (replace != null) replace.first.coerceIn(0, text.length).let { it to (replace.last + 1).coerceIn(it, text.length) }
+            else (minOf(e.selectionStart, e.selectionEnd).takeIf { it >= 0 } ?: text.length).let { a ->
+                a to (maxOf(e.selectionStart, e.selectionEnd).takeIf { it >= a } ?: a) }
+        val (value, tail) = piece(text, start, end)
+        lastEditAt = 0L
+        text.replace(start, end, value)
+        val cursor = (start + value.length - tail).coerceIn(0, text.length)
+        if (held) {
+            held = false
+            e.isFocusableInTouchMode = true
+            frame?.invalidate()
+            host.startedTyping()
+        }
+        e.setSelection(cursor)
+        refocus()
+        host.changed()
+    }
+
     private fun paragraphs(change: (Paragraph) -> Paragraph) {
         val e = edit ?: return
         remember()
@@ -447,6 +501,51 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
         undoStack.addLast(snapshot(e))
         if (undoStack.size > 100) undoStack.removeFirst()
         redoStack.clear()
+    }
+
+    private fun selectionActions(e: EditText) = object : android.view.ActionMode.Callback {
+        override fun onCreateActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
+            menu.add(android.view.Menu.NONE, PICKED_TRANSLATE, 60, context.getString(R.string.quick_translate))
+            menu.add(android.view.Menu.NONE, PICKED_WEB, 61, context.getString(R.string.ui_search_the_web))
+            return true
+        }
+        override fun onPrepareActionMode(mode: android.view.ActionMode, menu: android.view.Menu): Boolean {
+            val assist = menu.findItem(android.R.id.textAssist) ?: return false
+            val ours = context.getString(R.string.quick_translate)
+            if (assist.title?.toString()?.trim()?.equals(ours, ignoreCase = true) != true) return false
+            menu.removeItem(android.R.id.textAssist)
+            return true
+        }
+        override fun onActionItemClicked(mode: android.view.ActionMode, item: android.view.MenuItem): Boolean {
+            val start = minOf(e.selectionStart, e.selectionEnd).coerceAtLeast(0)
+            val end = maxOf(e.selectionStart, e.selectionEnd).coerceAtMost(e.text.length)
+            val picked = if (end > start) e.text.substring(start, end).trim() else ""
+            if (picked.isEmpty()) return false
+            when (item.itemId) {
+                PICKED_TRANSLATE -> host.translate(picked, paragraphAround(e.text, start, end), spanRect(e, start, end), e)
+                PICKED_WEB -> host.webSearch(picked)
+                else -> return false
+            }
+            mode.finish()
+            return true
+        }
+        override fun onDestroyActionMode(mode: android.view.ActionMode) = Unit
+    }
+
+    private fun paragraphAround(text: CharSequence, start: Int, end: Int): String? {
+        val from = text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)).let { if (it < 0 || it >= start) 0 else it + 1 }
+        val to = text.indexOf('\n', end).let { if (it < 0) text.length else it }
+        return text.subSequence(from, to).toString().trim().take(400).ifEmpty { null }
+    }
+
+    private fun spanRect(e: EditText, start: Int, end: Int): RectF {
+        val layout = e.layout ?: return RectF(0f, 0f, e.width.toFloat(), e.height.toFloat())
+        val first = layout.getLineForOffset(start); val last = layout.getLineForOffset(end)
+        val left = if (first == last) minOf(layout.getPrimaryHorizontal(start), layout.getPrimaryHorizontal(end)) else layout.getLineLeft(first)
+        val right = if (first == last) maxOf(layout.getPrimaryHorizontal(start), layout.getPrimaryHorizontal(end))
+            else (first..last).maxOf { layout.getLineRight(it) }
+        val dx = (e.totalPaddingLeft - e.scrollX).toFloat(); val dy = (e.totalPaddingTop - e.scrollY).toFloat()
+        return RectF(left + dx, layout.getLineTop(first) + dy, right + dx, layout.getLineBottom(last) + dy)
     }
 
     private fun snapshot(e: EditText) = Snap(e.text.toString(), RichText(RichSpans.runs(e.text), paras.toList()),
@@ -709,6 +808,9 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
         private var tapInside = false
         private var mode = -2
         private var lastX = 0f
+        private var downBounds: Region? = null
+        private var downMin = 0f
+        private var downHeight = 0f
         private var lastY = 0f
         private var downX = 0f
         private var downY = 0f
@@ -756,6 +858,8 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
                     mode = if (handle >= 0) handle else if (nearEdge || inside) -1 else return false
                     tapInside = held && handle < 0 && r.contains(x, y)
                     lastX = x; lastY = y; downX = x; downY = y; moved = false
+                    downBounds = s.bounds; downMin = s.minBottom
+                    downHeight = host.pageRect(s.slot)?.let { page -> (edit?.height ?: 0) / page.height() } ?: 0f
                     parent?.requestDisallowInterceptTouchEvent(true)
                     if (mode == -1) postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                     return true
@@ -766,24 +870,25 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
                     if (!moved && hypot(event.x - downX, event.y - downY) < slop) return true
                     moved = true; removeCallbacks(hold)
                     val rect = host.pageRect(s.slot) ?: return true
-                    val dx = (event.x - lastX) / rect.width(); val dy = (event.y - lastY) / rect.height()
+                    val start = downBounds ?: return true
+                    val dx = (event.x - downX) / rect.width(); val dy = (event.y - downY) / rect.height()
                     lastX = event.x; lastY = event.y
-                    var (l, t, r, _) = s.bounds
-                    var mb = s.minBottom
+                    var (l, t, r, _) = start
+                    var mb = downMin
                     val minW = .06f
                     when (mode) {
                         -1 -> {
-                            val w = r - l; val h = mb - t
+                            val w = r - l; val h = maxOf(mb - t, downHeight)
                             l = (l + dx).coerceIn(0f, 1f - w); r = l + w
-                            t = if (held && s.block != null) (t + dy).coerceIn(-1f - h, 2f)
+                            val nt = if (held && s.block != null) (t + dy).coerceIn(-1f - h, 2f)
                                 else (t + dy).coerceIn(0f, (1f - h).coerceAtLeast(0f))
-                            mb = t + h
+                            mb += nt - t; t = nt
                         }
                         else -> {
-                            if (mode in intArrayOf(0, 6, 7)) l = (l + dx).coerceIn(0f, r - minW)
-                            if (mode in intArrayOf(2, 3, 4)) r = (r + dx).coerceIn(l + minW, 1f)
-                            if (mode in intArrayOf(0, 1, 2)) { val nt = (t + dy).coerceIn(0f, mb - .01f); t = nt }
-                            if (mode in intArrayOf(4, 5, 6)) mb = (mb + dy).coerceIn(t + .01f, 1f)
+                            if (mode in intArrayOf(0, 6, 7)) l = (l + dx).coerceIn(0f, (r - minW).coerceAtLeast(0f))
+                            if (mode in intArrayOf(2, 3, 4)) r = (r + dx).coerceIn((l + minW).coerceAtMost(1f), 1f)
+                            if (mode in intArrayOf(0, 1, 2)) t = (t + dy).coerceIn(0f, (mb - .01f).coerceAtLeast(0f))
+                            if (mode in intArrayOf(4, 5, 6)) mb = (mb + dy).coerceIn((t + maxOf(.01f, textHeight(s, r - l))).coerceAtMost(1f), 1f)
                         }
                     }
                     s.bounds = Region(l, t, r, maxOf(mb, t + .01f)); s.minBottom = maxOf(mb, t + .01f)
@@ -803,3 +908,6 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
         }
     }
 }
+
+private const val PICKED_TRANSLATE = 0x50e1
+private const val PICKED_WEB = 0x50e2

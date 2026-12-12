@@ -26,6 +26,10 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
         fun quote(text: String)
         fun ask(text: String)
         fun editAsk()
+        fun translate(text: String, line: String?, at: RectF) {}
+        fun webSearch(text: String) {}
+        fun share(text: String) {}
+        fun find(text: String) {}
     }
 
     private var slot = -1
@@ -59,12 +63,23 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
         }
         fun word(label: String, run: () -> Unit) = ui.button(label, size = 15) { run() }.apply { setTextColor(Palette.ink) }
         ui.add(bar, word(ui.context.getString(R.string.tool_copy)) { pick?.let { host.copy(it.text) }; clear() }, WRAP, 42)
+        ui.add(bar, word(ui.context.getString(R.string.quick_translate)) { translate() }, WRAP, 42)
         ui.add(bar, word(ui.context.getString(R.string.select_all)) { pickWhole() }, WRAP, 42)
         ui.add(bar, word(ui.context.getString(R.string.quote_action)) { pick?.let { host.quote(it.text) }; clear() }, WRAP, 42)
         ui.add(bar, word(ui.context.getString(R.string.menu_ask_ai)) { pick?.let { host.ask(it.text) }; clear() }.apply {
             setOnLongClickListener { host.editAsk(); true }
             tooltipText = ui.context.getString(R.string.pdf_ask_tip)
         }, WRAP, 42)
+        lateinit var more: View
+        more = ui.icon(R.drawable.ic_ellipsis_vertical, ui.context.getString(R.string.c_more)) {
+            val text = pick?.text ?: return@icon
+            ui.menuCard(more, listOf(listOf(
+                MenuEntry(ui.context.getString(R.string.ui_search_the_web), R.drawable.ic_globe) { clear(); host.webSearch(text) },
+                MenuEntry(ui.context.getString(R.string.obj_share), R.drawable.ic_share) { clear(); host.share(text) },
+                MenuEntry(ui.context.getString(R.string.ui_find_in_this_note), R.drawable.ic_search) { clear(); host.find(text) },
+            )), width = 220)
+        }
+        ui.add(bar, more, 42, 42)
         addView(bar, LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
     }
 
@@ -124,8 +139,9 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
 
     private fun widen() {
         if (widening) { widenAgain = true; return }
-        val to = reach ?: return
-        val held = heldWord ?: return
+        val to = reach
+        val held = heldWord
+        if (to == null || held == null) { if (heldWord == null && pick != null) placeBar(); return }
         widening = true
         val asked = token
         val at = slot
@@ -243,6 +259,21 @@ internal class PdfTextPick(private val ui: Ui, private val host: Host) : FrameLa
             }
         }
         return dragging != 0
+    }
+
+    private fun translate() {
+        val found = pick ?: return
+        val page = host.pageRect(slot) ?: return
+        val first = found.rects.first(); val last = found.rects.last()
+        val at = RectF(screen(first, page)).apply { union(screen(last, page)) }
+        val text = found.text.trim()
+        val y = (first.top + first.bottom) / 2
+        val asked = ++token
+        host.select(slot, PointF(INTO_START, y), PointF(1f - PAST_END, y), false) { line ->
+            if (asked != token) return@select
+            clear()
+            host.translate(text, line?.text?.trim()?.takeIf { it.isNotEmpty() && it != text }, at)
+        }
     }
 
     private fun ask() {

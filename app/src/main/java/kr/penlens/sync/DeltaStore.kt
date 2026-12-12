@@ -177,21 +177,36 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
         result.bytes(); atomic(key, result.bytes()); return result
     }
 
-    fun installChat(m: DeltaFormat.Manifest, reference: DeltaFormat.Ref?, folder: RemoteFolder, expected: String): Boolean {
-        val ref = m.byPath[DeltaChats.PATH] ?: return false
-        val bytes = file(ref, folder).readBytes()
-        synchronized(NotebookChanges.lock) {
-            if (NotebookChanges.revision(context.filesDir, m.id) != expected) return false
-            val target = storage.attachments(m.id).resolve(kr.penlens.context.ConversationWire.NAME)
-            if (!target.isFile || !target.readBytes().contentEquals(bytes)) {
-                kr.penlens.storage.RecordingNames.atomic(target, bytes, context.filesDir)
-                NotebookChanges.changed(context.filesDir, m.id, DeltaChats.PATH)
-            }
-            val paths = m.files.associate { it.path to NotebookChanges.pathRevision(context.filesDir, m.id, it.path) }
-            remember(m, paths, NotebookChanges.revision(context.filesDir,m.id), reference)
-            importHistory(context, storage, m.id)
-            return true
+    fun installChat(prior: DeltaFormat.Manifest, m: DeltaFormat.Manifest, reference: DeltaFormat.Ref?, folder: RemoteFolder, expected: String): Boolean {
+        val before = prior.byPath
+        val after = m.byPath
+        if (DeltaChats.PATH !in after) return false
+        val changed = after.filter { (path, ref) ->
+            (path == DeltaChats.PATH || DeltaChats.isAttachment(path)) && before[path]?.sha256 != ref.sha256
         }
+        val removed = before.keys.filter { DeltaChats.isAttachment(it) && it !in after }
+        if (removed.any { "file/$it" !in m.revisions }) return false
+        val stage = directory.resolve("chat-${UUID.randomUUID()}")
+        try {
+            for ((path, ref) in changed) NotebookStage.link(file(ref, folder), stage.resolve(path))
+            synchronized(NotebookChanges.lock) {
+                if (NotebookChanges.revision(context.filesDir, m.id) != expected) return false
+                val dir = storage.attachments(m.id)
+                val touched = (changed.keys + removed).toTypedArray()
+                if (touched.isNotEmpty()) {
+                    dir.mkdirs()
+                    NotebookChanges.willChange(context.filesDir, m.id, *touched)
+                    for (path in changed.keys) Files.move(stage.resolve(path).toPath(),
+                        dir.resolve(path.substringAfter('/')).toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    for (path in removed) Files.deleteIfExists(dir.resolve(path.substringAfter('/')).toPath())
+                    NotebookChanges.changed(context.filesDir, m.id, *touched)
+                }
+                val paths = m.files.associate { it.path to NotebookChanges.pathRevision(context.filesDir, m.id, it.path) }
+                remember(m, paths, NotebookChanges.revision(context.filesDir,m.id), reference)
+                importHistory(context, storage, m.id)
+                return true
+            }
+        } finally { stage.deleteRecursively() }
     }
 
     fun install(manifest: DeltaFormat.Manifest, reference: DeltaFormat.Ref?, folder: RemoteFolder?,
@@ -258,9 +273,11 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
             }
             val wasPublishing = publishing.get(); publishing.set(true)
             try { DocumentTextRevisions.publication(book.id) {
-                storage.attachments(book.id).listFiles().orEmpty().filter { it.name == "penlens-tutor-v1.json" && it.isFile }.forEach {
-                    val target = ready.resolve("attach/${it.name}")
-                    if (!target.exists()) { target.parentFile!!.mkdirs(); it.copyTo(target) }
+                if (!old.resolve("attach.started").exists()) {
+                    storage.attachments(book.id).listFiles().orEmpty().filter { it.name == "penlens-tutor-v1.json" && it.isFile }.forEach {
+                        val target = ready.resolve("attach/${it.name}")
+                        if (!target.exists()) { target.parentFile!!.mkdirs(); it.copyTo(target) }
+                    }
                 }
                 swap("source.pdf", storage.pdf(book.id)); swap("attach", storage.attachments(book.id))
                 val audio = storage.recordings(book.id); val next = ready.resolve("audio")
@@ -269,7 +286,7 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
                 swap("audio", audio)
                 if (ink.exists()) storage.inkStore.install(book.id, ink, old.resolve("binary"))
                 storage.save(book); storage.addFolder(book.folder)
-                NoteRecordings(context).recover(book.id)
+                NoteRecordings(context).recover(book.id, installed = true)
                 NotebookChanges.changed(context.filesDir, book.id)
                 storage.confirmPageLayout()
                 DocumentTextRevisions.reloaded(book.id)

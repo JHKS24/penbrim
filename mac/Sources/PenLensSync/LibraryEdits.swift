@@ -110,7 +110,10 @@ extension NoteLibrary {
         return accounts.contains { FileManager.default.fileExists(atPath: $0.appending(path: id + ".paths.json").path) }
     }
     public func createNote(title: String, folder: String = "") throws -> LocalNote {
-        try create(title: title, folder: folder, pdf: nil, pages: 1)
+        try createNote(title: title, folder: folder, style: NoteStyle())
+    }
+    public func createNote(title: String, folder: String = "", style: NoteStyle) throws -> LocalNote {
+        try create(title: title, folder: folder, pdf: nil, pages: 1, style: style)
     }
     public func importPDF(_ file: URL, title: String, folder: String = "") throws -> LocalNote {
         guard let document = PDFDocument(url: file) else { throw NoteEditError("PDF로 읽을 수 없는 파일이에요.") }
@@ -119,7 +122,7 @@ extension NoteLibrary {
         guard document.pageCount <= Self.maxPages else { throw NoteEditError("\(Self.maxPages)쪽이 넘는 PDF예요.") }
         return try create(title: title, folder: folder, pdf: file, pages: document.pageCount)
     }
-    private func create(title: String, folder: String, pdf: URL?, pages: Int) throws -> LocalNote {
+    private func create(title: String, folder: String, pdf: URL?, pages: Int, style: NoteStyle? = nil) throws -> LocalNote {
         try Self.checkTitle(title); try Self.checkFolder(folder)
         let id = UUID().uuidString.lowercased(), directory = root.appending(path: id)
         let stage = root.appending(path: ".incoming-\(UUID().uuidString)")
@@ -133,6 +136,9 @@ extension NoteLibrary {
             try FileManager.default.copyItem(at: pdf, to: stage.appending(path: "source.pdf"))
         }
         try NoteFiles.atomic(Data("[]".utf8), to: stage.appending(path: "attach.json"))
+        if let style {
+            try NoteAttachments(directory: stage, rows: []).publish(style.attachments)
+        }
         let now = Int64(Date().timeIntervalSince1970 * 1000), base = String(repeating: "0", count: 64)
         try NoteFiles.atomic(JSONSerialization.data(withJSONObject: ["sha256": base, "received": now, "new": true]), to: stage.appending(path: "meta.json"))
         try LocalEdits(base: base, since: now, generation: 1).write(in: stage)

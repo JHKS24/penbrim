@@ -16,13 +16,13 @@ internal class PdfMerge(private val out: OutputStream) {
 
     val pages get() = kids.size
 
-    fun addPdf(bytes: ByteArray): Int {
+    fun addPdf(bytes: ByteArray, pruneHiddenPages: Boolean = false): Int {
         val src = PdfIncremental(bytes)
         val part = Part()
-        try { return copyPages(src, part) } catch (e: Throwable) { part.abandon(); throw e }
+        try { return copyPages(src, part, pruneHiddenPages) } catch (e: Throwable) { part.abandon(); throw e }
     }
 
-    private fun copyPages(src: PdfIncremental, part: Part): Int {
+    private fun copyPages(src: PdfIncremental, part: Part, pruneHiddenPages: Boolean): Int {
         val pageNums = HashMap<Int, Int>()
         for ((ref, _) in src.pages) pageNums[ref.num] = part.allocate()
         val mapped = HashMap<Int, Int>()
@@ -30,7 +30,11 @@ internal class PdfMerge(private val out: OutputStream) {
         fun ref(num: Int): Int = pageNums[num] ?: mapped.getOrPut(num) { queue.addLast(num); part.allocate() }
         fun copy(o: PdfIncremental.Obj?): PdfIncremental.Obj = when (o) {
             null -> PdfIncremental.Null
-            is PdfIncremental.Ref -> PdfIncremental.Ref(ref(o.num), 0)
+            is PdfIncremental.Ref -> {
+                val target = if (pruneHiddenPages && o.num !in pageNums) src.resolve(o) as? PdfIncremental.Dict else null
+                if ((target?.map?.get("Type") as? PdfIncremental.Name)?.v == "Page") PdfIncremental.Null
+                else PdfIncremental.Ref(ref(o.num), 0)
+            }
             is PdfIncremental.Arr -> PdfIncremental.Arr(o.items.map { copy(it) })
             is PdfIncremental.Dict -> PdfIncremental.Dict(LinkedHashMap<String, PdfIncremental.Obj>().also { m -> o.map.forEach { (k, v) -> m[k] = copy(v) } })
             else -> o

@@ -364,6 +364,8 @@ final class TextLayout: @unchecked Sendable {
     let marks: [Mark]
     let height: CGFloat
     let attributed: NSAttributedString
+    let widest: CGFloat
+    let math: MathPieces?
 
     init(_ string: String, rich: RichText, width: CGFloat) {
         text = string as NSString
@@ -390,6 +392,10 @@ final class TextLayout: @unchecked Sendable {
             let st = rich.style(at: i)
             return (TextUnits.fontSize(st.size), st.bold, st.italic)
         }
+        let math = MathPieces(string, rich: rich, width: width, attributed: attributed) { i in
+            plain || i >= length ? TextUnits.base : TextUnits.fontSize(rich.style(at: i).size)
+        }
+        self.math = math
         self.attributed = attributed
         let typesetter = CTTypesetterCreateWithAttributedString(attributed)
 
@@ -406,6 +412,7 @@ final class TextLayout: @unchecked Sendable {
         var lines: [Line] = []
         var marks: [Mark] = []
         var y: CGFloat = 0
+        var widest: CGFloat = 0
         func sizeAt(_ index: Int) -> CGFloat { plain ? TextUnits.base : TextUnits.fontSize(rich.style(at: index).size) }
         for (index, range) in paragraphs.enumerated() {
             let para = plain || range.length == 0 ? ParagraphStyle.plain : rich.paragraph(index)
@@ -416,7 +423,8 @@ final class TextLayout: @unchecked Sendable {
             var first = true
             repeat {
                 let end = range.location + range.length
-                let count = empty ? 0 : TextUnits.lineBreak(typesetter, text, at: at, width: Double(available), end: end)
+                var count = empty ? 0 : TextUnits.lineBreak(typesetter, text, at: at, width: Double(available), end: end)
+                if let math, !empty { count = math.snap(at: at, count: count, end: end) }
                 let piece = NSRange(location: at, length: min(count, end - at))
                 let line = CTTypesetterCreateLine(typesetter, CFRange(location: piece.location, length: piece.length))
                 var size: CGFloat = 0
@@ -425,8 +433,14 @@ final class TextLayout: @unchecked Sendable {
                 } else {
                     for i in piece.location..<(piece.location + piece.length) { size = max(size, sizeAt(i)) }
                 }
-                let ascent = TextUnits.ascent(size), descent = TextUnits.descent(size)
+                var ascent = TextUnits.ascent(size), descent = TextUnits.descent(size)
+                switch math?.metrics(piece.location, piece.location + max(piece.length, 1)) {
+                case .fixed(let a, let d): ascent = a; descent = d
+                case .atLeast(let a, let d): ascent = max(ascent, a); descent = max(descent, d)
+                case nil: break
+                }
                 let visible = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+                widest = max(widest, visible)
                 let x: CGFloat = switch para.align {
                 case .left: margin
                 case .center: margin + (available - visible) / 2
@@ -455,6 +469,7 @@ final class TextLayout: @unchecked Sendable {
         }
         self.lines = lines
         self.marks = marks
+        self.widest = widest
         height = y
     }
 
@@ -486,6 +501,7 @@ final class TextLayout: @unchecked Sendable {
                 }
             }
         }
+        math?.draw(in: c, lines: lines)
         for mark in marks { Self.drawMark(mark, in: c) }
     }
 
@@ -581,7 +597,7 @@ enum TextPainter {
             c.clip(to: box)
             c.translateBy(x: box.minX + pad, y: box.minY + pad)
             layout.draw(in: c)
-            if layout.height > box.height - 2 * pad + 1 {
+            if layout.height > box.height - 2 * pad + (layout.math == nil ? 1 : pad) {
                 let black = NoteContent.color(0xFF00_0000)
                 label("\u{2026}", in: c, at: CGPoint(x: box.width - 2 * pad, y: box.height - pad), size: TextUnits.base, color: black, right: true)
             }
