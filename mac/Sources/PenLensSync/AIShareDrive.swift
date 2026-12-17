@@ -86,9 +86,9 @@ struct AIShareDrive: AIShareRemote {
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401 && attempt == 0 { await source.auth.refused(token); token = try await source.auth.token(); continue }
-            guard (200...299).contains(status) || status == 404 else { throw ChatProblem("AI 연결을 동기화하지 못했어요 (HTTP \(status)).") }
+            guard (200...299).contains(status) || status == 404 else { throw ChatProblem(.cht003, "\(status)") }
             return (data, status)
         }
-        throw ChatProblem("Google Drive 연결을 다시 확인해 주세요.")
+        throw ChatProblem(.cht004)
     }
 }

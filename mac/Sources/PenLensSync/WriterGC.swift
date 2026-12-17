@@ -14,7 +14,7 @@ extension NotePublisher {
         let expired = try marks.contains { try $0["notBefore"].integer <= now }
         if now - last < 86_400_000 && !expired { return }
         guard try await collects(formatOwner: format.owner, now: now) else { try NoteFiles.atomic(Data(String(now).utf8), to: idle); return }
-        try? NoteFiles.remove(idle)
+        ErrorLog.attempt("sync.idle.remove") { try NoteFiles.remove(idle) }
         let inventory = folder!.files, rows = try await reader.deltaRows(folder!)
         var roots = Set(rows.map { folder!.remote($0.name) })
         for row in rows where !row.deleted && !rows.contains(where: { $0.id == row.id && $0.deleted && DeltaFormat.covers($0.clock,row.clock) }) {
@@ -44,7 +44,7 @@ extension NotePublisher {
             do { _ = try await removal.removeObject(file) }
             catch is ReaderGate.Yield { throw ReaderGate.Yield() }
             catch is CancellationError { throw CancellationError() }
-            catch {}
+            catch { ErrorLog.swallowed(error, "sync.gc.remove") }
         }
         var completed = Set<String>()
         for mark in marks where try mark["notBefore"].integer <= now {

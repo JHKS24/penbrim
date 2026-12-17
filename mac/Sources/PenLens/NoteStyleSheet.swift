@@ -93,6 +93,7 @@ struct NoteStylePicker: View {
     var showsColor = false
     var showsKeep = true
     @State private var group: Int
+    @State private var rowWidth: CGFloat = 0
 
     init(choice: NoteStyleChoice, sizeEditable: Bool = true, showsColor: Bool = false, showsKeep: Bool = true) {
         self.choice = choice
@@ -102,7 +103,11 @@ struct NoteStylePicker: View {
         _group = State(initialValue: choice.template.group)
     }
 
-    private static let sheetWidth: CGFloat = 104
+    private static let columns = 6
+    private static let gap: CGFloat = 12
+    private var sheetWidth: CGFloat {
+        max(72, ((rowWidth - Self.gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)).rounded(.down))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -132,34 +137,35 @@ struct NoteStylePicker: View {
                     .foregroundStyle(Pal.ink)
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
     }
 
     private var sheets: some View {
         let shown = PaperTemplate.allCases.filter { $0.group == group }
-        let height = (Self.sheetWidth / choice.size.aspect).rounded()
-        return ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.sheetWidth + 12), spacing: 12), count: 5),
-                      alignment: .leading, spacing: 14) {
-                ForEach(shown, id: \.self) { template in
-                    sheet(template, height: height)
-                }
+        let width = sheetWidth
+        let height = (width / choice.size.aspect).rounded()
+        let spacing = max(0, (rowWidth - width * CGFloat(Self.columns)) / CGFloat(Self.columns - 1))
+        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: spacing), count: Self.columns),
+                         alignment: .leading, spacing: 14) {
+            ForEach(shown, id: \.self) { template in
+                sheet(template, width: width, height: height)
             }
-            .padding(4)
         }
-        .frame(height: min(2 * (height + 34) + 26, 380))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
     }
 
-    private func sheet(_ template: PaperTemplate, height: CGFloat) -> some View {
+    private func sheet(_ template: PaperTemplate, width: CGFloat, height: CGFloat) -> some View {
         let on = template == choice.template
         return Button { choice.template = template } label: {
             VStack(spacing: 6) {
                 Group {
-                    if let image = SheetImages.image(template, CGSize(width: Self.sheetWidth, height: height)) {
+                    if let image = SheetImages.image(template, CGSize(width: width, height: height)) {
                         Image(decorative: image, scale: 2).resizable()
                     } else { Color.white }
                 }
-                .frame(width: Self.sheetWidth, height: height)
+                .frame(width: width, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(on ? Pal.accent : Pal.border, lineWidth: on ? 3 : 1))
                 Text(template.label)
@@ -167,7 +173,7 @@ struct NoteStylePicker: View {
                     .foregroundStyle(on ? Pal.accent : Pal.ink)
                     .lineLimit(1)
             }
-            .frame(width: Self.sheetWidth + 12)
+            .frame(width: width)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -216,7 +222,7 @@ struct PdfTurnPicker: View {
                 choice.layout = $0 == 0 ? .CONTINUOUS : .SINGLE
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 24)
     }
 }
 

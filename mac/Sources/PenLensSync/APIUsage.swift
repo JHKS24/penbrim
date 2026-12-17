@@ -103,7 +103,7 @@ public final class APIUsage: @unchecked Sendable {
     private let defaults: UserDefaults
     private let lock = NSLock()
 
-    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+    public init(defaults: UserDefaults = TestMode.defaults) { self.defaults = defaults }
 
     public static func key(for date: Date) -> String {
         let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)

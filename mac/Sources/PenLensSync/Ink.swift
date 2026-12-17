@@ -28,21 +28,27 @@ public struct InkStroke: Sendable, Equatable {
 }
 
 public enum Ink {
+    static let plainLimit = 16 << 20
+
+    static func row(_ stroke: InkStroke, compact: Bool) -> Data {
+        let points = stroke.points.map {
+            "[\(TabletJSON.number($0.x, compact: compact)),\(TabletJSON.number($0.y, compact: compact)),\(TabletJSON.number($0.pressure, compact: compact))]"
+        }.joined(separator: ",")
+        let named = stroke.gradient != 0 || stroke.at > 0 || !(stroke.tool == .highlighter || stroke.brush == .ballpoint)
+        let brush = named ? ",\"\(stroke.tool == .highlighter ? InkStroke.Brush.ballpoint.rawValue : stroke.brush.rawValue)\"" : ""
+        let time = stroke.at > 0 || stroke.gradient != 0 ? ",\(stroke.at)" : ""
+        let gradient = stroke.gradient != 0 ? ",\(stroke.gradient)" : ""
+        let row = "[\"\(stroke.tool.rawValue)\",\(Int32(bitPattern: stroke.color)),\(TabletJSON.number(stroke.width, compact: compact)),[\(points)]\(brush)\(time)\(gradient)]"
+        return Data(row.utf8)
+    }
+
     public static func encode(_ strokes: [InkStroke]) -> Data {
         func encodeRows(compact: Bool) -> Data? {
             var data = Data([0x5B])
             for (i, stroke) in strokes.enumerated() {
                 if i != 0 { data.append(0x2C) }
-                let points = stroke.points.map {
-                    "[\(TabletJSON.number($0.x, compact: compact)),\(TabletJSON.number($0.y, compact: compact)),\(TabletJSON.number($0.pressure, compact: compact))]"
-                }.joined(separator: ",")
-                let named = stroke.gradient != 0 || stroke.at > 0 || !(stroke.tool == .highlighter || stroke.brush == .ballpoint)
-                let brush = named ? ",\"\(stroke.tool == .highlighter ? InkStroke.Brush.ballpoint.rawValue : stroke.brush.rawValue)\"" : ""
-                let time = stroke.at > 0 || stroke.gradient != 0 ? ",\(stroke.at)" : ""
-                let gradient = stroke.gradient != 0 ? ",\(stroke.gradient)" : ""
-                let row = "[\"\(stroke.tool.rawValue)\",\(Int32(bitPattern: stroke.color)),\(TabletJSON.number(stroke.width, compact: compact)),[\(points)]\(brush)\(time)\(gradient)]"
-                data.append(contentsOf: row.utf8)
-                if !compact && data.count >= 16 << 20 { return nil }
+                data.append(row(stroke, compact: compact))
+                if !compact && data.count >= plainLimit { return nil }
             }
             data.append(0x5D)
             return data
@@ -52,10 +58,10 @@ public enum Ink {
 
     public static func decode(_ data: Data) throws -> [InkStroke] {
         guard let rows = try? JSONDecoder().decode([Row].self, from: data) else {
-            throw BackupFormatError.damagedNote("필기를 읽지 못했어요.")
+            throw BackupFormatError.damaged(.bak017)
         }
         guard rows.reduce(0, { $0 + $1.stroke.points.count }) <= 2_000_000 else {
-            throw BackupFormatError.damagedNote("필기 좌표가 너무 많아요.")
+            throw BackupFormatError.damaged(.bak020)
         }
         return rows.map(\.stroke)
     }
@@ -65,7 +71,7 @@ public enum Ink {
         init(from decoder: Decoder) throws {
             var row = try decoder.unkeyedContainer()
             guard let tool = InkStroke.Tool(rawValue: try row.decode(String.self)) else {
-                throw BackupFormatError.damagedNote("필기 도구를 읽지 못했어요.")
+                throw BackupFormatError.damaged(.bak021)
             }
             let color = try row.decode(Int64.self), width = try row.decode(Double.self)
             let points = try row.decode([PointRow].self).map(\.point)

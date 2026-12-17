@@ -72,6 +72,7 @@ struct PagesView: NSViewRepresentable {
         } else {
             stack = PageStack(content: content)
         }
+        bridge?.pages = stack
         stack.notify = notify
         stack.askAI = askAI
         stack.quoteAI = quoteAI
@@ -175,6 +176,7 @@ struct PagesView: NSViewRepresentable {
             let heard = lo - 1
             guard heard != followed else { return }
             followed = heard
+            guard audio?.follows != false else { return }
             guard heard >= 0, let position = stack.content.order.firstIndex(of: marks[heard].slot),
                   stack.frames.indices.contains(position) else { return }
             if stack.sideways {
@@ -735,7 +737,8 @@ class PageStack: NSView, EscapeConsumer {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard sideways, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { super.keyDown(with: event); return }
+        guard sideways, !MainWindows.shared.isCovered(window),
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { super.keyDown(with: event); return }
         switch event.keyCode {
         case 123, 116: turn(-1)
         case 124, 121: turn(1)
@@ -830,6 +833,7 @@ final class RecordingPlayer: NSObject, AVAudioPlayerDelegate {
     private(set) var running = false
     private(set) var position: TimeInterval = 0
     private(set) var duration: TimeInterval = 0
+    var follows = true
     private var player: AVAudioPlayer?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored var onChange: (() -> Void)?

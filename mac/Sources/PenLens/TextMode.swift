@@ -517,6 +517,7 @@ struct TextToolbar: View {
     let insertBox: () -> Void
     var math: () -> Void = {}
     var calculator: () -> Void = {}
+    var covered = false
     @State private var card: String?
 
     var body: some View {
@@ -565,6 +566,7 @@ struct TextToolbar: View {
             }
             .opacity(0).allowsHitTesting(false)
         }
+        .onChange(of: covered) { _, now in if now { card = nil } }
     }
 
     private var divider: some View {
@@ -598,7 +600,7 @@ struct TextToolbar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(radius: 12)).help(help)
-        .popover(isPresented: binding(id), arrowEdge: .bottom) { content().padding(14).escCloses("text") { card = nil } }
+        .popover(isPresented: binding(id), arrowEdge: .bottom) { content().padding(14).escCloses("text") { card = nil }.popoverPaper() }
     }
 
     private func drop<C: View>(_ icon: String?, _ label: String?, _ help: String, id: String, @ViewBuilder content: @escaping () -> C) -> some View {
@@ -612,7 +614,7 @@ struct TextToolbar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(radius: 12)).help(help)
-        .popover(isPresented: binding(id), arrowEdge: .bottom) { content().escCloses("text") { card = nil } }
+        .popover(isPresented: binding(id), arrowEdge: .bottom) { content().escCloses("text") { card = nil }.popoverPaper() }
     }
 
     private var colorCard: some View {

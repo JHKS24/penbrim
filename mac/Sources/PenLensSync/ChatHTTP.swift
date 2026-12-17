@@ -13,26 +13,32 @@ struct ChatHTTPReply: @unchecked Sendable {
 
 final class ChatHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let shared = ChatHTTP()
-    private var client: URLSession!
-    override init() {
+    private var client: URLSession = .shared
+    private let mode: TestMode
+    init(mode: TestMode = .current) {
+        self.mode = mode
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 600; config.timeoutIntervalForResource = 660
         config.urlCache = nil; config.httpShouldSetCookies = false
         client = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
-    init(session: URLSession) { super.init(); client = session }
+    init(session: URLSession, mode: TestMode = .current) { self.mode = mode; super.init(); client = session }
+    func allow(_ url: URL?) throws {
+        if mode.refuses(url) { throw ChatProblem(.cht139) }
+    }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) { completionHandler(nil) }
 
     func json(_ request: URLRequest, limit: Int = 2 * 1024 * 1024) async throws -> ChatHTTPReply {
+        try allow(request.url)
         let (bytes, response) = try await client.bytes(for: request)
         defer { bytes.task.cancel() }
         return try await withTaskCancellationHandler {
             var data = Data()
             for try await byte in bytes {
                 try Task.checkCancellation()
-                guard data.count < limit else { throw ChatProblem("서버 응답이 너무 커요.") }
+                guard data.count < limit else { throw ChatProblem(.cht034) }
                 data.append(byte)
             }
             let http = response as? HTTPURLResponse
@@ -40,10 +46,11 @@ final class ChatHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         } onCancel: { bytes.task.cancel() }
     }
     func answer(_ request: URLRequest, provider: ChatProvider, emit: @Sendable (String) async throws -> Void) async throws -> ChatHTTPReply {
+        try allow(request.url)
         let (bytes, response) = try await client.bytes(for: request)
         defer { bytes.task.cancel() }
         return try await withTaskCancellationHandler {
-            guard let http = response as? HTTPURLResponse else { throw ChatProblem("제공자 응답을 확인하지 못했어요.") }
+            guard let http = response as? HTTPURLResponse else { throw ChatProblem(.cht035) }
             let sse = http.mimeType?.lowercased() == "text/event-stream"
             if (200...299).contains(http.statusCode) && sse {
                 var parser = ChatSSE(provider: provider, requestId: id(http))
@@ -61,7 +68,7 @@ final class ChatHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             var data = Data()
             for try await byte in bytes {
                 try Task.checkCancellation()
-                guard data.count < 2 * 1024 * 1024 else { throw ChatProblem("서버 응답이 너무 커요.") }
+                guard data.count < 2 * 1024 * 1024 else { throw ChatProblem(.cht034) }
                 data.append(byte)
             }
             if (200...299).contains(http.statusCode), provider == .chatGPT {
@@ -94,7 +101,7 @@ final class ChatHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                     }
                     return ChatHTTPReply(status: status, body: body, requestId: requestId)
                 case "failed": throw ChatFailures.api(nil, body: body, provider: .chatGPT, requestId: requestId)
-                default: throw ChatProblem("ChatGPT 응답이 완료되지 않았어요.", requestId: requestId)
+                default: throw ChatProblem(.cht036, requestId: requestId)
                 }
             }
             if body["error"] is [String: Any] || body["detail"] != nil {
@@ -104,19 +111,19 @@ final class ChatHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         }
         log.notice("ChatGPT answer as \(type ?? "no type", privacy: .public): unreadable, \(data.count) bytes")
         let named = type.flatMap { $0.chatMatches("[A-Za-z0-9!#$&^_.+/-]{1,80}(;.{0,80})?") ? $0 : nil } ?? "형식 표시 없음"
-        throw ChatProblem("ChatGPT가 읽을 수 없는 형식(\(named))으로 답했어요. 잠시 뒤 다시 시도해 주세요.", requestId: requestId)
+        throw ChatProblem(.cht037, "\(named)", requestId: requestId)
     }
-    private static let log = Logger(subsystem: "kr.penlens.mac", category: "chat")
+    private static let log = Logger(subsystem: UpdateLimits.bundleID, category: "chat")
 
     private func id(_ response: HTTPURLResponse?) -> String? {
         response?.value(forHTTPHeaderField: "x-request-id").flatMap { $0.chatMatches("[A-Za-z0-9_-]{1,128}") ? $0 : nil }
     }
     static func other(base: String, path: String, key: String, body: Data? = nil) throws -> URLRequest {
-        guard let url = URL(string: try OtherAPIs.address(base) + path) else { throw ChatProblem("연결 주소를 확인하지 못했어요.") }
+        guard let url = URL(string: try OtherAPIs.address(base) + path) else { throw ChatProblem(.cht038) }
         var request = URLRequest(url: url, timeoutInterval: body == nil ? 20 : 600)
         if !key.isEmpty {
             guard key.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }) else {
-                throw ChatProblem("공백이나 줄바꿈 없이 API 키를 입력해 주세요.")
+                throw ChatProblem(.cht039)
             }
             request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         }
@@ -141,12 +148,12 @@ final class ChatHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         return result
     }
     static func request(provider: ChatProvider, path: String, key: String, body: Data? = nil) throws -> URLRequest {
-        guard provider != .compatible else { throw ChatProblem("다른 API의 연결을 찾지 못했어요.") }
+        guard provider != .compatible else { throw ChatProblem(.cht040) }
         guard !key.chatBlank, key.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }) else {
-            throw ChatProblem("공백이나 줄바꿈 없이 API 키를 입력해 주세요.")
+            throw ChatProblem(.cht039)
         }
         let base = provider == .claude ? "https://api.anthropic.com/v1" : "https://api.openai.com/v1"
-        guard let url = URL(string: base + path) else { throw ChatProblem("연결 주소를 확인하지 못했어요.") }
+        guard let url = URL(string: base + path) else { throw ChatProblem(.cht038) }
         var request = URLRequest(url: url, timeoutInterval: body == nil ? 20 : 600)
         if provider == .claude {
             request.setValue(key, forHTTPHeaderField: "x-api-key")

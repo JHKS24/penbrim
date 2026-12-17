@@ -32,7 +32,7 @@ final class AppModel {
     private(set) var driveOnlyMonths = BackupReader.defaultMonths
     private(set) var driveMarks = DriveOnlyMarks()
     var openNotes: [UUID: String] = [:]
-    var freshNote: FreshNote?
+    var freshNotes: [String: FreshNote] = [:]
     private(set) var bringing = false
     private(set) var online = false
     private var metered = false
@@ -60,7 +60,7 @@ final class AppModel {
     private var receiveReader: BackupReader?
     private var checking = false
     private var localChanges = true
-    let testFolder = UserDefaults.standard.string(forKey: "PenLensFolder").map { URL(fileURLWithPath: $0) }
+    let testFolder = TestMode.current.folder
     private var auth: DriveAuth?
     private var pending: PendingSignIn?
     private(set) var desk: TranscriptionDesk?
@@ -81,7 +81,7 @@ final class AppModel {
             let root = UserDefaults.standard.string(forKey: "PenLensLibrary").map { URL(fileURLWithPath: $0) }
                 ?? FileManager.default.temporaryDirectory.appending(path: "PenLens-folder-test")
             library = NoteLibrary(root: root)
-            keychain = Keychain(service: "kr.penlens.mac.folder-test")
+            keychain = Keychain(service: TestMode.sandboxService)
             link = .connected(uiText("sync.folder", "\(testFolder.lastPathComponent)"))
         } else {
             library = (try? NoteLibrary.standard()) ?? NoteLibrary(root: FileManager.default.temporaryDirectory.appending(path: "PenLens"))
@@ -173,32 +173,86 @@ final class AppModel {
     private(set) var folders: [String] = []
     private(set) var trashedNotes: [LocalNote] = []
 
-    func reloadNotes() {
-        let newest: (LocalNote, LocalNote) -> Bool = { ($0.uploaded ?? $0.received) > ($1.uploaded ?? $1.received) }
-        let listing = library.listing()
-        notes = listing.notes.sorted(by: newest)
+    private typealias Listing = (notes: [LocalNote], folders: [String], trash: [LocalNote])
+    @ObservationIgnored private let reads = FreshRead()
+
+    func reloadNotes() { show(Self.listing(library)) }
+
+    private func refreshNotes() async {
+        let library = library
+        if await !reads.read({ Self.listing(library) }, apply: { show($0) }) { reloadNotes() }
+    }
+
+    private nonisolated static func listing(_ library: NoteLibrary) -> Listing {
+        let found = library.listing()
+        return (found.notes.sorted(by: NoteOrder.newer), found.folders, found.trash.sorted(by: NoteOrder.newer))
+    }
+
+    private func show(_ listing: Listing) {
+        reads.changed()
+        notes = listing.notes
         folders = listing.folders
-        trashedNotes = listing.trash.sorted(by: newest)
+        trashedNotes = listing.trash
+        gatherTags(nil)
+        let kept = LibraryTextIndex.kept(notes + trashedNotes)
+        Task { await LibraryTextIndex.shared.keep(only: kept) }
+    }
+
+    private(set) var noteTags: [String: [String]] = [:]
+    @ObservationIgnored private var tagStamps: [String: String] = [:]
+    @ObservationIgnored private var tagTask: Task<Void, Never>?
+
+    private func gatherTags(_ id: String?) {
+        let wanted = (notes + trashedNotes).filter { id == nil || $0.id == id }
+        let library = library, before = tagTask
+        tagTask = Task { @MainActor [weak self] in
+            await before?.value
+            guard let self else { return }
+            let known = self.tagStamps, previous = self.noteTags
+            let (tags, stamps) = await Task.detached(priority: .utility) { () -> ([String: [String]], [String: String]) in
+                var tags: [String: [String]] = [:], stamps: [String: String] = [:]
+                for note in wanted {
+                    let stamp = note.tagStamp
+                    let found = known[note.id] == stamp ? previous[note.id] ?? [] : note.tags()
+                    if !found.isEmpty { tags[note.id] = found }
+                    stamps[note.id] = stamp
+                }
+                return (tags, stamps)
+            }.value
+            if let id {
+                if self.noteTags[id] != tags[id] { self.noteTags[id] = tags[id] }
+                self.tagStamps[id] = stamps[id]
+            } else {
+                if self.noteTags != tags { self.noteTags = tags }
+                self.tagStamps = stamps
+            }
+            self.paintTags()
+        }
+    }
+
+    private(set) var tagColors: [String: Int] = [:]
+
+    private func paintTags() {
+        let shown = Set(notes.map(\.id))
+        var here: [String] = [], trash: [String] = []
+        for (id, tags) in noteTags { if shown.contains(id) { here += tags } else { trash += tags } }
+        let table = NoteTags.colorTable(NoteTags.distinct(here) + NoteTags.distinct(trash), count: Pal.tagColorCount)
+        if table != tagColors { tagColors = table }
     }
 
     func reloadNote(_ id: String) {
+        reads.changed()
         let previousFolder = notes.first { $0.id == id }?.folder
         guard let note = library.note(id: id) else {
             notes.removeAll { $0.id == id }
             trashedNotes.removeAll { $0.id == id }
             if previousFolder != nil { folders = library.folders(visibleNotes: notes) }
+            gatherTags(id)
             return
         }
-        if let index = trashedNotes.firstIndex(where: { $0.id == id }) {
-            trashedNotes[index] = note
-        } else if let index = notes.firstIndex(where: { $0.id == id }) {
-            notes[index] = note
-        } else {
-            notes.append(note)
-        }
+        if trashedNotes.contains(where: { $0.id == id }) { NoteOrder.place(note, in: &trashedNotes) } else { NoteOrder.place(note, in: &notes) }
         if previousFolder != note.folder { folders = library.folders(visibleNotes: notes) }
-        notes.sort { ($0.uploaded ?? $0.received) > ($1.uploaded ?? $1.received) }
-        trashedNotes.sort { ($0.uploaded ?? $0.received) > ($1.uploaded ?? $1.received) }
+        gatherTags(id)
     }
 
     func useClientFile(_ url: URL) {
@@ -365,8 +419,8 @@ final class AppModel {
             }
             if backup != report.state { backup = report.state }
             if lastReport != report { lastReport = report }
-            message = report.failed.isEmpty ? nil : uiText("sync.cannot_download_notes", Int64(report.failed.count), "\(uiMessage(report.failed.values.first ?? ""))")
-            if manual || changed { reloadNotes() }
+            message = report.failed.isEmpty ? nil : uiText("sync.cannot_download_notes", Int64(report.failed.count), "\(uiFailure(report.failed.values.first ?? ""))")
+            if manual || changed { await refreshNotes() }
             if syncWaitReason == nil, let desk = transcriptionDesk() { await desk.refresh() }
             if testFolder == nil && syncWaitReason == nil { Task { await updater.checkAutomatically() } }
             return
@@ -384,7 +438,7 @@ final class AppModel {
             if case RemoteError.retryAfter(_, let seconds) = error { pollAfter = Date().addingTimeInterval(max(delay, seconds)) }
             else if manual || pollFailures >= 3 { message = uiError(error) }
         }
-        reloadNotes()
+        await refreshNotes()
     }
 
     func unlock(_ passphrase: String) async throws {
@@ -459,10 +513,10 @@ final class AppModel {
         do {
             let back = try await reader.bringBack(id: note.id, progress: progress)
             library.markOpened(id: back.id)
-            reloadNotes()
+            await refreshNotes()
             return back
         } catch {
-            reloadNotes()
+            await refreshNotes()
             if case RemoteError.signedOut = error { signOut() }
             throw error
         }
@@ -473,7 +527,7 @@ final class AppModel {
         do { reader = try await startBringing() } catch { return DriveOnlyText.failure(error, received: 0) }
         defer { bringing = false }
         let (brought, missed) = await reader.bringAllBack(staying: driveMarks, step: step)
-        reloadNotes()
+        await refreshNotes()
         if missed == 0 { return uiText("sync.downloaded_notes_to_this_mac", Int64(brought)) }
         return uiText("sync.downloaded_cannot_download_select_a_note_for_details", "\(brought)", "\(missed)")
     }
@@ -496,9 +550,4 @@ final class AppModel {
     }
 
     private static func number(_ value: Any) -> Int? { (value as? Int) ?? (value as? String).flatMap { Int($0) } }
-}
-
-struct FreshNote: Equatable {
-    let id: String
-    let name: String
 }

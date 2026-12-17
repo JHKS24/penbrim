@@ -5,9 +5,10 @@ public enum ChatProvider: String, CaseIterable, Codable, Identifiable, Sendable 
     case openAI = "openai", chatGPT = "chatgpt", claude
     case compatible
     public var id: String { rawValue }
-    public var label: String {
-        switch self { case .openAI: "OpenAI API"; case .chatGPT: "ChatGPT OAuth"; case .claude: "Claude API"; case .compatible: "다른 API" }
+    public var brand: String? {
+        switch self { case .openAI: "OpenAI API"; case .chatGPT: "ChatGPT OAuth"; case .claude: "Claude API"; case .compatible: nil }
     }
+    var label: String { brand ?? "다른 API" }
 }
 
 public struct ChatImage: Sendable {
@@ -58,6 +59,7 @@ public struct ChatAsk: Sendable {
     public var noteText: String?
     public var pdf: URL?
     public var pdfPageOrder: [Int]? = nil
+    public var pdfParts: NotePDFParts? = nil
     public var onPDFSelection: (@MainActor @Sendable (ChatPDFSelection) -> Void)? = nil
     public var pdfCacheDirectory: URL? = nil
     public var web: Bool
@@ -72,12 +74,14 @@ public struct ChatAsk: Sendable {
     public var replyTo: String?
     public var revisionOf: String?
     public var recordedContext: String?
+    public var consented = false
     public var attachments: [ChatAttachment] = []
     public var tutorDirections: String? = nil
     public var tutorKind: String? = nil
     public var tutorSessionID: String? = nil
     public var tutorLog: TutorLog? = nil
     public var tutorMemory: String = ""
+    public var tutorEarlier = true
     var isTutor: Bool { tutorDirections != nil }
 
     var sentContext: String {
@@ -102,31 +106,63 @@ public enum ChatEvent: Sendable, Equatable {
     case done(answer: String)
 }
 
-public struct ChatProblem: LocalizedError, CustomStringConvertible, Sendable {
-    public let message: String
+public struct ChatProblem: LocalizedError, CustomStringConvertible, Sendable, CodedError {
+    public let errorCode: ErrorCode
+    public let errorArguments: [String]
+    public let suffix: String
     public let code: String?
     public let recoveryURL: URL?
     public let requestId: String?
+    public var message: String { ErrorText.text(errorCode, errorArguments) + suffix }
     public var errorDescription: String? { message }
     public var description: String { message }
-    public init(_ message: String, code: String? = nil, recoveryURL: URL? = nil, requestId: String? = nil) {
-        self.message = message; self.code = code; self.recoveryURL = recoveryURL; self.requestId = requestId
+    public init(_ errorCode: ErrorCode, _ arguments: String..., suffix: String = "", code: String? = nil, recoveryURL: URL? = nil,
+                requestId: String? = nil) {
+        self.init(errorCode, arguments: arguments, suffix: suffix, code: code, recoveryURL: recoveryURL, requestId: requestId)
+    }
+    public init(_ errorCode: ErrorCode, arguments: [String], suffix: String = "", code: String? = nil, recoveryURL: URL? = nil,
+                requestId: String? = nil) {
+        self.errorCode = errorCode; errorArguments = arguments; self.suffix = suffix
+        self.code = code; self.recoveryURL = recoveryURL; self.requestId = requestId
     }
 }
 
 public enum ChatConsent {
-    public static func parts(for ask: ChatAsk, hasReferences: Bool) -> [String] {
-        var lines = [ask.image.map { "\($0.label) 이미지 (필기 포함)" } ?? "이미지 없음"]
-        if ask.noteText != nil { lines.append("노트 이름, 쪽 수, 보는 쪽, 글상자 글") }
-        if ask.pdf != nil { lines.append("노트 전체 PDF (필기 포함)") }
-        if ask.includeHistory && hasReferences { lines.append("이 대화의 앞 질문과 답, 체크한 메모") }
-        if ask.web { lines.append("웹 검색 허용") }
-        return lines
+    public enum Item: Equatable, Sendable {
+        case image(String)
+        case noImage
+        case noteInfo(folder: Bool)
+        case nameAndPage
+        case pageText
+        case wholeNote
+        case history
+        case memos
+        case web
+        case pagePlaces
+        case lecture
+        case tutorLog
+        case tutorMemory
     }
-    public static func isAgreed(for provider: ChatProvider, defaults: UserDefaults = .standard) -> Bool {
+
+    public static func items(for ask: ChatAsk, pdf: Bool, history: Bool, memos: Bool) -> [Item] {
+        var items: [Item] = [ask.image.map { .image($0.label) } ?? .noImage]
+        if let text = ask.noteText, !text.chatBlank { items.append(note(text)) }
+        if pdf { items.append(.wholeNote) }
+        if ask.includeHistory && history { items.append(.history) }
+        if memos { items.append(.memos) }
+        if ask.web { items.append(.web) }
+        return items
+    }
+
+    static func note(_ text: String) -> Item {
+        let lines = text.split(separator: "\n").map(String.init)
+        if lines.contains(where: { $0.hasPrefix("종류: ") }) { return .noteInfo(folder: lines.contains { $0.hasPrefix("폴더: ") }) }
+        return lines.contains { $0.hasPrefix("노트 이름: ") } ? .nameAndPage : .pageText
+    }
+    public static func isAgreed(for provider: ChatProvider, defaults: UserDefaults = TestMode.defaults) -> Bool {
         defaults.bool(forKey: "ai-consent-\(provider.rawValue)")
     }
-    public static func setAgreed(_ agreed: Bool, for provider: ChatProvider, defaults: UserDefaults = .standard) {
+    public static func setAgreed(_ agreed: Bool, for provider: ChatProvider, defaults: UserDefaults = TestMode.defaults) {
         defaults.set(agreed, forKey: "ai-consent-\(provider.rawValue)")
     }
 }

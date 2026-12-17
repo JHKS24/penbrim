@@ -9,7 +9,7 @@ let package = Package(
     dependencies: [.package(path: "Vendor/SwiftMath")],
     targets: [
         .target(name: "PenLensSync", dependencies: [.product(name: "SwiftMath", package: "SwiftMath")],
-                resources: [.copy("Resources/answer"), .copy("Resources/math")]),
+                resources: [.copy("Resources/answer"), .copy("Resources/math"), .copy("Resources/errors")]),
         .executableTarget(name: "PenLens", dependencies: ["PenLensSync"], resources: [.process("Resources")], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

@@ -43,20 +43,20 @@ func conversationName(_ raw: String) throws -> String {
     name = name.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     name = String(String.UnicodeScalarView(name.unicodeScalars.prefix(40))).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { throw ChatProblem("이름을 받지 못했어요.") }
+    guard !name.isEmpty else { throw ChatProblem(.cht051) }
     return name
 }
 
 public enum ChatNameSettings {
     public static var on: Bool {
         get { enabled(in: .standard) }
-        set { UserDefaults.standard.set(newValue, forKey: "name.on") }
+        set { TestMode.defaults.set(newValue, forKey: "name.on") }
     }
     public static var choice: ChatSuggestChoice? {
         get { choice(in: .standard) }
         set {
-            if let newValue { UserDefaults.standard.set(newValue.encoded, forKey: "name.choice") }
-            else { UserDefaults.standard.removeObject(forKey: "name.choice") }
+            if let newValue { TestMode.defaults.set(newValue.encoded, forKey: "name.choice") }
+            else { TestMode.defaults.removeObject(forKey: "name.choice") }
         }
     }
     static func enabled(in defaults: UserDefaults) -> Bool { defaults.bool(forKey: "name.on") }

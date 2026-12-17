@@ -40,6 +40,7 @@ import PenLensSync
         let picked = choice
         return picked == .system ? lock.withLock { systemLanguage } : picked.rawValue
     }
+    var languageCode: String { code }
     var locale: Locale {
         let system = Locale.autoupdatingCurrent
         var components = Locale.Components(locale: system)
@@ -75,12 +76,30 @@ func uiMessage(_ message: String) -> String {
 }
 
 func uiError(_ error: Error) -> String {
-    switch error {
-    case BackupFormatError.damagedNote(let detail): return uiText("error.note_backup", uiMessage(detail))
-    case RemoteError.http(let code, let detail): return uiText("error.drive_request", "\(code)", detail)
-    case RemoteError.offline(let detail): return uiText("error.drive_offline", detail)
-    case DriveAuthError.denied(let detail): return uiText("error.google_denied", detail)
-    case DriveAuthError.exchangeFailed(let detail): return uiText("error.google_exchange", detail)
-    default: return uiMessage(describe(error))
+    guard let coded = error as? CodedError else { return uiMessage(describe(error)) }
+    return uiCoded(coded.errorCode, coded.errorArguments, suffix: (coded as? ChatProblem)?.suffix ?? "")
+}
+
+func uiFailure(_ text: String) -> String {
+    if let found = ErrorText.match(text) { return uiCoded(found.code, found.arguments, suffix: "") }
+    if let cut = text.range(of: " 서버: "), let found = ErrorText.match(String(text[..<cut.lowerBound])) {
+        return uiCoded(found.code, found.arguments, suffix: String(text[cut.lowerBound...]))
     }
+    return uiMessage(text)
+}
+
+func uiCoded(_ code: ErrorCode, _ arguments: [String], suffix: String) -> String {
+    let language = InterfaceLanguage.shared
+    let spoken = language.languageCode
+    let text: String
+    if spoken == "ko" {
+        text = ErrorText.text(code, arguments) + suffix
+    } else {
+        let translated = arguments.map { argument in
+            ErrorText.match(argument).map { ErrorText.text($0.code, $0.arguments, language: spoken) } ?? language.message(argument)
+        }
+        let tail = suffix.replacingOccurrences(of: " 서버: ", with: language.message(" 서버: "))
+        text = ErrorText.text(code, translated, language: spoken) + tail
+    }
+    return code.isUserCancel ? text : text + " (" + code.rawValue + ")"
 }

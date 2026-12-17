@@ -52,11 +52,11 @@ final class TutorCardModel {
     var showPin = false
     var pinned = false
     var showFollow = false
-    var folded = UserDefaults.standard.bool(forKey: "tutor.card.fold")
-    var paper = UserDefaults.standard.object(forKey: "tutor.card.paper") as? Double ?? 1
-    var dimWhileWriting = UserDefaults.standard.object(forKey: "tutor.card.dimWriting") as? Bool ?? true
-    var width = CGFloat(UserDefaults.standard.object(forKey: "tutor.card.w") as? Double ?? 400)
-    var fixedHeight = CGFloat(UserDefaults.standard.object(forKey: "tutor.card.h") as? Double ?? 0)
+    var folded = TestMode.defaults.bool(forKey: "tutor.card.fold")
+    var paper = TestMode.defaults.object(forKey: "tutor.card.paper") as? Double ?? 1
+    var dimWhileWriting = TestMode.defaults.object(forKey: "tutor.card.dimWriting") as? Bool ?? true
+    var width = CGFloat(TestMode.defaults.object(forKey: "tutor.card.w") as? Double ?? 400)
+    var fixedHeight = CGFloat(TestMode.defaults.object(forKey: "tutor.card.h") as? Double ?? 0)
     var bodyCap: CGFloat = 360
     var contentHeight: CGFloat = 40
     var proposals: [(index: Int, text: String, shared: Bool)] = []
@@ -76,9 +76,9 @@ final class TutorCardModel {
     @ObservationIgnored var resize: (CGSize, Bool) -> Void = { _, _ in }
     @ObservationIgnored var changed: () -> Void = {}
 
-    func setFolded(_ fold: Bool) { folded = fold; UserDefaults.standard.set(fold, forKey: "tutor.card.fold"); changed() }
-    func setPaper(_ value: Double) { paper = min(1, max(0.3, value)); UserDefaults.standard.set(paper, forKey: "tutor.card.paper") }
-    func setDimWhileWriting(_ on: Bool) { dimWhileWriting = on; UserDefaults.standard.set(on, forKey: "tutor.card.dimWriting") }
+    func setFolded(_ fold: Bool) { folded = fold; TestMode.defaults.set(fold, forKey: "tutor.card.fold"); changed() }
+    func setPaper(_ value: Double) { paper = min(1, max(0.3, value)); TestMode.defaults.set(paper, forKey: "tutor.card.paper") }
+    func setDimWhileWriting(_ on: Bool) { dimWhileWriting = on; TestMode.defaults.set(on, forKey: "tutor.card.dimWriting") }
 }
 
 struct TutorCard: View {
@@ -137,7 +137,7 @@ struct TutorCard: View {
                     IconButton(icon: "ic_pin", help: uiText(model.pinned ? "쪽에서 빼기" : "쪽에 저장"), selected: model.pinned, tint: Pal.muted, box: 32, size: 18) { model.pin() }
                 }
                 IconButton(icon: "ic_blend", help: uiText("배경 투명도"), tint: Pal.muted, box: 32, size: 18) { glass.toggle() }
-                    .popover(isPresented: $glass, arrowEdge: .bottom) { glassCard }
+                    .popover(isPresented: $glass, arrowEdge: .bottom) { glassCard.popoverPaper() }
             }
             IconButton(icon: model.folded ? "ic_chevron_down" : "ic_chevron_up", help: uiText(model.folded ? "펼치기" : "접기"),
                        tint: Pal.muted, box: 32, size: 18) { model.setFolded(!model.folded) }
@@ -312,8 +312,8 @@ struct TutorBar: View {
 enum TutorChoices {
     static let pictures = ["often", "helps", "words"]
     static var picture: String? {
-        get { UserDefaults.standard.string(forKey: "tutor.visual").flatMap { pictures.contains($0) ? $0 : nil } }
-        set { UserDefaults.standard.set(newValue, forKey: "tutor.visual") }
+        get { TestMode.defaults.string(forKey: "tutor.visual").flatMap { pictures.contains($0) ? $0 : nil } }
+        set { TestMode.defaults.set(newValue, forKey: "tutor.visual") }
     }
     static func pictureName(_ value: String?) -> String {
         switch value {
@@ -324,16 +324,16 @@ enum TutorChoices {
         }
     }
     static var on: Bool {
-        get { UserDefaults.standard.bool(forKey: "tutor.on") }
-        set { UserDefaults.standard.set(newValue, forKey: "tutor.on"); NotificationCenter.default.post(name: changed, object: nil) }
+        get { TestMode.defaults.bool(forKey: "tutor.on") }
+        set { TestMode.defaults.set(newValue, forKey: "tutor.on"); NotificationCenter.default.post(name: changed, object: nil) }
     }
     static var choice: ChatSuggestChoice? {
-        get { UserDefaults.standard.string(forKey: "tutor.choice").flatMap { ChatSuggestChoice(encoded: $0) } }
-        set { if let newValue { UserDefaults.standard.set(newValue.encoded, forKey: "tutor.choice") } else { UserDefaults.standard.removeObject(forKey: "tutor.choice") } }
+        get { TestMode.defaults.string(forKey: "tutor.choice").flatMap { ChatSuggestChoice(encoded: $0) } }
+        set { if let newValue { TestMode.defaults.set(newValue.encoded, forKey: "tutor.choice") } else { TestMode.defaults.removeObject(forKey: "tutor.choice") } }
     }
     static var pointChoice: ChatSuggestChoice? {
-        get { UserDefaults.standard.string(forKey: "tutor.point.choice").flatMap { ChatSuggestChoice(encoded: $0) } }
-        set { if let newValue { UserDefaults.standard.set(newValue.encoded, forKey: "tutor.point.choice") } else { UserDefaults.standard.removeObject(forKey: "tutor.point.choice") } }
+        get { TestMode.defaults.string(forKey: "tutor.point.choice").flatMap { ChatSuggestChoice(encoded: $0) } }
+        set { if let newValue { TestMode.defaults.set(newValue.encoded, forKey: "tutor.point.choice") } else { TestMode.defaults.removeObject(forKey: "tutor.point.choice") } }
     }
     static let changed = Notification.Name("kr.penlens.tutor-changed")
 }
@@ -382,9 +382,9 @@ final class TutorOverlay: NSView {
     private lazy var card = CardHost(rootView: TutorCard(model: cardModel))
     private lazy var bar = NSHostingView(rootView: TutorBar(model: barModel))
     private lazy var launcher = NSHostingView(rootView: TutorLauncher { [weak self] in self?.openBar() })
-    private var placed = UserDefaults.standard.bool(forKey: "tutor.card.placed")
-    private var share = CGPoint(x: CGFloat(UserDefaults.standard.object(forKey: "tutor.card.x") as? Double ?? 0.5),
-                                y: CGFloat(UserDefaults.standard.object(forKey: "tutor.card.y") as? Double ?? 0.5))
+    private var placed = TestMode.defaults.bool(forKey: "tutor.card.placed")
+    private var share = CGPoint(x: CGFloat(TestMode.defaults.object(forKey: "tutor.card.x") as? Double ?? 0.5),
+                                y: CGFloat(TestMode.defaults.object(forKey: "tutor.card.y") as? Double ?? 0.5))
     private var dragStart: CGPoint?
     private var resizeStart: CGSize?
 
@@ -438,7 +438,7 @@ final class TutorOverlay: NSView {
         if window == nil { if let keys { NSEvent.removeMonitor(keys) }; keys = nil; return }
         guard keys == nil else { return }
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.cardOn, event.window === self.window,
+            guard let self, self.cardOn, event.window === self.window, !MainWindows.shared.isCovered(self.window),
                   !(self.window?.firstResponder is NSTextView) else { return event }
             switch event.keyCode {
             case 123: self.autoPlay(false); self.show(self.index - 1); return nil
@@ -807,7 +807,7 @@ final class TutorOverlay: NSView {
         cardModel.toggleAuto = { [weak self] in self.map { $0.autoPlay(!$0.cardModel.autoPlay) } }
         cardModel.pin = { [weak self] in self?.pin() }
         cardModel.follow = { [weak self] in
-            self?.placed = false; UserDefaults.standard.set(false, forKey: "tutor.card.placed"); self?.paintCard(); self?.placeCard()
+            self?.placed = false; TestMode.defaults.set(false, forKey: "tutor.card.placed"); self?.paintCard(); self?.placeCard()
         }
         cardModel.keep = { [weak self] keep in
             guard let self else { return }
@@ -846,8 +846,8 @@ final class TutorOverlay: NSView {
             self.cardModel.width = min(max(300, start.width + t.width), max(300, self.bounds.width - self.card.frame.minX - m))
             self.cardModel.fixedHeight = min(max(140, start.height + t.height), max(140, self.bounds.height - self.card.frame.minY - m))
             if ended {
-                UserDefaults.standard.set(Double(self.cardModel.width), forKey: "tutor.card.w")
-                UserDefaults.standard.set(Double(self.cardModel.fixedHeight), forKey: "tutor.card.h")
+                TestMode.defaults.set(Double(self.cardModel.width), forKey: "tutor.card.w")
+                TestMode.defaults.set(Double(self.cardModel.fixedHeight), forKey: "tutor.card.h")
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.resizeStart = nil
@@ -864,7 +864,7 @@ final class TutorOverlay: NSView {
         let roomX = bounds.width - card.frame.width - 2 * m, roomY = bounds.height - card.frame.height - 2 * m
         share = CGPoint(x: roomX > 0 ? min(1, max(0, (card.frame.minX - m) / roomX)) : 0.5,
                         y: roomY > 0 ? min(1, max(0, (card.frame.minY - m) / roomY)) : 0.5)
-        let d = UserDefaults.standard
+        let d = TestMode.defaults
         d.set(true, forKey: "tutor.card.placed"); d.set(Double(share.x), forKey: "tutor.card.x"); d.set(Double(share.y), forKey: "tutor.card.y")
     }
 

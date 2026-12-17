@@ -183,6 +183,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     public private(set) var perNote = false
     @ObservationIgnored public var onForget: (@MainActor ([String]) -> Void)?
     private var spaces: [String: ChatSpace] = [:]
+    public var loaded: [String] { spaces.keys.sorted() }
     private struct HeldTutorTurn { let space: String, thread: String; var turn: ChatTurn }
     @ObservationIgnored private var heldTutor: [String: [HeldTutorTurn]] = [:]
     public private(set) var recordsRevision = 0
@@ -278,7 +279,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
             for item in staged {
                 let target = filesDirectory.appending(path: item.descriptor.file)
                 do { try FileManager.default.moveItem(at: item.url, to: target); kept.append(item.descriptor) }
-                catch {  }
+                catch { ErrorLog.swallowed(error, "chat.files.keep") }
             }
             current.files = kept.isEmpty ? nil : kept
             try save(current, in: space, thread: thread)
@@ -287,7 +288,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
             if note != nil {
                 return read(space).conversations.first { $0.id == thread }?.turns.first { $0.id == turnID }?.files ?? []
             }
-            try? removeFiles(kept, in: space)
+            ErrorLog.attempt("chat.files.remove") { try removeFiles(kept, in: space) }
             return []
         }
     }
@@ -297,10 +298,10 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         var edits = try LocalEdits.read(in: note.directory) ?? LocalEdits(base: note.sha,
             since: Int64(Date().timeIntervalSince1970 * 1000), generation: library.editGeneration(id: note.id))
         let previous = edits.generation
-        guard previous < Int64.max else { throw NoteEditError("편집 기록이 너무 많아요.") }
+        guard previous < Int64.max else { throw NoteEditError(.edt001) }
         edits.generation += 1; try edits.write(in: note.directory)
         try publish()
-        NoteFiles.attachmentChanged(in: note.directory, from: previous, to: edits.generation)
+        NoteFiles.editorSafeChange(in: note.directory, from: previous, to: edits.generation)
         library.edited(id: note.id)
     }
 
@@ -344,13 +345,13 @@ public struct ChatSpace: Codable, Sendable, Equatable {
                 }
             } catch { failures += 1 }
         }
-        if failures > 0 { throw ChatProblem("노트 \(failures)개의 AI 기록을 동기화할 수 없어요. 기기에 원본을 보관했어요.") }
+        if failures > 0 { throw ChatProblem(.cht009, "\(failures)") }
     }
 
     public func exportNoteHistory(id: String) throws -> Data? {
         guard FileManager.default.fileExists(atPath: file(id).path) else { return nil }
         let value = read(id)
-        guard !damaged.contains(id) else { throw ChatProblem("대화 파일을 읽지 못했어요.") }
+        guard !damaged.contains(id) else { throw ChatProblem(.cht010) }
         return ConversationWire.encode(ConversationWire.stable(persisted(id, value)))
     }
 
@@ -401,7 +402,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         var result = store.read(original)
         for id in saved {
             let incoming = store.read(id)
-            guard !store.damaged.contains(id) else { throw ChatProblem("사본의 대화 파일을 읽지 못했어요.") }
+            guard !store.damaged.contains(id) else { throw ChatProblem(.cht011) }
             result.merge(incoming, from: id)
         }
         try store.write(original, result)
@@ -414,7 +415,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         return true
     }
 
-    public init(directory: URL? = nil, defaults: UserDefaults = .standard, filesDirectory: URL? = nil) {
+    public init(directory: URL? = nil, defaults: UserDefaults = TestMode.defaults, filesDirectory: URL? = nil) {
         self.selectionDefaults = defaults
         self.filesDirectory = filesDirectory ?? directory?.appending(path: "AI Files") ??
             FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "kr.penlens.mac/AI Files")
@@ -518,7 +519,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         do {
             let data = try Data(contentsOf: url)
             var value = try JSONDecoder().decode(ChatSpace.self, from: data)
-            guard Set(value.conversations.map(\.id)).count == value.conversations.count else { throw ChatProblem("대화 파일을 읽지 못했어요.") }
+            guard Set(value.conversations.map(\.id)).count == value.conversations.count else { throw ChatProblem(.cht010) }
             if value.conversations.isEmpty { value.conversations = ChatSpace.empty.conversations }
             if let selected = selectionDefaults.string(forKey: selectionKey + "/" + space),
                value.conversations.contains(where: { $0.id == selected }) { value.active = selected }
@@ -597,7 +598,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         guard read(space).conversations.contains(where: { $0.id == thread && $0.openaiConversation != nil }) else { return }
         try update(thread, in: space) { $0.openaiMaterial = digest }
     }
-    private static let driveOnlyProblem = ChatProblem("대화가 있는 노트를 이 맥으로 받은 뒤 다시 시도해 주세요.", code: "chat_owner_drive_only")
+    private static let driveOnlyProblem = ChatProblem(.cht012, code: "chat_owner_drive_only")
     private func requireLocalOwner(_ space: String) throws {
         if let library, NoteFiles.lock.withLock({ library.meta(id: space)?["driveOnly"] as? Bool == true }) {
             throw Self.driveOnlyProblem
@@ -622,7 +623,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     public func select(_ id: String, in scope: String) throws {
         let space = Self.normalizedSpace(scope)
         var value = read(space)
-        guard value.conversations.contains(where: { $0.id == id }) else { throw ChatProblem("대화를 찾지 못했어요.") }
+        guard value.conversations.contains(where: { $0.id == id }) else { throw ChatProblem(.cht013) }
         if value.active != id {
             value.active = id
             spaces[Self.normalizedSpace(space)] = persisted(space, value)
@@ -674,7 +675,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         }
         try flushCheckpoints()
         do { if FileManager.default.fileExists(atPath: file(space).path) { try FileManager.default.removeItem(at: file(space)) } }
-        catch { throw ChatProblem("대화를 지우지 못했어요.") }
+        catch { throw ChatProblem(.cht014) }
         for note in Array(heldTutor.keys) { heldTutor[note]?.removeAll { $0.space == space } }
         spaces.removeValue(forKey: Self.normalizedSpace(space)); damaged.remove(space); invalidateRecords(in: space)
         try removeFiles(value.conversations.flatMap(\.turns).flatMap { $0.files ?? [] }, in: space)
@@ -682,7 +683,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     }
     @discardableResult public func addMemory(_ text: String, in space: String) throws -> String {
         var value = read(space)
-        guard !text.chatBlank else { throw ChatProblem("메모를 써 주세요.") }
+        guard !text.chatBlank else { throw ChatProblem(.cht015) }
         let id = UUID().uuidString
         value.memories.append(ChatMemory(id: id, text: text.trimmingCharacters(in: .whitespacesAndNewlines), included: false, order: Int64(Date().timeIntervalSince1970 * 1000)))
         try write(space, value); return id
@@ -696,7 +697,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         try write(space, value)
     }
     public func editMemory(_ id: String, in space: String, text: String) throws {
-        guard !text.chatBlank else { throw ChatProblem("메모를 써 주세요.") }
+        guard !text.chatBlank else { throw ChatProblem(.cht015) }
         var value = read(space)
         if let index = value.memories.firstIndex(where: { $0.id == id }) {
             value.memories[index].text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -706,7 +707,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     public func append(_ turn: ChatTurn, to id: String, in scope: String, holdFor noteID: String? = nil) throws {
         let space = Self.normalizedSpace(scope)
         if let noteID {
-            guard let chat = read(space).conversations.first(where: { $0.id == id }) else { throw ChatProblem("대화를 찾지 못했어요.") }
+            guard let chat = read(space).conversations.first(where: { $0.id == id }) else { throw ChatProblem(.cht013) }
             var kept = Self.kept(turn)
             if kept.id == nil { kept.id = UUID().uuidString }
             kept.order = max(kept.order ?? Int64(Date().timeIntervalSince1970 * 1000), (chat.turns.compactMap(\.order).max() ?? 0) + 1)
@@ -742,7 +743,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
         else { spaces[Self.normalizedSpace(space)] = persisted(space, value); invalidateRecords(in: space) }
     }
     func checkpoint(_ space: String) throws {
-        guard !damaged.contains(space) else { throw ChatProblem("대화 파일을 읽지 못했어요.") }
+        guard !damaged.contains(space) else { throw ChatProblem(.cht010) }
         writer.checkpoint(persisted(space, read(space)), to: file(space))
     }
     func flushCheckpoints() throws { try writer.flush() }
@@ -760,7 +761,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
     }
     private func update(_ id: String, in space: String, change: (inout ChatConversation) -> Void) throws {
         var value = read(space)
-        guard let index = value.conversations.firstIndex(where: { $0.id == id }) else { throw ChatProblem("대화를 찾지 못했어요.") }
+        guard let index = value.conversations.firstIndex(where: { $0.id == id }) else { throw ChatProblem(.cht013) }
         change(&value.conversations[index]); try write(space, value)
     }
     private func file(_ space: String) -> URL {
@@ -771,12 +772,12 @@ public struct ChatSpace: Codable, Sendable, Equatable {
                        staged: [ChatPreparedAttachments.Staged] = [], removing: [ChatTurnFile] = []) throws {
         let space = Self.normalizedSpace(scope)
         var value = persisted(space, input)
-        guard !damaged.contains(space) else { throw ChatProblem("대화 파일을 읽지 못했어요. 원본을 확인해 주세요.") }
+        guard !damaged.contains(space) else { throw ChatProblem(.cht016) }
         do {
             if publish, let library, Catalog.isNoteId(space) {
                 try NoteFiles.lock.withLock {
                     guard let note = library.note(id: space) else {
-                        if !staged.isEmpty { throw ChatProblem("노트를 찾지 못했어요.") }
+                        if !staged.isEmpty { throw ChatProblem(.cht017) }
                         return
                     }
                     guard !note.driveOnly else { throw Self.driveOnlyProblem }
@@ -805,7 +806,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
                     }
                     if installed != bytes || !staged.isEmpty {
                         guard !staged.contains(where: { item in attachments.rows.contains { $0.name == item.descriptor.file } })
-                        else { throw ChatProblem("같은 이름의 첨부가 이미 있어요.") }
+                        else { throw ChatProblem(.cht018) }
                         try changeFiles(in: note) {
                             if let first = staged.first {
                                 let history = first.url.deletingLastPathComponent().appending(path: ConversationWire.name)
@@ -839,7 +840,7 @@ public struct ChatSpace: Codable, Sendable, Equatable {
             if published { try writer.commit(value, to: file(space)) }
             selectionDefaults.set(value.active, forKey: selectionKey + "/" + space)
         } catch let problem as ChatProblem { throw problem }
-        catch { throw ChatProblem("대화를 저장하지 못했어요.") }
+        catch { throw ChatProblem(.cht019) }
     }
     private func forget(_ turns: [ChatTurn]) { onForget?(turns.map(\.chain).filter { !$0.isEmpty }) }
 }

@@ -85,7 +85,7 @@ struct UpdateHTTP: Sendable {
     func download(_ url: URL, to file: URL, size: Int64, sha256: String,
                   progress: @escaping @Sendable (Double) -> Void) async throws {
         guard size > 0, size <= UpdateLimits.mac else { throw UpdateLimits.bad() }
-        guard FileManager.default.createFile(atPath: file.path, contents: nil) else { throw AppUpdateError("업데이트를 저장할 수 없어요.") }
+        guard FileManager.default.createFile(atPath: file.path, contents: nil) else { throw AppUpdateError(.upd017) }
         do {
             let output = try FileHandle(forWritingTo: file); defer { try? output.close() }
             var hash = SHA256(), count: Int64 = 0
@@ -95,10 +95,10 @@ struct UpdateHTTP: Sendable {
                 progress(Double(count) / Double(size))
             }
             guard count == size, hash.finalize().map({ String(format: "%02x", $0) }).joined() == sha256 else {
-                throw AppUpdateError("업데이트 파일의 크기나 SHA-256이 맞지 않아요.")
+                throw AppUpdateError(.upd018)
             }
         } catch {
-            try? FileManager.default.removeItem(at: file)
+            ErrorLog.attempt("update.download") { try FileManager.default.removeItem(at: file) }
             throw error
         }
     }
@@ -114,13 +114,13 @@ struct UpdateHTTP: Sendable {
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else { throw UpdateLimits.bad() }
         guard http.statusCode == 200 else { throw Failure.status(http.statusCode) }
-        guard response.expectedContentLength <= limit else { throw AppUpdateError("업데이트 파일이 허용 크기를 넘었어요.") }
+        guard response.expectedContentLength <= limit else { throw AppUpdateError(.upd019) }
         var chunk = Data(); chunk.reserveCapacity(64 * 1024)
         var total: Int64 = 0
         for try await byte in bytes {
             try Task.checkCancellation()
             total += 1
-            guard total <= limit else { throw AppUpdateError("업데이트 파일이 허용 크기를 넘었어요.") }
+            guard total <= limit else { throw AppUpdateError(.upd019) }
             chunk.append(byte)
             if chunk.count == 64 * 1024 { try consume(chunk); chunk.removeAll(keepingCapacity: true) }
         }

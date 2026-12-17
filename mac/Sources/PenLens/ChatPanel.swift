@@ -5,25 +5,43 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor @Observable
+final class ChatRunModel {
+    var busy = false
+    var status: String?
+    var compacting = false
+    @ObservationIgnored var task: Task<Void, Never>?
+}
+
+@MainActor @Observable
 final class ChatPanelModel {
     let space: String
     let thread: String
+    let run: ChatRunModel
     var open = false
-    var provider: String? { didSet { UserDefaults.standard.set(provider, forKey: "ai-panel-provider") } }
-    var shareScreen: Bool { didSet { UserDefaults.standard.set(shareScreen, forKey: "ai-share-screen") } }
-    var shareNote: Bool { didSet { UserDefaults.standard.set(shareNote, forKey: "ai-share-note") } }
-    var sharePdf: Bool { didSet { UserDefaults.standard.set(sharePdf, forKey: "ai-share-pdf") } }
+    var provider: String? { didSet { TestMode.defaults.set(provider, forKey: "ai-panel-provider") } }
+    var shareScreen: Bool { didSet { TestMode.defaults.set(shareScreen, forKey: "ai-share-screen") } }
+    var shareNote: Bool { didSet { TestMode.defaults.set(shareNote, forKey: "ai-share-note") } }
+    var sharePdf: Bool { didSet { TestMode.defaults.set(sharePdf, forKey: "ai-share-pdf") } }
+    var scope: BrimScope {
+        didSet {
+            if let saved = scope.saved { TestMode.defaults.set(saved, forKey: BrimScope.key) }
+            if let pdf = scope.sharePdf, pdf != sharePdf { sharePdf = pdf }
+        }
+    }
+    var payloadMore = false
+    var notice: String?
+    var heldFailure: AIModel.HeldAsk?
     var visualReference: AIImage?
+    var referenceNote: String?
     var references = true
     var web = false
     var draft = ""
-    var busy = false
     var asking = false
-    var status: String?
     var failure: String?
     var focusTick = 0
     var pendingAsk: String?
     var quote: String?
+    var quoteNote: String?
     var suggested: [String] = []
     var suggestKey: String?
     var suggesting = false
@@ -36,43 +54,49 @@ final class ChatPanelModel {
     var sourcePage: SourcePage?
     var reply: ChatTurn?
     var attachments: [ChatAttachment] = []
-    var compacting = false
-    @ObservationIgnored var task: Task<Void, Never>?
 
-    init(space: String, thread: String) {
+    var busy: Bool { get { run.busy } set { run.busy = newValue } }
+    var status: String? { get { run.status } set { run.status = newValue } }
+    var compacting: Bool { get { run.compacting } set { run.compacting = newValue } }
+    var task: Task<Void, Never>? { get { run.task } set { run.task = newValue } }
+
+    var unsent: Bool {
+        !draft.isEmpty || quote != nil || !attachments.isEmpty || visualReference != nil || pendingAsk != nil || failure != nil || heldFailure != nil
+    }
+
+    init(space: String, thread: String, run: ChatRunModel) {
+        self.run = run
         self.space = space
         self.thread = thread
-        let d = UserDefaults.standard
+        let d = TestMode.defaults
         provider = d.string(forKey: "ai-panel-provider")
         shareScreen = d.object(forKey: "ai-share-screen") as? Bool ?? true
         shareNote = d.object(forKey: "ai-share-note") as? Bool ?? true
-        sharePdf = d.object(forKey: "ai-share-pdf") as? Bool ?? true
+        let start = BrimScope.start(saved: d.string(forKey: BrimScope.key), sharePdf: d.object(forKey: "ai-share-pdf") as? Bool ?? true)
+        sharePdf = start.sharePdf
+        scope = start.scope
     }
 
-    deinit { task?.cancel() }
-
-    struct Quick { let id: String, label: String, about: String, sentence: String, prompt: String }
+    struct Quick { let id: String, label: String, about: String, prompt: String }
     static var quick: [Quick] {
-        let keys = ["chat.quick.summary", "chat.quick.translate", "chat.quick.explain", "chat.quick.concepts",
-                    "chat.quick.solve", "chat.quick.proofread", "chat.quick.quiz"]
         let words: [String: (String, String)] = [
-            "요약": ("제목 한 줄과 핵심 3~6개", "이 내용을 짧게 요약해 줘"),
-            "번역": ("한국어와 영어 사이로 자연스럽게", "이 내용을 한국어로 옮겨 줘"),
-            "쉽게 설명": ("처음 배우는 눈높이로", "처음 배우는 사람에게 하듯 쉽게 풀어 줘"),
-            "핵심 정리": ("시험에 나올 개념과 식을 표로", "시험에 나올 핵심 개념과 식을 표로 정리해 줘"),
-            "문제 풀이": ("단계별 근거와 답", "이 문제를 단계별로 풀어 줘"),
-            "교정": ("맞춤법과 문장 다듬기", "맞춤법과 문장을 고쳐 줘"),
-            "퀴즈": ("확인 문제 5개와 해설", "이 내용으로 확인 문제 5개를 만들어 줘"),
+            "요약": ("짧게 요약", "제목 한 줄과 핵심 3~6개"),
+            "번역": ("한국어로 옮기기", "한국어와 영어 사이로 자연스럽게"),
+            "쉽게 설명": ("쉽게 풀어 설명", "처음 배우는 눈높이로"),
+            "핵심 정리": ("핵심 개념 표로 정리", "시험에 나올 개념과 식을 표로"),
+            "문제 풀이": ("단계별 풀이", "단계별 근거와 답"),
+            "교정": ("맞춤법 고치기", "맞춤법과 문장 다듬기"),
+            "퀴즈": ("확인 문제 5개", "확인 문제 5개와 해설"),
         ]
-        return zip(keys, ChatContext.quickPrompts).map { key, q in
-            let (about, sentence) = words[q.label] ?? ("", q.label)
-            return Quick(id: q.label, label: uiText(key), about: about.isEmpty ? "" : uiText(about), sentence: uiText(sentence), prompt: q.prompt)
+        return ChatContext.quickPrompts.map { q in
+            let (label, about) = words[q.label] ?? (q.label, "")
+            return Quick(id: q.label, label: uiText(label), about: about.isEmpty ? "" : uiText(about), prompt: q.prompt)
         }
     }
-    static let suggested = ["요약", "쉽게 설명", "핵심 정리", "퀴즈"]
+    static let startOrder = ["요약", "쉽게 설명", "핵심 정리", "퀴즈", "번역", "문제 풀이", "교정"]
 
     static func wordingKey(_ id: String) -> String { "quick-prompt." + id }
-    static func prompt(of q: Quick) -> String { UserDefaults.standard.string(forKey: wordingKey(q.id)) ?? q.prompt }
+    static func prompt(of q: Quick) -> String { TestMode.defaults.string(forKey: wordingKey(q.id)) ?? q.prompt }
 }
 
 private enum PanelCard: Equatable { case context, quick, models, usage, cost }
@@ -87,12 +111,12 @@ struct ChatPanel: View {
     @Bindable var chat: ChatPanelModel
     @Binding var panelOnLeft: Bool
     let openRecordNote: (LocalNote) -> Void
-    let pin: (_ title: String, _ body: String) -> Int?
+    let insertAnswer: (_ turnID: String?, _ body: String, _ slot: Int?) -> Int?
     let close: () -> Void
     @Environment(Overlays.self) private var overlays
     @Environment(AIModel.self) private var ai
     @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.panelWindow) private var panelWindow
     @State private var card: PanelCard?
     @State private var heldQuick: String?
     @State private var wordingTick = 0
@@ -112,6 +136,7 @@ struct ChatPanel: View {
     @State private var againTurn: String?
     @State private var panelHeight: CGFloat = 0
     @State private var panelWidth: CGFloat = 0
+    @State private var pageThumb: CGImage?
 
     var body: some View {
         ZStack {
@@ -120,7 +145,7 @@ struct ChatPanel: View {
                 Rectangle().fill(Pal.border).frame(height: 1)
                 messages
                 Rectangle().fill(Pal.border).frame(height: 1)
-                if showsSuggestions { suggestStrip }
+                if showsSuggestions && !isEmpty { suggestStrip }
                 foot
             }
             .opacity(drawer == nil ? 1 : 0)
@@ -134,10 +159,11 @@ struct ChatPanel: View {
                                newChat()
                            },
                            openRecordNote: openRecordNote, close: closeDrawer)
+                .escCloses("brim-drawer") { closeDrawer() }
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .background(Pal.paper)
+        .background(Pal.bg)
         .clipped()
         .overlay { cardLayer }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { panelHeight = $0.height; panelWidth = $0.width }
@@ -150,6 +176,14 @@ struct ChatPanel: View {
             chat.pendingAsk = nil
             ask(question)
         }
+        .onChange(of: chat.notice, initial: true) { _, notice in
+            guard let notice else { return }
+            chat.notice = nil
+            overlays.notify(notice)
+        }
+        .task(id: "\(position)|\(isEmpty)") {
+            pageThumb = isEmpty ? capture.page(position, longest: 240) : nil
+        }
         .task(id: suggestTrigger) { await suggestSoon() }
     }
 
@@ -157,43 +191,58 @@ struct ChatPanel: View {
         ai.conversations.records(in: chat.space).first { $0.id == chat.thread }
     }
 
+    private var isEmpty: Bool { (conversation?.turns ?? []).isEmpty }
+
     private var head: some View {
         let title = conversation?.interfaceTitle ?? uiText("chat.new_title")
-        let sum = ChatTotals(conversation?.turns ?? [])
-        return HStack(spacing: 0) {
+        return HStack(spacing: 4) {
             Button { openDrawer(.conversations) } label: {
-                Text(title).font(.pen(14, true)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.tail)
-                    .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 34, maxHeight: 34, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Text(uiText("브림")).font(.pen(13, true)).foregroundStyle(Pal.brim)
+                    Text(title).font(.pen(12)).foregroundStyle(Pal.muted).lineLimit(1).truncationMode(.tail)
+                    Icon(name: "ic_chevron_down", size: 16, tint: Pal.muted)
+                }
+                .padding(.horizontal, 11).frame(height: 30)
+                .contentShape(Capsule())
             }
-            .buttonStyle(PressStyle(radius: 8))
+            .buttonStyle(PressStyle(radius: 15))
             .help(uiText("대화 바꾸기"))
             .accessibilityLabel(uiText("대화: %@. 눌러서 바꾸기", title))
-            .padding(.trailing, 2)
-            usageMark("ic_gauge", .usage, help: UsageWords.contextWords(sum, window: contextWindow), spoken: uiText("맥락 보기"))
-            usageMark("ic_dollar_sign", .cost, help: UsageWords.costWords(sum), spoken: uiText("비용 보기"))
-            IconButton(icon: "ic_plus", help: uiText("chat.new_title"), tint: Pal.muted, box: 34, size: 20) { newChat() }
-            IconButton(icon: "ic_history", help: uiText("대화 목록과 메모"), tint: Pal.muted, box: 34, size: 20) {
-                openDrawer(.conversations)
-            }
-            let sideLabel = panelOnLeft ? uiText("chat.move_ai_panel_right") : uiText("chat.move_ai_panel_left")
-            Button { panelOnLeft.toggle() } label: {
-                Image(systemName: panelOnLeft ? "sidebar.right" : "sidebar.left")
-                    .font(.system(size: 14)).foregroundStyle(Pal.muted)
-                    .frame(width: 34, height: 34).contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle(radius: 8))
-            .help(sideLabel).accessibilityLabel(sideLabel)
-            IconButton(icon: "ic_x", help: uiText("chat.close"), tint: Pal.muted, box: 34, size: 20, action: close)
+            Spacer(minLength: 4)
+            IconButton(icon: "ic_history", help: uiText("지난 대화"), tint: Pal.muted, box: 36, size: 16) { openDrawer(.conversations) }
+            IconButton(icon: "ic_message_circle_plus", help: uiText("chat.new_title"), tint: Pal.muted, box: 36, size: 16) { newChat() }
+            BrimMenuButton(icon: "ic_ellipsis", help: uiText("editor.more"), menu: headMenu)
+            IconButton(icon: "ic_x", help: uiText("chat.close"), tint: Pal.muted, box: 36, size: 16, action: close)
         }
-        .padding(.horizontal, 6)
-        .frame(height: 46)
+        .padding(.leading, 6).padding(.trailing, 8)
+        .frame(height: 53)
     }
 
-    private func usageMark(_ icon: String, _ which: PanelCard, help: String, spoken: String) -> some View {
-        IconButton(icon: icon, help: help, selected: card == which, tint: Pal.muted, box: 34, size: 18, spoken: spoken) {
-            if card == which { dismissCard() } else { openCard(which) }
-        }
+    private func headMenu(_ frame: CGRect) -> MenuSpec {
+        let turns = conversation?.turns ?? []
+        let sum = ChatTotals(turns)
+        let answered = turns.contains { !$0.answer.isEmpty && ($0.status == nil || $0.status == .complete) }
+        let side = panelOnLeft ? uiText("chat.move_ai_panel_right") : uiText("chat.move_ai_panel_left")
+        return MenuSpec(anchor: frame, groups: [
+            [MenuEntry(label: UsageWords.contextWords(sum, window: contextWindow), icon: "ic_gauge", more: true) { openCard(.usage) },
+             MenuEntry(label: sum.hasBilled || sum.hasPlan ? uiText("이 대화 비용: %@", UsageWords.costWords(sum)) : uiText("이 대화 비용"),
+                       icon: "ic_dollar_sign", more: true) { openCard(.cost) },
+             MenuEntry(label: uiText("요약해서 새 대화로"), icon: "ic_brim", enabled: answered && !chat.busy && !chat.compacting) { compactConversation() }],
+            [MenuEntry(label: uiText("대화 메모"), icon: "ic_sticky_note") { openDrawer(.memos) },
+             MenuEntry(label: uiText("chat.export"), icon: "ic_share", enabled: !turns.isEmpty, more: true) { overlays.show(exportMenu(frame)) },
+             MenuEntry(label: side, icon: panelOnLeft ? "ic_arrow_right" : "ic_arrow_left") { panelOnLeft.toggle() },
+             MenuEntry(label: uiText("브림 설정"), icon: "ic_settings") { overlays.openSettings(.ai) }],
+        ], width: 300)
+    }
+
+    private func exportMenu(_ frame: CGRect) -> MenuSpec {
+        let session = ai.conversations.sessions(model.notes.filter { $0.id == chat.space }, includingEmptyIn: chat.space)
+            .first { $0.chat.id == chat.thread }
+        return MenuSpec(anchor: frame, groups: [ChatExportFormat.allCases.map { format in
+            MenuEntry(label: format.label, enabled: session != nil) {
+                if let session { ChatExporter.export(session, as: format, ai: ai, overlays: overlays) }
+            }
+        }], width: 300)
     }
 
     private var contextWindow: Int? { chat.provider.flatMap { ai.ready($0) ? ai.contextWindow($0) : nil } }
@@ -261,7 +310,13 @@ struct ChatPanel: View {
                                     .padding(.top, 4).padding(.bottom, (turn.files ?? []).isEmpty ? 8 : 6)
                                 if let files = turn.files, !files.isEmpty { turnFiles(files).padding(.bottom, 8) }
                             }
+                            if pending && turn.answer.isEmpty {
+                                BrimWaiting(status: chat.status ?? uiText("chat.waiting"),
+                                            stop: chat.busy && index == all.count - 1 ? { chat.task?.cancel() } : nil)
+                                    .padding(.top, 8).padding(.bottom, 12)
+                            }
                             if !turn.answer.isEmpty {
+                                BrimAnswerHead(basis: basisWords(turn)).padding(.top, 10).padding(.bottom, 6)
                                 if pending {
                                     Text(turn.answer).font(.pen(14)).foregroundStyle(Pal.ink).textSelection(.enabled)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -273,7 +328,9 @@ struct ChatPanel: View {
                                 }
                             }
                             if pending {
-                                Text(chat.status ?? uiText("chat.waiting")).font(.pen(13)).foregroundStyle(Pal.muted).frame(height: 28)
+                                if !turn.answer.isEmpty {
+                                    Text(chat.status ?? uiText("chat.waiting")).font(.pen(13)).foregroundStyle(Pal.muted).frame(height: 28)
+                                }
                             } else if let usage = turn.usage {
                                 let words = UsageWords.line(usage)
                                 Text(words).font(.pen(11.5)).foregroundStyle(Pal.quiet).textSelection(.enabled)
@@ -281,10 +338,8 @@ struct ChatPanel: View {
                                     .accessibilityLabel(uiText("이 답의 사용량: %@", words))
                             }
                             if let error = turn.error, !error.isEmpty {
-                                Text(uiMessage(error)).font(.pen(13)).foregroundStyle(Pal.danger)
-                                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.bottom, 4)
-                            }
-                            if turn.answer.isEmpty && turn.status == nil {
+                                failureBox(turn, error: error, last: index == all.count - 1).padding(.top, 6).padding(.bottom, 10)
+                            } else if turn.answer.isEmpty && turn.status == nil {
                                 Text(uiText("chat.no_saved_answer")).font(.pen(12)).foregroundStyle(Pal.quiet).padding(.bottom, 4)
                             }
                             if !pending {
@@ -298,10 +353,12 @@ struct ChatPanel: View {
                         }
                     }
                     if let failure = chat.failure {
-                        Text(failure).font(.pen(13)).foregroundStyle(Pal.danger)
-                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).padding(.top, 6)
+                        BrimFailure(reason: failure, note: chat.heldFailure == nil ? nil : uiText("다시 시도하면 처음 보낸 그림과 글, 파일을 그대로 다시 보내요."),
+                                    retry: chat.heldFailure.map { held in { retry(held) } },
+                                    signIn: needsSignIn ? { overlays.openSettings(.ai) } : nil)
+                            .padding(.top, 6)
                     }
-                    if empty { emptyState }
+                    if empty { startScreen }
                     Color.clear.frame(height: 1).id("end")
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("answers")).maxY } action: { endY = $0 }
                 }
@@ -399,68 +456,141 @@ struct ChatPanel: View {
                 if let quote = parts.quote { QuotedPassage(text: quote) }
                 QuotableText(text: parts.question, bold: pending, color: pending ? Pal.accent : Pal.ink) { quote($0) }
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Pal.active))
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Pal.active))
         }
     }
 
-    private var goesAlong: [String] {
-        let picked = ai.memos(chat.space).filter(\.included).count
-        var parts: [String] = []
-        let pictures = chat.attachments.filter { $0.kind == .picture }.count
-        if pictures > 0 { parts.append(uiText("사진 %@장", "\(pictures)")) }
-        parts += chat.attachments.filter { $0.kind != .picture }.map(\.name)
-        if let reference = chat.visualReference { parts.append(reference.label) }
-        else if chat.shareScreen { parts.append(uiText("chat.ctx_screen")) }
-        if chat.shareNote { parts.append(uiText("chat.this_note_page", "\(position + 1)")) }
-        if chat.provider != ai.compatible && chat.sharePdf { parts.append(uiText("chat.ctx_pdf")) }
-        if chat.references && picked > 0 { parts.append(uiText("메모 %@", "\(picked)")) }
-        return parts
+    private func planInput(for p: String?) -> BrimPlan.Input {
+        let memos = chat.references ? ai.memos(chat.space).filter(\.included).count : 0
+        let history = chat.references && !ai.conversations.read(chat.space).history(for: chat.thread, replyTo: chat.reply?.id).isEmpty
+        let picked = capture.selectedPage()
+        let page = chat.scope == .selection ? picked ?? position + 1 : position + 1
+        return BrimPlan.Input(scope: chat.scope, shareScreen: chat.shareScreen, shareNote: chat.shareNote, page: page,
+                              visible: capture.visiblePositions().map { $0 + 1 }, hasSelection: picked != nil,
+                              reference: reference?.label, pdfReceivable: p != ai.compatible,
+                              pageCount: content?.pageCount ?? note.pages, attachments: chat.attachments.count, memos: memos, history: history)
     }
 
-    private var emptyState: some View {
-        let along = goesAlong
+    private func plan(for p: String?) -> BrimPlan { BrimPlan.make(planInput(for: p)) }
+
+    private var reference: AIImage? { BrimCarry.shown(from: chat.referenceNote, in: note.id) ? chat.visualReference : nil }
+
+    private var quoted: String? { BrimCarry.shown(from: chat.quoteNote, in: note.id) ? chat.quote : nil }
+
+    private func againPlan(_ turn: ChatTurn, for p: String) -> BrimAgain {
+        var input = planInput(for: p)
+        let source = turn.sourceNoteID ?? chat.space
+        input.pdfReceivable = input.pdfReceivable && source == note.id
+        input.history = chat.references && !ai.conversations.read(chat.space)
+            .history(for: chat.thread, replyTo: turn.replyTo, revisionOf: turn.id).isEmpty
+        return BrimAgain.make(input, original: turn.context)
+    }
+
+    private func suggestPlanInput() -> BrimPlan.Input {
+        var input = planInput(for: chat.provider)
+        input.pdfReceivable = false
+        input.attachments = 0; input.memos = 0; input.history = false
+        if !chat.shareScreen { input.reference = nil }
+        return input
+    }
+
+    private struct Outgoing { let plan: BrimPlan; let image: AIImage?; let text: String? }
+
+    private func outgoing(_ start: BrimPlan.Input, quiet: Bool = false) -> Outgoing {
+        var input = start
+        var plan = BrimPlan.make(input)
+        var drawn = plan.picture.flatMap { picture($0) }
+        if case .selection? = plan.picture, drawn == nil {
+            input.hasSelection = false
+            input.page = position + 1
+            plan = BrimPlan.make(input)
+            drawn = plan.picture.flatMap { picture($0) }
+        }
+        if plan.picture != nil, drawn == nil {
+            if !quiet { overlays.notify(uiText("chat.cannot_capture_the_screen_only_text_will_be_sent")) }
+            input.shareScreen = false
+            input.reference = nil
+            plan = BrimPlan.make(input)
+        }
+        var image: AIImage?
+        if let kind = plan.picture, let drawn { image = AIImage(image: drawn, label: BrimPlan.label(kind)) }
+        return Outgoing(plan: plan, image: image, text: plan.text.map(noteText))
+    }
+
+    private func picture(_ picture: BrimPlan.Picture, longest: CGFloat = 2048) -> CGImage? {
+        switch picture {
+        case .page(let n): capture.page(n - 1, longest: longest)
+        case .selection: capture.selection?()
+        case .screen: capture.snapshot(longest: longest)
+        case .reference: reference?.image
+        }
+    }
+
+    private func noteText(_ text: BrimPlan.Text) -> String {
+        switch text {
+        case .page(let n): describeNote([n])
+        case .nameAndPage(let n): BrimPlan.nameAndPage(title: note.name, page: n)
+        case .screen(let pages): describeNote(pages)
+        }
+    }
+
+    private func basisWords(_ turn: ChatTurn) -> String? {
+        guard let id = turn.id else { return nil }
+        if let basis = ai.sentBasis[id] { return BrimWords.basis(basis) }
+        guard turn.revisionOf == nil else { return nil }
+        return BrimBasis.parse(context: turn.context).map(BrimWords.basis)
+    }
+
+    private var startScreen: some View {
+        let plan = plan(for: chat.provider)
         let others = ai.conversations.records(in: note.id).filter { !$0.turns.isEmpty && $0.id != chat.thread }.count
+        let connected = ai.providers.contains(where: ai.ready)
+        let quick = ChatPanelModel.quick
+        let asks = ChatPanelModel.startOrder.compactMap { id in quick.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 0) {
-            (Text(note.name).font(.pen(17, true)).foregroundColor(Pal.ink)
-                + Text("  " + uiText("chat.page", "\(position + 1)")).font(.pen(14)).foregroundColor(Pal.muted))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 14)
-            Text(along.isEmpty ? uiText("지금은 질문만 가요. 함께 보낼 것은 입력칸 맨 위 줄에서 골라요.")
-                 : uiText("질문과 함께 가는 것: %@. 입력칸 맨 위 줄을 눌러 바꿀 수 있어요.", along.joined(separator: ", ")))
-                .font(.pen(13)).foregroundStyle(Pal.muted).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-            let quick = ChatPanelModel.quick
-            let asks = ChatPanelModel.suggested.compactMap { id in quick.first { $0.id == id } }
-            VStack(spacing: 0) {
-                ForEach(Array(asks.enumerated()), id: \.offset) { index, q in
-                    if index > 0 { Rectangle().fill(Pal.border).frame(height: 1).padding(.leading, 14) }
-                    HStack(spacing: 0) {
-                        Button { if heldQuick == q.id { heldQuick = nil } else { sendQuick(q) } } label: {
-                            HStack(spacing: 10) {
-                                Text(ownWording(q) ?? q.sentence).font(.pen(13.5)).foregroundStyle(Pal.ink)
-                                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                Text(q.label).font(.pen(12)).foregroundStyle(Pal.quiet).lineLimit(1)
-                            }
-                            .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 10)
-                            .frame(minHeight: 46).contentShape(Rectangle())
-                        }
-                        .buttonStyle(RowStyle(radius: 0))
-                        .modifier(HoldToEdit(held: $heldQuick, id: q.id) { editPrompt(q) })
-                        .accessibilityLabel("\(ownWording(q) ?? q.sentence), \(q.label)")
-                        IconButton(icon: "ic_pencil", help: uiText("%@ 문구를 입력칸에 넣기", q.label), tint: Pal.muted, box: 32, size: 16) {
-                            prepare(ChatPanelModel.prompt(of: q))
-                        }
-                        .padding(.trailing, 6)
-                    }
+            BrimPageCard(picture: pageThumb, name: note.name,
+                         pages: BrimWords.pages(capture.visiblePositions().map { $0 + 1 }, at: position + 1),
+                         scope: uiText("함께 보낼 내용: %@", BrimWords.summary(plan))) { openCard(.context) }
+                .padding(.top, 8)
+            if !connected {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(uiText("브림을 쓰려면 AI 서비스를 먼저 연결해 주세요.")).font(.pen(13)).foregroundStyle(Pal.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ActionButton(label: uiText("연결하기"), kind: .primary) { overlays.openSettings(.ai) }
                 }
+                .padding(.top, 14)
             }
-            .background(Pal.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Pal.border, lineWidth: 1))
-            .padding(.top, 18)
+            if ai.suggestOn && (chat.suggesting || !chat.suggested.isEmpty || chat.suggestFailure != nil) {
+                startSuggestions.padding(.top, 28)
+            }
+            Text(uiText("내 질문")).font(.pen(14, true)).foregroundStyle(Pal.ink).padding(.top, 28)
+            FlowRows(spacing: 5, lineSpacing: 6) {
+                ForEach(asks, id: \.id) { q in
+                    BrimPill(label: q.label) { if heldQuick == q.id { heldQuick = nil } else { sendQuick(q) } }
+                        .modifier(HoldToEdit(held: $heldQuick, id: q.id, prepare: { prepare(ChatPanelModel.prompt(of: q)) }) { editPrompt(q) })
+                        .help(ownWording(q) ?? q.about)
+                        .accessibilityLabel(q.label)
+                        .accessibilityHint(ownWording(q) ?? q.about)
+                }
+                Button { askKeepingDraft(BrimCards.request) } label: {
+                    Text(uiText("카드 만들기")).font(.pen(13, true)).foregroundStyle(Pal.brim)
+                        .padding(.horizontal, 14).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Pal.active))
+                        .contentShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(PressStyle(radius: 8))
+                .help(uiText("이 쪽으로 복습 카드를 만들어 달라고 물어요. 답 아래 카드 만들기로 노트에 넣어요."))
+                Button { overlays.openSettings(.ai) } label: {
+                    Text(uiText("브림 설정")).font(.pen(13, true)).foregroundStyle(Pal.ink)
+                        .padding(.horizontal, 14).frame(height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(radius: 8))
+            }
+            .padding(.top, 12)
+            Text(uiText("꾹 누르거나 오른쪽 클릭하면 보내는 문구를 고칠 수 있어요."))
+                .font(.pen(12)).foregroundStyle(Pal.quiet).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
             if others > 0 {
                 Button { openDrawer(.conversations) } label: {
                     HStack(spacing: 6) {
@@ -470,9 +600,59 @@ struct ChatPanel: View {
                     .padding(.horizontal, 8).frame(height: 32).contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle(radius: 8))
-                .padding(.top, 10)
+                .padding(.top, 14)
             }
         }
+    }
+
+    private var startSuggestions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text(uiText("필기에서 이어지는 질문")).font(.pen(14, true)).foregroundStyle(Pal.ink)
+                Image(systemName: "info.circle").font(.system(size: 13)).foregroundStyle(Pal.quiet)
+                    .help(suggestHelp).accessibilityLabel(suggestHelp)
+                Spacer(minLength: 6)
+                IconButton(icon: "ic_refresh_cw", help: uiText("추천 다시 받기"), tint: Pal.muted, box: 28, size: 14) { suggestAgain() }
+                    .disabled(chat.suggesting)
+            }
+            if chat.suggesting {
+                Text(uiText("화면을 보고 질문을 고르는 중")).font(.pen(13)).foregroundStyle(Pal.muted)
+            } else if let failure = chat.suggestFailure {
+                Text(uiText("추천 질문을 받지 못했어요: %@", failure)).font(.pen(13)).foregroundStyle(Pal.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(chat.suggested.enumerated()), id: \.offset) { index, question in
+                        if index > 0 { Rectangle().fill(Pal.border.opacity(0.6)).frame(height: 1).padding(.horizontal, 14) }
+                        HStack(alignment: .lastTextBaseline, spacing: 10) {
+                            Text(question).font(.pen(14, true)).foregroundStyle(Pal.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button { prepare(question) } label: {
+                                Text(uiText("질문 쓰기")).font(.pen(12, true)).foregroundStyle(Pal.brim).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(uiText("입력칸에 넣어 고친 뒤 보내요"))
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 12)
+                        .contextMenu {
+                            Button(uiText("바로 묻기")) { askSuggested(question) }
+                            Button(uiText("입력칸에 넣기")) { prepare(question) }
+                        }
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: 10).fill(Pal.askFill))
+            }
+        }
+    }
+
+    private var suggestHelp: String {
+        var parts = [BrimWords.summary(BrimPlan.make(suggestPlanInput()))]
+        if quoted != nil { parts.append(uiText("인용한 글")) }
+        if conversation?.history ?? true, !(conversation?.turns ?? []).isEmpty { parts.append(uiText("최근 질문")) }
+        let receiver = ai.suggestReceiverName(panelProvider: chat.provider) ?? uiText("고른 AI")
+        return uiText("질문 추천이 켜져 있으면 쪽을 넘기거나 답을 받을 때 보내기를 누르지 않아도 보내요. 보내는 것: %1$@. 받는 곳: %2$@. 입력칸 아래 추천 단추로 꺼요.",
+                      parts.joined(separator: ", "), receiver)
     }
 
     private func turnFiles(_ files: [ChatTurnFile]) -> some View {
@@ -487,7 +667,7 @@ struct ChatPanel: View {
             if found == nil { found = await conversations.fileURLs(space: space, files: [file])[file.file] }
             guard let local = found else {
                 overlays.show(DialogSpec(title: file.name, message: uiText("이 첨부는 아직 이 Mac에 없어요. 동기화가 끝나면 열 수 있어요."),
-                                         buttons: [DialogButton(label: uiText("range.close")) {}]))
+                                         buttons: [DialogButton(label: uiText("range.close"), role: .cancel) {}]))
                 return
             }
             func elsewhere() {
@@ -496,10 +676,10 @@ struct ChatPanel: View {
                     let copy = await Task.detached(priority: .userInitiated) { () -> URL? in
                         let manager = FileManager.default
                         let folder = OpenCopies.root.appending(path: file.file, directoryHint: .isDirectory)
-                        try? manager.createDirectory(at: folder, withIntermediateDirectories: true)
+                        ErrorLog.attempt("chat.file.open") { try manager.createDirectory(at: folder, withIntermediateDirectories: true) }
                         let copy = folder.appending(path: file.name.replacingOccurrences(of: "/", with: "-"))
-                        try? manager.removeItem(at: copy)
-                        return (try? manager.copyItem(at: current, to: copy)) != nil ? copy : nil
+                        ErrorLog.attempt("chat.file.open") { try manager.removeItem(at: copy) }
+                        return ErrorLog.attempt("chat.file.open") { try manager.copyItem(at: current, to: copy) } ? copy : nil
                     }.value
                     NSWorkspace.shared.open(copy ?? current)
                 }
@@ -508,21 +688,22 @@ struct ChatPanel: View {
             guard let data = await Task.detached(operation: { try? Data(contentsOf: local) }).value else { return }
             let source = "data:image/jpeg;base64," + data.base64EncodedString()
             overlays.show(DialogSpec(title: file.name, width: 600, content: AnyView(AnswerPicture(source: source).frame(height: 460)),
-                                     buttons: [DialogButton(label: uiText("다른 앱으로 열기"), run: elsewhere), DialogButton(label: uiText("range.close")) {}]))
+                                     buttons: [DialogButton(label: uiText("다른 앱으로 열기"), run: elsewhere), DialogButton(label: uiText("range.close"), role: .cancel) {}]))
         }
     }
 
     private func showPicture(_ source: String, copy: @escaping () -> Void) {
         overlays.show(DialogSpec(title: uiText("chat.image"), width: 600, content: AnyView(AnswerPicture(source: source).frame(height: 460)),
-                                 buttons: [DialogButton(label: uiText("answer.copy_image"), run: copy), DialogButton(label: uiText("range.close")) {}]))
+                                 buttons: [DialogButton(label: uiText("answer.copy_image"), run: copy), DialogButton(label: uiText("range.close"), role: .cancel) {}]))
     }
 
     private var foot: some View {
-        let along = goesAlong
+        let goes = plan(for: chat.provider)
+        let summary = BrimWords.summary(goes)
         let p = chat.provider
         let searchable = p.map { ai.ready($0) && ai.supportsSearch($0) } ?? false
         let ready = !chat.busy && !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return VStack(spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             if let reply = chat.reply {
                 HStack(spacing: 6) {
                     Icon(name: "ic_message_square", size: 14, tint: Pal.accent)
@@ -532,80 +713,84 @@ struct ChatPanel: View {
                     IconButton(icon: "ic_x", help: uiText("c.cancel"), tint: Pal.muted, box: 26, size: 14) { chat.reply = nil }
                 }
                 .padding(.leading, 10).padding(.trailing, 4).frame(height: 30)
-                .background(Pal.active)
-                Rectangle().fill(Pal.border).frame(height: 1)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Pal.active))
+                .padding(.bottom, 6)
             }
-            Button { openCard(.context) } label: {
-                HStack(spacing: 7) {
-                    Icon(name: chat.visualReference == nil ? "ic_layers" : "ic_paperclip", size: 15, tint: Pal.muted)
-                    Text(along.isEmpty ? uiText("첨부 없음, 질문만 보내요") : along.joined(separator: ", "))
-                        .font(.pen(12, !along.isEmpty)).foregroundStyle(along.isEmpty ? Pal.quiet : Pal.ink)
-                        .lineLimit(1).truncationMode(.tail)
-                    Spacer(minLength: 6)
-                    Text(uiText("변경")).font(.pen(12, true)).foregroundStyle(Pal.accent)
+            HStack(spacing: 6) {
+                Text(uiText("함께 보낼 내용: %@", summary)).font(.pen(12, true)).foregroundStyle(Pal.muted)
+                    .lineLimit(1).truncationMode(.tail)
+                    .help(summary)
+                Button { openCard(.context) } label: {
+                    Text(uiText("바꾸기")).font(.pen(13, true)).foregroundStyle(Pal.accent)
+                        .padding(.horizontal, 6).frame(height: 27).contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 30)
-                .background(Pal.bg).contentShape(Rectangle())
+                .buttonStyle(PressStyle(radius: 6))
+                .help(uiText("이번 질문에 보낼 맥락 바꾸기"))
+                .accessibilityLabel(uiText("함께 보낼 내용 바꾸기"))
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
-            .help(uiText("이번 질문에 보낼 맥락 바꾸기"))
-            .accessibilityLabel(uiText("보낼 맥락: %@. 눌러서 바꾸기", along.isEmpty ? uiText("첨부 없음") : along.joined(separator: ", ")))
-            Rectangle().fill(Pal.border).frame(height: 1)
-            if let quote = chat.quote { quoteStrip(quote) }
-            ComposeField(text: $chat.draft, placeholder: uiText("%@쪽 내용에 대해 묻기", "\(position + 1)"), enabled: !chat.busy,
-                         focusTick: chat.focusTick, height: $composeHeight) { submit() }
-                .frame(height: composeHeight)
-                .padding(.top, 4)
-            ViewThatFits(in: .horizontal) {
-                composeBar(labels: true, searchable: searchable, ready: ready)
-                composeBar(labels: false, searchable: searchable, ready: ready)
+            VStack(spacing: 0) {
+                if let quote = quoted { quoteStrip(quote) }
+                ComposeField(text: $chat.draft, placeholder: BrimWords.placeholder(goes), enabled: !chat.busy,
+                             focusTick: chat.focusTick, height: $composeHeight) { submit() }
+                    .frame(height: composeHeight)
+                    .padding(.vertical, 6)
             }
-            .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 8)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Pal.paper))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.border, lineWidth: 1))
+            .padding(.top, 6)
+            composeBar(searchable: searchable, ready: ready).padding(.top, 8)
         }
-        .background(Pal.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 15))
-        .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Pal.border, lineWidth: 1))
-        .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 12)
+        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 10)
+        .background(Pal.bg)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footHeight = $0 }
     }
 
-    private func composeBar(labels: Bool, searchable: Bool, ready: Bool) -> some View {
-        HStack(spacing: 2) {
-            tool(chat.attachments.isEmpty ? "" : "\(chat.attachments.count)", icon: "ic_paperclip", on: !chat.attachments.isEmpty,
+    private func composeBar(searchable: Bool, ready: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            composeRow(searchable: searchable, ready: ready, chipIcon: true, gap: 4, box: 36)
+            composeRow(searchable: searchable, ready: ready, chipIcon: false, gap: 4, box: 36)
+            composeRow(searchable: searchable, ready: ready, chipIcon: false, gap: 0, box: 32)
+        }
+    }
+
+    private func composeRow(searchable: Bool, ready: Bool, chipIcon: Bool, gap: CGFloat, box: CGFloat) -> some View {
+        HStack(spacing: gap) {
+            tool(chat.attachments.isEmpty ? "" : "\(chat.attachments.count)", icon: "ic_paperclip", on: !chat.attachments.isEmpty, box: box,
                  help: uiText("사진이나 파일(PDF, 텍스트)을 이 질문에 붙이기"),
                  spoken: chat.attachments.isEmpty ? uiText("첨부") : uiText("첨부 %@개", "\(chat.attachments.count)")) { pickAttachments() }
-            tool(labels ? uiText("질문") : "", icon: "ic_message_square", on: card == .quick,
+            tool("", icon: "ic_message_square", on: card == .quick, box: box,
                  help: uiText("질문") + ": " + ChatPanelModel.quick.map(\.label).joined(separator: ", "), spoken: uiText("질문")) {
                 if card == .quick { card = nil } else { openCard(.quick) }
             }
-            tool(labels ? uiText("웹") : "", icon: "ic_globe", on: chat.web && searchable, enabled: searchable,
+            tool("", icon: "ic_globe", on: chat.web && searchable, enabled: searchable, box: box,
                  help: searchable ? uiText("답할 때 웹 검색 켜고 끄기") : uiText("이 모델은 웹 검색을 하지 않아요"), spoken: uiText("웹")) {
                 chat.web.toggle()
             }
-            tool(labels ? uiText("추천") : "", icon: "ic_wand_sparkles", on: ai.suggestOn,
+            tool("", icon: "ic_sparkles", on: ai.suggestOn, box: box,
                  help: ai.suggestOn ? uiText("질문 추천 끄기") : uiText("질문 추천 켜기: 쪽을 넘기면 화면을 AI에 보내 물어볼 만한 질문을 띄워요"),
                  spoken: uiText("질문 추천")) { turnSuggest() }
-            Spacer(minLength: 6)
-            modelChip.padding(.trailing, 4)
+            modelChip(icon: chipIcon).padding(.leading, 2).layoutPriority(1)
+            Spacer(minLength: 0)
             if chat.busy {
                 Button { chat.task?.cancel() } label: {
-                    RoundedRectangle(cornerRadius: 2.5).fill(Pal.paper).frame(width: 10, height: 10)
-                        .frame(width: 30, height: 30)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(Pal.ink))
-                        .contentShape(Rectangle())
+                    RoundedRectangle(cornerRadius: 2.5).fill(Pal.ink).frame(width: 11, height: 11)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Pal.neutral))
+                        .contentShape(Circle())
                 }
-                .buttonStyle(PressStyle(radius: 9))
+                .buttonStyle(PressStyle(radius: 17))
                 .keyboardShortcut(".", modifiers: .command)
                 .help(uiText("답 멈추기 (⌘.)"))
                 .accessibilityLabel(uiText("chat.stop"))
             } else {
                 Button { submit() } label: {
-                    Icon(name: "ic_arrow_up", size: 18, tint: ready ? Pal.paper : Pal.quiet)
-                        .frame(width: 30, height: 30)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(ready ? Pal.accent : Pal.neutral))
-                        .contentShape(Rectangle())
+                    Icon(name: "ic_arrow_up", size: 20, tint: ready ? .white : Pal.quiet)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(ready ? Pal.action : Pal.neutral.opacity(0.7)))
+                        .contentShape(Circle())
                 }
-                .buttonStyle(PressStyle(radius: 9))
+                .buttonStyle(PressStyle(radius: 17))
                 .help(uiText("chat.send"))
                 .accessibilityLabel(uiText("chat.send.chat"))
             }
@@ -646,7 +831,8 @@ struct ChatPanel: View {
     }
 
     private var suggestScreen: String {
-        [chat.space, chat.thread, "\(position)", "\(chat.quote?.hashValue ?? 0)", "\(conversation?.turns.count ?? 0)"]
+        [chat.space, chat.thread, "\(position)", "\(quoted?.hashValue ?? 0)", "\(conversation?.turns.count ?? 0)",
+         chat.scope.rawValue, "\(chat.shareScreen)\(chat.shareNote)\(capture.selectedPage() ?? 0)\(reference?.label ?? "")"]
             .joined(separator: "|")
     }
 
@@ -664,16 +850,20 @@ struct ChatPanel: View {
 
     private func suggest(force: Bool) async {
         guard ai.suggestOn, !chat.busy, !chat.asking else { return }
+        if case .waiting = ai.suggestReceiver(panelProvider: chat.provider) { quietSuggestions(); return }
         let key = suggestScreen
         if !force && key == chat.suggestKey { return }
+        let out = outgoing(suggestPlanInput(), quiet: true)
+        let picture = out.image?.image
+        let recent = (conversation?.turns ?? []).suffix(3).map { Quotes.question($0.question) }
+        guard let send = BrimSuggest.outgoing(history: conversation?.history ?? true, picture: picture != nil, text: out.text,
+                                              quote: quoted, recent: recent) else { quietSuggestions(); return }
         chat.suggestToken += 1
         let token = chat.suggestToken
         chat.suggestKey = key; chat.suggesting = true; chat.suggestFailure = nil
-        let picture = chat.shareScreen ? (chat.visualReference?.image ?? capture.snapshot()) : nil
-        let text = chat.shareNote ? describeNote() : nil
-        let recent = (conversation?.turns ?? []).suffix(3).map { Quotes.question($0.question) }
         do {
-            let questions = try await ai.suggest(panelProvider: chat.provider, picture: picture, text: text, quote: chat.quote, recent: recent)
+            let questions = try await ai.suggest(panelProvider: chat.provider, picture: picture, text: send.text, quote: send.quote,
+                                                 recent: send.recent)
             guard token == chat.suggestToken else { return }
             chat.suggested = questions; chat.suggesting = false
         } catch {
@@ -683,9 +873,16 @@ struct ChatPanel: View {
         }
     }
 
+    private func quietSuggestions() {
+        chat.suggestToken += 1
+        chat.suggested = []; chat.suggestFailure = nil; chat.suggestKey = nil; chat.suggesting = false
+    }
+
     private func suggestAgain() { Task { await suggest(force: true) } }
 
-    private func askSuggested(_ question: String) {
+    private func askSuggested(_ question: String) { askKeepingDraft(question) }
+
+    private func askKeepingDraft(_ question: String) {
         guard !chat.busy, !chat.asking else { overlays.notify(uiText("앞 질문의 답을 기다리는 중이에요.")); return }
         let typed = chat.draft
         ask(question)
@@ -721,38 +918,41 @@ struct ChatPanel: View {
         let passage = Quotes.clean(text)
         guard !passage.isEmpty else { return }
         chat.quote = passage
+        chat.quoteNote = nil
         chat.focusTick += 1
     }
 
-    private func tool(_ label: String, icon: String?, on: Bool, enabled: Bool = true, help: String, spoken: String? = nil,
+    private func tool(_ label: String, icon: String?, on: Bool, enabled: Bool = true, box: CGFloat = 36, help: String, spoken: String? = nil,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon { Icon(name: icon, size: 15, tint: on ? Pal.accent : Pal.muted) }
+            HStack(spacing: 4) {
+                if let icon { Icon(name: icon, size: 16, tint: on ? Pal.accent : Pal.muted) }
                 if !label.isEmpty { Text(label).font(.pen(12, on)).foregroundStyle(on ? Pal.accent : Pal.muted).lineLimit(1) }
             }
-            .padding(.horizontal, 8).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8).fill(on ? Pal.active : .clear))
+            .padding(.horizontal, label.isEmpty ? 0 : 8).frame(minWidth: box, minHeight: 36, maxHeight: 36)
+            .background(RoundedRectangle(cornerRadius: 12).fill(on ? Pal.active : .clear))
             .contentShape(Rectangle())
             .fixedSize()
         }
-        .buttonStyle(PressStyle(radius: 8))
+        .buttonStyle(PressStyle(radius: 12))
         .disabled(!enabled || chat.busy).opacity(enabled ? 1 : 0.4)
         .help(help)
         .accessibilityLabel(spoken ?? label)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private var modelChip: some View {
+    private func modelChip(icon: Bool) -> some View {
         let words = chipWords
         let on = card == .models
         return Button { if on { dismissCard() } else { openCard(.models) } } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 if needsSignIn { Circle().fill(Pal.warn).frame(width: 7, height: 7) }
-                Text(words).font(.pen(12, on)).foregroundStyle(on ? Pal.accent : Pal.muted)
-                    .lineLimit(1).truncationMode(.tail)
+                if icon { Icon(name: "ic_cpu", size: 14, tint: Pal.brim) }
+                Text(words).font(.pen(12, true)).foregroundStyle(Pal.brim)
+                    .lineLimit(1).truncationMode(.tail).layoutPriority(1)
+                Icon(name: "ic_chevron_down", size: 13, tint: Pal.brim)
             }
-            .padding(.horizontal, 8).frame(height: 28)
+            .padding(.horizontal, 6).frame(height: 30)
             .background(RoundedRectangle(cornerRadius: 8).fill(on ? Pal.active : .clear))
             .contentShape(Rectangle())
         }
@@ -765,7 +965,7 @@ struct ChatPanel: View {
 
     private func openCard(_ which: PanelCard) {
         guard !chat.asking, which == .models || which == .usage || which == .cost || !chat.busy else { return }
-        if which == .context { thumb = chat.visualReference?.image ?? capture.snapshot() }
+        if which == .context { thumb = plan(for: chat.provider).picture.flatMap { picture($0, longest: 300) } }
         heldQuick = nil
         withAnimation(Motion.easeOut) { card = which }
     }
@@ -778,19 +978,21 @@ struct ChatPanel: View {
                     .onTapGesture { dismissCard() }
                 Group {
                     switch card {
-                    case .context: contextCard.padding(.horizontal, 12).padding(.bottom, max(footHeight - 4, 0))
+                    case .context:
+                        payloadCard.padding(.bottom, max(footHeight - 8, 0))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     case .quick: quickCard.padding(.leading, 18).padding(.bottom, 48)
                     case .usage, .cost:
                         cardStyle(usageCard(cost: card == .cost))
                             .frame(width: min(340, max(panelWidth - 16, 0)))
-                            .padding(.trailing, 8).padding(.top, 46 + 1 + 2)
+                            .padding(.trailing, 8).padding(.top, 53 + 1 + 2)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     case .models:
                         cardStyle(ModelPicker(chat: chat, manage: {
                             dismissCard()
-                            openSettings()
+                            overlays.openSettings(.ai)
                         }))
-                        .frame(maxHeight: min(560, max(240, panelHeight - footHeight - (46 + 1 + 12) + 10 - 6)), alignment: .bottom)
+                        .frame(maxHeight: min(560, max(240, panelHeight - footHeight - (53 + 1 + 12) + 10 - 6)), alignment: .bottom)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 20).padding(.bottom, max(footHeight - 4, 0))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -798,7 +1000,7 @@ struct ChatPanel: View {
                 }
                 .transition(.opacity.combined(with: .offset(y: card == .usage || card == .cost ? -4 : 4)))
             }
-            .onKeyPress(.escape) { dismissCard(); return .handled }
+            .escCloses("brim-card") { dismissCard() }
         }
     }
 
@@ -822,7 +1024,7 @@ struct ChatPanel: View {
             Text(uiText("ChatGPT 로그인이 만료됐어요. 다시 로그인해 주세요.")).font(.pen(13)).foregroundStyle(Pal.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
-            PenButton(label: uiText("chat.signin_settings"), style: .outline, size: 12, height: 30) { openSettings() }
+            PenButton(label: uiText("chat.signin_settings"), style: .outline, size: 12, height: 30) { overlays.openSettings(.ai) }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(RoundedRectangle(cornerRadius: 10).fill(Pal.warnBg))
@@ -837,64 +1039,100 @@ struct ChatPanel: View {
             .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
     }
 
-    private var contextCard: some View {
+    private var payloadCard: some View {
+        let plan = plan(for: chat.provider)
+        let page = position + 1
+        let pickedPage = capture.selectedPage(), picked = pickedPage != nil
+        let receivable = chat.provider != ai.compatible
+        let pages = content?.pageCount ?? note.pages
+        return PopCard(title: uiText("함께 보낼 내용"), width: max(0, min(468, panelWidth - 24)), done: { dismissCard() }) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(uiText("이번 질문과 함께 가는 것: %@", BrimWords.summary(plan))).font(.pen(13)).foregroundStyle(Pal.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 4)
+                BrimScopeRow(title: uiText("현재 쪽"), detail: uiText("%@쪽", "\(page)"), chosen: chat.scope == .page) { pickScope(.page) }
+                BrimScopeRow(title: uiText("선택 영역"), detail: picked ? uiText("%@쪽에서 고른 부분", "\(pickedPage ?? page)") : uiText("선택된 부분 없음"),
+                             chosen: chat.scope == .selection, dim: !picked, enabled: picked || chat.scope == .selection,
+                             reason: chat.scope == .selection && !picked ? uiText("고른 것이 없어 현재 쪽만 보내요.") : nil) { pickScope(.selection) }
+                BrimScopeRow(title: uiText("노트 전체"), detail: uiText("%@쪽", "\(pages)"), chosen: chat.scope == .note, dim: !receivable,
+                             reason: receivable ? nil : uiText("이 서비스는 노트 PDF를 받지 않아 보이는 화면만 보내요.")) { pickScope(.note) }
+                Button { withAnimation(Motion.easeOut) { chat.payloadMore.toggle() } } label: {
+                    HStack(spacing: 6) {
+                        Text(uiText("editor.more")).font(.pen(13, true)).foregroundStyle(Pal.accent)
+                        Icon(name: chat.payloadMore ? "ic_chevron_up" : "ic_chevron_down", size: 14, tint: Pal.accent)
+                    }
+                    .frame(height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(chat.payloadMore ? .isSelected : [])
+                if chat.payloadMore {
+                    ScrollView {
+                        payloadMore(plan).padding(.trailing, 4)
+                    }
+                    .frame(maxHeight: max(160, panelHeight - footHeight - 330))
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func pickScope(_ scope: BrimScope) {
+        chat.scope = scope
+        thumb = plan(for: chat.provider).picture.flatMap { picture($0, longest: 300) }
+    }
+
+    private func payloadMore(_ plan: BrimPlan) -> some View {
         let memos = ai.memos(chat.space)
         let picked = memos.filter(\.included).count
-        return cardStyle(VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                Text(uiText("이번 질문에 보낼 맥락")).font(.pen(14, true)).foregroundStyle(Pal.ink)
-                Spacer(minLength: 8)
-                IconButton(icon: "ic_x", help: uiText("range.close"), tint: Pal.muted, box: 30, size: 18) { dismissCard() }
+        let page = position + 1
+        let screenAbout = switch plan.used {
+        case .page: uiText("%@쪽 전체 그림 (필기 포함)", "\(page)")
+        case .selection: uiText("올가미로 고른 부분의 그림")
+        case .note: uiText("지금 보고 있는 화면 그림 (필기 포함)")
+        }
+        let folder = !note.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let noteAbout = switch plan.used {
+        case .page: folder ? uiText("노트 이름, 폴더 이름, 쪽 수와 %@쪽 글상자 글", "\(page)") : uiText("노트 이름, 쪽 수와 %@쪽 글상자 글", "\(page)")
+        case .selection: uiText("노트 이름과 쪽 번호만")
+        case .note: folder ? uiText("노트 이름, 폴더 이름, 쪽 수, 보는 쪽 번호와 글상자 글") : uiText("노트 이름, 쪽 수, 보는 쪽 번호와 글상자 글")
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            if let reference {
+                contextRow(reference.label, uiText("페이지에서 고른 그림이 범위의 그림 대신 가요. 끄면 범위의 그림으로 돌아가요."),
+                           on: Binding(get: { true }, set: { if !$0 { chat.visualReference = nil; pickScope(chat.scope) } }),
+                           picture: thumb)
+            } else {
+                contextRow(uiText("그림"), screenAbout, on: $chat.shareScreen, picture: chat.shareScreen ? thumb : nil)
             }
-            .padding(.leading, 16).padding(.trailing, 8).frame(height: 44)
-            Rectangle().fill(Pal.border).frame(height: 1)
-            VStack(alignment: .leading, spacing: 0) {
-                if let reference = chat.visualReference {
-                    contextRow(reference.label, uiText("페이지에서 고른 그림이 화면 대신 가요. 끄면 현재 화면으로 돌아가요."),
-                               on: Binding(get: { true }, set: { if !$0 { chat.visualReference = nil; thumb = capture.snapshot() } }),
-                               picture: thumb)
-                } else {
-                    contextRow(uiText("chat.ctx_screen"), uiText("지금 보고 있는 %@쪽 이미지 (필기 포함)", "\(position + 1)"),
-                               on: $chat.shareScreen, picture: thumb)
-                }
-                contextRow(uiText("chat.this_note_page", "\(position + 1)"), uiText("노트 이름, 쪽 수, 보는 쪽 번호와 글상자 글"), on: $chat.shareNote)
-                ForEach(chat.attachments) { item in
-                    contextRow(item.name, UsageWords.attachAbout(item.kind),
-                               on: Binding(get: { true }, set: { if !$0 { chat.attachments.removeAll { $0.id == item.id } } }))
-                }
-                if chat.provider != ai.compatible {
-                    contextRow(uiText("chat.ctx_pdf"), uiText("필기를 얹은 노트 전체. 같은 대화에서 다시 보낼 때는 캐시로 값이 줄어요"), on: $chat.sharePdf)
-                }
-                if !memos.isEmpty {
-                    contextRow(uiText("이 노트 메모 (%1$@/%2$@개 선택)", "\(picked)", "\(memos.count)"), uiText("체크한 메모만 질문에 참고 자료로 함께 가요"), on: nil)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(memos) { memo in
-                                Toggle(isOn: Binding(get: { memo.included }, set: { ai.includeMemo(chat.space, memo.id, $0) })) {
-                                    Text(memo.text).font(.pen(13)).foregroundStyle(Pal.ink).lineLimit(2)
-                                }
-                                .toggleStyle(.checkbox)
-                                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                            }
+            contextRow(uiText("노트 정보"), noteAbout, on: $chat.shareNote)
+            ForEach(chat.attachments) { item in
+                contextRow(item.name, UsageWords.attachAbout(item.kind),
+                           on: Binding(get: { true }, set: { if !$0 { chat.attachments.removeAll { $0.id == item.id } } }))
+            }
+            if !memos.isEmpty {
+                contextRow(uiText("이 노트 메모 (%1$@/%2$@개 선택)", "\(picked)", "\(memos.count)"), uiText("체크한 메모만 질문에 참고 자료로 함께 가요"), on: nil)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(memos) { memo in
+                        Toggle(isOn: Binding(get: { memo.included }, set: { ai.includeMemo(chat.space, memo.id, $0) })) {
+                            Text(memo.text).font(.pen(13)).foregroundStyle(Pal.ink).lineLimit(2)
                         }
-                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .toggleStyle(.checkbox)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                     }
-                    .frame(maxHeight: 150)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Pal.bg))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Pal.border, lineWidth: 1))
-                    .padding(.horizontal, 16).padding(.bottom, 6)
                 }
-                contextRow(uiText("이전 대화 이어서 보내기"), uiText("지금 대화의 앞 질문과 답을 문맥으로 함께 보내요"),
-                           on: Binding(get: { conversation?.history ?? true },
-                                       set: { try? ai.conversations.setHistory($0, for: chat.thread, in: chat.space) }))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Pal.bg))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Pal.border, lineWidth: 1))
+                .padding(.bottom, 6)
             }
-            .padding(.vertical, 4)
-            Text(uiText("질문할 때만 고른 항목이 AI로 가요.")).font(.pen(12)).foregroundStyle(Pal.quiet)
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Pal.bg)
-        })
+            contextRow(uiText("이전 대화 이어서 보내기"), uiText("지금 대화의 앞 질문과 답을 문맥으로 함께 보내요"),
+                       on: Binding(get: { conversation?.history ?? true },
+                                   set: { try? ai.conversations.setHistory($0, for: chat.thread, in: chat.space) }))
+            Text(ai.suggestOn ? uiText("질문 추천이 켜져 있어 쪽을 넘길 때도 같은 범위의 그림과 글이 가요. 입력칸 아래 추천 단추로 꺼요.")
+                              : uiText("질문할 때만 고른 항목이 브림으로 가요."))
+                .font(.pen(12)).foregroundStyle(Pal.quiet).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+        }
     }
 
     private func contextRow(_ name: String, _ about: String, on: Binding<Bool>?, picture: CGImage? = nil) -> some View {
@@ -914,7 +1152,7 @@ struct ChatPanel: View {
                     .accessibilityLabel(name)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 9)
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
         .onTapGesture { on?.wrappedValue.toggle() }
     }
@@ -954,7 +1192,7 @@ struct ChatPanel: View {
         do {
             let thread = try ai.conversations.new(in: note.id)
             try ai.conversations.activate(thread, in: note.id)
-            let panel = ai.panel(note.id)
+            let panel = ai.panel(note.id, in: panelWindow)
             panel.open = true
             panel.focusTick += 1
         } catch {
@@ -965,35 +1203,52 @@ struct ChatPanel: View {
     private func answerActions(_ turn: ChatTurn) -> some View {
         let source = turn.sourceNoteID ?? chat.space
         let sourceName = source == note.id ? nil : model.notes.first { $0.id == source }?.name
-        let line = [sourceName, turnMetadata(turn, order: source == note.id ? content?.order : nil)]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let line = answerLine(turn, note: sourceName, order: source == note.id ? content?.order : nil)
         let rowID = turn.id ?? ""
+        return VStack(alignment: .leading, spacing: 10) {
+            if !turn.answer.isEmpty {
+                HStack(spacing: 8) {
+                    ActionButton(label: uiText("노트에 넣기"), kind: .primary, height: 38,
+                                 help: uiText("이 답을 질문한 쪽에 메모지로 넣어요")) { putInNote(turn) }
+                    ActionButton(label: uiText("카드 만들기"), height: 38,
+                                 help: uiText("이 답으로 복습 카드를 만들어 노트에 넣어요")) { makeCards(turn) }
+                }
+                .padding(.top, 12)
+            }
+            answerIcons(turn, rowID: rowID, source: source, line: line)
+        }
+    }
+
+    private func answerIcons(_ turn: ChatTurn, rowID: String, source: String, line: (shown: String, full: String)) -> some View {
+        let answered = !turn.answer.isEmpty
         return HStack(spacing: 0) {
-            IconButton(icon: "ic_copy", help: uiText("chat.copy"), tint: Pal.muted, box: 30, size: 16) { copy(turn.answer) }
-                .disabled(turn.answer.isEmpty)
-            IconButton(icon: "ic_sticky_note", help: uiText("chat.memo"), tint: Pal.muted, box: 30, size: 16) { memo(from: turn.answer, question: turn.question) }
-                .disabled(turn.answer.isEmpty)
+            if answered {
+                IconButton(icon: "ic_copy", help: uiText("chat.copy"), tint: Pal.muted, box: 30, size: 16) { copy(turn.answer) }
+                IconButton(icon: "ic_sticky_note", help: uiText("chat.memo"), tint: Pal.muted, box: 30, size: 16) { memo(from: turn) }
+            }
             IconButton(icon: "ic_refresh_cw", help: uiText("다시 묻기"), selected: againTurn == rowID, tint: Pal.muted, box: 30, size: 16) {
                 guard !chat.busy, !chat.asking else { overlays.notify(uiText("앞 질문의 답을 기다리는 중이에요.")); return }
                 againTurn = rowID
             }
             .popover(isPresented: Binding(get: { againTurn == rowID && !rowID.isEmpty }, set: { if !$0 { againTurn = nil } }), arrowEdge: .top) {
-                againCard(turn)
+                againCard(turn).popoverPaper()
             }
-            IconButton(icon: "ic_message_square", help: uiText("chat.reply"), selected: chat.reply?.id == turn.id, tint: Pal.muted, box: 30, size: 16) {
-                chat.reply = turn
-                chat.focusTick += 1
+            if answered {
+                IconButton(icon: "ic_message_square", help: uiText("chat.reply"), selected: chat.reply?.id == turn.id, tint: Pal.muted, box: 30, size: 16) {
+                    chat.reply = turn
+                    chat.focusTick += 1
+                }
+                .disabled(chat.busy || turn.id == nil)
             }
-            .disabled(chat.busy || turn.id == nil)
             if let slot = turn.pageSlot {
                 IconButton(icon: "ic_locate_fixed", help: uiText("chat.original_page"), tint: Pal.muted, box: 30, size: 16) {
                     goToPage(of: source, slot: slot)
                 }
             }
             Spacer(minLength: 8)
-            if !line.isEmpty {
-                Text(line).font(.pen(12)).foregroundStyle(Pal.quiet).lineLimit(1).truncationMode(.tail)
-                    .help(line)
+            if !line.shown.isEmpty {
+                Text(line.shown).font(.pen(12)).foregroundStyle(Pal.quiet).lineLimit(1).truncationMode(.tail)
+                    .help(line.full)
             }
         }
         .padding(.leading, -6).padding(.trailing, 12)
@@ -1003,7 +1258,7 @@ struct ChatPanel: View {
         guard let target = model.notes.first(where: { $0.id == source }) else {
             overlays.notify(uiText("chat.cannot_find_the_original_note")); return
         }
-        let destination = ai.panel(source)
+        let destination = ai.panel(source, in: NoteWindows.showing(source, from: panelWindow, open: model.openNotes))
         destination.sourcePage = .init(note: source, slot: slot)
         if target.id != note.id { destination.open = true; openRecordNote(target) }
     }
@@ -1014,15 +1269,33 @@ struct ChatPanel: View {
         overlays.notify(uiText("답을 복사했어요."))
     }
 
-    private func memo(from markdown: String, question: String) {
-        let box = TextBox(text: Self.plain(markdown))
+    private func insertSlot(_ turn: ChatTurn) -> Int? {
+        (turn.sourceNoteID ?? chat.space) == note.id ? turn.pageSlot : nil
+    }
+
+    private func putInNote(_ turn: ChatTurn, text: String? = nil) {
+        if let page = insertAnswer(turn.id, text ?? Self.plain(turn.answer), insertSlot(turn)) {
+            overlays.notify(uiText("%@쪽에 넣었어요.", "\(page)"))
+        } else {
+            overlays.notify(uiText("노트에 넣지 못했어요."))
+        }
+    }
+
+    private func makeCards(_ turn: ChatTurn) {
+        let plain = Self.plain(turn.answer)
+        ReviewCards.make(pairs: BrimCards.pairs(in: turn.answer),
+                         front: Quotes.question(turn.question), back: BrimCards.back(from: plain),
+                         slot: insertSlot(turn), note: note, editor: capture.editor, current: { [capture] in capture.editor },
+                         library: model.library, overlays: overlays)
+    }
+
+    private func memo(from turn: ChatTurn) {
+        let box = TextBox(text: Self.plain(turn.answer))
         let space = chat.space
-        let title = String(Quotes.question(question).split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }?.prefix(60) ?? "")
         overlays.show(DialogSpec(title: uiText("chat.memo"),
-                                 message: uiText("넣지 않을 부분은 지우고 넣어요. 메모지는 보고 있는 쪽 가장자리에 접혀 붙고, 대화 메모는 다음 질문에 참고 자료로 함께 가요."),
+                                 message: uiText("넣지 않을 부분은 지우고 넣어요. 노트에 넣으면 질문한 쪽에 메모지로 붙고, 대화 메모는 다음 질문에 참고 자료로 함께 가요."),
                                  width: 600, content: AnyView(TextBoxField(box: box, lines: 4...14)), buttons: [
-            DialogButton(label: uiText("c.cancel")) {},
+            DialogButton(label: uiText("c.cancel"), role: .cancel) {},
             DialogButton(label: uiText("대화 메모로 저장"), keepOpen: true) {
                 let text = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { box.error = uiText("넣을 글이 없어요."); return }
@@ -1034,15 +1307,11 @@ struct ChatPanel: View {
                     overlays.notify(AIModel.message(error, fallback: uiText("chat.cannot_save")))
                 }
             },
-            DialogButton(label: uiText("이 쪽에 메모지로 넣기"), keepOpen: true) {
+            DialogButton(label: uiText("노트에 넣기"), role: .primary, keepOpen: true) {
                 let text = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { box.error = uiText("넣을 글이 없어요."); return }
                 overlays.dialog = nil
-                if let page = pin(title.isEmpty ? uiText("AI 답") : title, text) {
-                    overlays.notify(uiText("%@쪽에 메모지로 넣었어요.", "\(page)"))
-                } else {
-                    overlays.notify(uiText("메모지를 넣지 못했어요."))
-                }
+                putInNote(turn, text: text)
             },
         ]))
     }
@@ -1060,10 +1329,12 @@ struct ChatPanel: View {
         return VStack(alignment: .leading, spacing: 0) {
             Text(uiText("다시 묻기")).font(.pen(12, true)).foregroundStyle(Pal.muted).padding(.horizontal, 16).padding(.vertical, 4)
             if let now {
-                againEntry("ic_refresh_cw", uiText("같은 모델로 다시 묻기"), ai.answerer(now)) { again(turn, now) }
+                let sends = againSends(turn, now)
+                againEntry("ic_refresh_cw", uiText("같은 모델로 다시 묻기"), ai.answerer(now), sends: sends) { again(turn, now) }
                 if let higher {
                     let level = AIModel.effortName(higher)
-                    againEntry("ic_settings2", uiText("추론 강도 높여서 다시 묻기"), uiText("%@ 다시 계산", Self.korean ? Self.toward(level) : level)) {
+                    againEntry("ic_settings2", uiText("추론 강도 높여서 다시 묻기"), uiText("%@ 다시 계산", Self.korean ? Self.toward(level) : level),
+                               sends: sends) {
                         ai.chooseEffort(now, higher)
                         again(turn, now)
                     }
@@ -1073,7 +1344,8 @@ struct ChatPanel: View {
                 DottedRule().padding(.horizontal, 16).padding(.vertical, 6)
                 Text(uiText("다른 연결한 모델로 다시")).font(.pen(12, true)).foregroundStyle(Pal.muted).padding(.horizontal, 16).padding(.vertical, 4)
                 ForEach(others, id: \.self) { p in
-                    againEntry(nil, ai.answerer(p), ai.model(p).isEmpty ? uiText("모델을 먼저 골라요") : nil) { again(turn, p) }
+                    againEntry(nil, ai.answerer(p), ai.model(p).isEmpty ? uiText("모델을 먼저 골라요") : nil,
+                               sends: ai.model(p).isEmpty ? nil : againSends(turn, p)) { again(turn, p) }
                 }
             }
             if now == nil && others.isEmpty {
@@ -1085,13 +1357,18 @@ struct ChatPanel: View {
         .background(Pal.paper)
     }
 
-    private func againEntry(_ icon: String?, _ title: String, _ about: String?, run: @escaping () -> Void) -> some View {
+    private func againSends(_ turn: ChatTurn, _ p: String) -> String {
+        uiText("함께 보낼 내용: %@", BrimWords.summary(againPlan(turn, for: p).plan))
+    }
+
+    private func againEntry(_ icon: String?, _ title: String, _ about: String?, sends: String? = nil, run: @escaping () -> Void) -> some View {
         Button(action: run) {
             HStack(spacing: 10) {
                 if let icon { Icon(name: icon, size: 16, tint: Pal.muted) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.pen(13.5)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.tail)
                     if let about { Text(about).font(.pen(12)).foregroundStyle(Pal.quiet).lineLimit(1).truncationMode(.tail) }
+                    if let sends { Text(sends).font(.pen(12)).foregroundStyle(Pal.quiet).lineLimit(2).truncationMode(.tail).help(sends) }
                 }
                 Spacer(minLength: 0)
             }
@@ -1099,7 +1376,7 @@ struct ChatPanel: View {
             .frame(minHeight: 40).contentShape(Rectangle())
         }
         .buttonStyle(RowStyle(radius: 0))
-        .accessibilityLabel([title, about].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([title, about, sends].compactMap { $0 }.joined(separator: ", "))
     }
 
     private func again(_ turn: ChatTurn, _ p: String) {
@@ -1146,7 +1423,7 @@ struct ChatPanel: View {
 
     private func ownWording(_ q: ChatPanelModel.Quick) -> String? {
         _ = wordingTick
-        return UserDefaults.standard.string(forKey: ChatPanelModel.wordingKey(q.id))
+        return TestMode.defaults.string(forKey: ChatPanelModel.wordingKey(q.id))
     }
 
     private func prepare(_ question: String) {
@@ -1159,27 +1436,28 @@ struct ChatPanel: View {
         let key = ChatPanelModel.wordingKey(q.id)
         let box = TextBox(text: ChatPanelModel.prompt(of: q))
         var buttons: [DialogButton] = []
-        if UserDefaults.standard.string(forKey: key) != nil {
+        if TestMode.defaults.string(forKey: key) != nil {
             buttons.append(DialogButton(label: uiText("기본값")) {
                 heldQuick = nil
-                UserDefaults.standard.removeObject(forKey: key)
+                TestMode.defaults.removeObject(forKey: key)
                 wordingTick += 1
                 overlays.notify(uiText("기본 문구로 되돌렸어요."))
             })
         }
-        buttons.append(DialogButton(label: uiText("c.cancel")) { heldQuick = nil })
-        buttons.append(DialogButton(label: uiText("c.save"), keepOpen: true) {
+        buttons.append(DialogButton(label: uiText("c.cancel"), role: .cancel) {})
+        buttons.append(DialogButton(label: uiText("c.save"), role: .primary, keepOpen: true) {
             heldQuick = nil
             let value = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { box.error = uiText("chat.enter_some_text"); return }
-            if value == q.prompt { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(value, forKey: key) }
+            if value == q.prompt { TestMode.defaults.removeObject(forKey: key) } else { TestMode.defaults.set(value, forKey: key) }
             wordingTick += 1
             overlays.dialog = nil
             overlays.notify(uiText("문구를 고쳤어요."))
         })
         overlays.show(DialogSpec(title: uiText("%@ 문구 고치기", q.label),
                                  message: uiText("누르면 이 문구로 바로 보내고, 연필을 누르면 입력칸에 넣어요."),
-                                 width: 460, content: AnyView(TextBoxField(box: box, lines: 3...8)), buttons: buttons))
+                                 width: 460, content: AnyView(TextBoxField(box: box, lines: 3...8)), buttons: buttons,
+                                 closed: { heldQuick = nil }))
     }
 
     private func submit() {
@@ -1187,7 +1465,7 @@ struct ChatPanel: View {
         let typed = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else { overlays.notify(uiText("chat.enter_a_question")); return }
         guard let chosen = chosenProvider() else { return }
-        let quote = Quotes.split(typed).quote == nil ? chat.quote : nil
+        let quote = Quotes.split(typed).quote == nil ? quoted : nil
         deliver(chosen, Quotes.compose(quote, typed), quote: quote)
     }
 
@@ -1195,7 +1473,7 @@ struct ChatPanel: View {
         settleProvider()
         guard let p = chat.provider, ai.ready(p) else {
             overlays.notify(uiText("chat.connect_an_ai_provider_first"))
-            openSettings()
+            overlays.openSettings(.ai)
             return nil
         }
         if ai.model(p).isEmpty {
@@ -1206,63 +1484,106 @@ struct ChatPanel: View {
         return p
     }
 
-    private func deliver(_ p: String, _ query: String, revision: ChatTurn? = nil, quote: String? = nil) {
+    private func deliver(_ p: String, _ query: String, revision: ChatTurn? = nil, quote: String? = nil, retryOf: ChatTurn? = nil) {
         if ai.model(p).isEmpty {
             overlays.notify(uiText("%@에 쓸 모델을 먼저 골라 주세요.", ai.shortName(p)))
             openCard(.models)
             return
         }
-        var image = revision == nil ? chat.visualReference : nil
-        if image == nil && chat.shareScreen && revision == nil {
-            let shown = capture.visiblePositions().map { $0 + 1 }
-            if let picture = capture.snapshot() {
-                let pages = shown.count > 1 ? "\(shown.first!)-\(shown.last!)쪽" : "\(shown.first ?? position + 1)쪽"
-                image = AIImage(image: picture, label: "현재 화면 (\(pages))")
-            } else {
-                overlays.notify(uiText("chat.cannot_capture_the_screen_only_text_will_be_sent"))
-            }
-        }
-        let notes = chat.shareNote ? (revision?.context ?? describeNote()) : nil
         let source = revision.map { $0.sourceNoteID ?? chat.space } ?? note.id
         let slot = content.flatMap { $0.order.indices.contains(position) ? $0.order[position] : nil }
-        let request = AIRequest(provider: p, question: query, image: image, noteText: notes,
-                                pdf: chat.sharePdf && source == note.id && p != ai.compatible,
+        var image: AIImage?
+        let notes: String?
+        let pdf: Bool
+        var basis: BrimBasis?
+        if let revision {
+            let again = againPlan(revision, for: p)
+            notes = again.context
+            pdf = again.plan.pdf
+            let before = revision.id.flatMap { ai.sentBasis[$0] } ?? (revision.revisionOf == nil ? BrimBasis.parse(context: revision.context) : nil)
+            basis = pdf ? .wholeNote : notes == nil || again.narrowed || before == .wholeNote ? nil : before
+        } else {
+            let out = outgoing(planInput(for: p))
+            image = out.image
+            notes = out.text
+            pdf = out.plan.pdf
+            basis = out.plan.basis
+        }
+        let replyTo = revision?.replyTo ?? retryOf?.replyTo ?? (retryOf == nil ? chat.reply?.id : nil)
+        let request = AIRequest(provider: p, question: query, image: image, noteText: notes, pdf: pdf,
                                 web: chat.web && ai.supportsSearch(p), includeHistory: chat.references, space: chat.space, thread: chat.thread,
                                 sourceNoteID: source, pageSlot: revision == nil ? slot : revision?.pageSlot,
-                                replyTo: revision == nil ? chat.reply?.id : revision?.replyTo, revision: revision,
-                                attachments: revision == nil ? chat.attachments : [])
-        if ai.agreed(p) { go(request, quote: quote); return }
+                                replyTo: replyTo, revision: revision,
+                                attachments: revision == nil && retryOf == nil ? chat.attachments : [], basis: basis)
+        confirm(request, quote: quote, retrying: retryOf != nil)
+    }
+
+    private func confirm(_ request: AIRequest, quote: String?, retrying: Bool = false) {
+        let p = request.provider
+        if ai.agreed(p) { go(request, quote: quote, retrying: retrying); return }
         chat.asking = true
         let remember = ConsentChoice()
         overlays.show(DialogSpec(title: uiText("chat.send_to", "\(ai.label(p))"), width: 600,
-                                 content: AnyView(ConsentView(parts: ai.consentParts(request), image: image?.image, choice: remember)),
+                                 content: AnyView(ConsentView(parts: ai.consentParts(request), image: request.image?.image, choice: remember)),
                                  buttons: [
-                                     DialogButton(label: uiText("c.cancel")) { chat.asking = false },
-                                     DialogButton(label: uiText("chat.send.chat")) {
+                                     DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                     DialogButton(label: uiText("chat.send.chat"), role: .primary) {
                                          chat.asking = false
                                          if remember.on { ai.agree(p) }
-                                         go(request, quote: quote)
+                                         var agreed = request
+                                         agreed.consented = true
+                                         go(agreed, quote: quote, retrying: retrying)
                                      },
-                                 ]))
+                                 ], closed: { chat.asking = false }))
     }
 
-    private func go(_ request: AIRequest, quote: String? = nil) {
+    private func retryTurn(_ turn: ChatTurn) {
+        guard !chat.busy, !chat.asking else { overlays.notify(uiText("앞 질문의 답을 기다리는 중이에요.")); return }
+        if let id = turn.id, let held = ai.held[id] { retry(held); return }
+        guard let p = chosenProvider() else { return }
+        deliver(p, turn.question, retryOf: turn)
+    }
+
+    private func retry(_ held: AIModel.HeldAsk) {
+        guard !chat.busy, !chat.asking else { overlays.notify(uiText("앞 질문의 답을 기다리는 중이에요.")); return }
+        chat.heldFailure = nil
+        confirm(held.request, quote: held.quote, retrying: true)
+    }
+
+    private func failureBox(_ turn: ChatTurn, error: String, last: Bool) -> some View {
+        let held = turn.id.flatMap { ai.held[$0] } != nil
+        let again = last && turn.status != .pending
+        return BrimFailure(reason: uiFailure(error),
+                           note: again ? (held ? uiText("다시 시도하면 처음 보낸 그림과 글, 파일을 그대로 다시 보내요.")
+                                               : uiText("처음 보낸 자료는 앱을 다시 켜며 사라졌어요. 다시 시도하면 지금 고른 범위로 물어요.")) : nil,
+                           retry: again ? { retryTurn(turn) } : nil,
+                           signIn: last && needsSignIn ? { overlays.openSettings(.ai) } : nil)
+    }
+
+    private func go(_ request: AIRequest, quote: String? = nil, retrying: Bool = false) {
         let typed = quote == nil ? request.question : Quotes.question(request.question)
         let asked = request.revision == nil
         let accepted: ChatAsk
         do { accepted = try ai.accept(request) }
-        catch { chat.failure = AIModel.message(error); return }
-        if model.freshNote?.id == request.sourceNoteID { model.freshNote = nil }
+        catch {
+            chat.failure = AIModel.message(error)
+            chat.heldFailure = AIModel.HeldAsk(request: request, quote: quote)
+            return
+        }
+        model.freshNotes[request.sourceNoteID] = nil
         chat.failure = nil
+        chat.heldFailure = nil
         chat.busy = true
         chat.status = nil
         if asked {
-            chat.reply = nil
-            chat.draft = ""
+            if !retrying || chat.draft == typed { chat.draft = "" }
+            if !retrying || chat.reply?.id == request.replyTo { chat.reply = nil }
             if quote != nil && chat.quote == quote { chat.quote = nil }
         }
         let note = note, content = content
         let requestID = accepted.acceptedID!
+        if let basis = request.basis { ai.sentBasis[requestID] = basis }
+        ai.held[requestID] = AIModel.HeldAsk(request: request, quote: quote)
         ai.conversations.preparing(request.space, request: requestID, busy: true)
         chat.task = Task {
             var temporaryPDF: URL?
@@ -1273,14 +1594,18 @@ struct ChatPanel: View {
             var started = false
             do {
                 var submission = accepted
-                if request.pdf, let content {
+                if request.pdf, let source = try await pdfSource(request.sourceNoteID, shown: note, content: content) {
+                    let (pdfNote, pdfContent) = source
                     chat.status = uiText("chat.preparing_the_note_pdf")
-                    submission.pdfPageOrder = content.order
-                    if let reused = await ai.service.reusableNotePDF(for: submission) {
+                    submission.pdfPageOrder = pdfContent.order
+                    if let reused = await ai.service.reusableNotePDF(for: submission, in: pdfContent) {
                         submission.pdf = reused
                     } else {
-                        temporaryPDF = try await AIModel.notePDF(note: note, content: content, requestID: requestID)
-                        submission.pdf = temporaryPDF
+                        let made = try await AIModel.notePDF(note: pdfNote, content: pdfContent, requestID: requestID,
+                                                             for: request.sourceNoteID)
+                        temporaryPDF = made.url
+                        submission.pdf = made.url
+                        submission.pdfParts = made.parts
                     }
                     submission.onPDFSelection = { picked in
                         if picked.kind == .part {
@@ -1294,23 +1619,34 @@ struct ChatPanel: View {
                 started = true
                 try await ai.ask(submission) { chat.status = $0 }
                 chat.attachments.removeAll { request.attachments.contains($0) }
+                ai.held[requestID] = nil
             } catch {
                 if !started {
                     do { try ai.service.finishPreparation(accepted, error: error) }
-                    catch { chat.failure = AIModel.message(error) }
+                    catch {
+                        chat.failure = AIModel.message(error)
+                        chat.heldFailure = AIModel.HeldAsk(request: request, quote: quote)
+                    }
                 } else if !(error is CancellationError),
                           ai.conversations.read(request.space).conversations.first(where: { $0.id == request.thread })?.turns.first(where: { $0.id == accepted.acceptedID })?.error == nil {
                     chat.failure = AIModel.message(error)
+                    chat.heldFailure = AIModel.HeldAsk(request: request, quote: quote)
                 }
                 if asked && chat.draft.isEmpty {
                     chat.draft = typed
-                    if let quote, chat.quote == nil { chat.quote = quote }
+                    if let quote, chat.quote == nil { chat.quote = quote; chat.quoteNote = note.id }
                 }
             }
             chat.busy = false
             chat.status = nil
             chat.task = nil
         }
+    }
+
+    private func pdfSource(_ requested: String, shown: LocalNote, content: NoteContent?) async throws -> (LocalNote, NoteContent)? {
+        if requested == shown.id { return content.map { (shown, $0) } }
+        let other = try BrimPDFSource.other(requested, listed: model.notes)
+        return (other, await Task.detached(priority: .userInitiated) { NoteContent(note: other) }.value)
     }
 
     private func pickAttachments() {
@@ -1378,7 +1714,7 @@ struct ChatPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(uiText("AI가 이 대화를 요약하고, 그 요약을 첫 답으로 새 대화를 시작해요. 다음 질문부터는 긴 앞 대화 대신 요약이 가서 맥락과 비용이 줄어요. 요약에는 질문 한 번만큼 비용이 들어요."))
                     .font(.pen(12)).foregroundStyle(Pal.quiet).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-                PenButton(label: chat.compacting ? uiText("대화를 요약하고 있어요.") : uiText("요약해서 새 대화로"), icon: "ic_sparkles",
+                PenButton(label: chat.compacting ? uiText("대화를 요약하고 있어요.") : uiText("요약해서 새 대화로"), icon: "ic_brim",
                           style: .outline, size: 13, height: 32) { compactConversation() }
                     .disabled(!enabled).opacity(enabled ? 1 : 0.4)
             }
@@ -1398,18 +1734,35 @@ struct ChatPanel: View {
     }
 
     private func compactConversation() {
-        guard !chat.busy, !chat.compacting, let p = chosenProvider() else { return }
+        guard !chat.busy, !chat.compacting, !chat.asking, let p = chosenProvider() else { return }
         dismissCard()
-        let space = chat.space, thread = chat.thread, noteID = note.id
+        if ai.agreed(p) { compact(p, consented: false); return }
+        chat.asking = true
+        let remember = ConsentChoice()
+        let parts = [ChatConsent.Item.noImage, .history].map(BrimWords.consent)
+        overlays.show(DialogSpec(title: uiText("chat.send_to", "\(ai.label(p))"), width: 600,
+                                 content: AnyView(ConsentView(parts: parts, image: nil, choice: remember)),
+                                 buttons: [
+                                     DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                     DialogButton(label: uiText("chat.send.chat"), role: .primary) {
+                                         chat.asking = false
+                                         if remember.on { ai.agree(p) }
+                                         compact(p, consented: true)
+                                     },
+                                 ], closed: { chat.asking = false }))
+    }
+
+    private func compact(_ p: String, consented: Bool) {
+        let space = chat.space, thread = chat.thread, noteID = note.id, window = panelWindow
         let panel = chat
         panel.compacting = true
         overlays.notify(uiText("대화를 요약하고 있어요."))
         Task {
             defer { panel.compacting = false }
             do {
-                let id = try await ai.compact(p, space: space, thread: thread)
+                let id = try await ai.compact(p, space: space, thread: thread, consented: consented)
                 try ai.conversations.activate(id, in: space)
-                let next = ai.panel(noteID)
+                let next = ai.panel(noteID, in: window)
                 next.open = true
                 next.focusTick += 1
             } catch {
@@ -1418,11 +1771,11 @@ struct ChatPanel: View {
         }
     }
 
-    private func describeNote() -> String {
-        let shown = capture.visiblePositions().isEmpty ? [position] : capture.visiblePositions()
-        let pages = shown.map { at -> ChatContext.Page in
+    private func describeNote(_ numbers: [Int]) -> String {
+        let pages = numbers.map { number -> ChatContext.Page in
+            let at = number - 1
             let boxes = content.flatMap { c in c.order.indices.contains(at) ? c.textBoxes(slot: c.order[at]).map(\.text) : nil } ?? []
-            return ChatContext.Page(number: at + 1, textBoxes: boxes)
+            return ChatContext.Page(number: number, textBoxes: boxes)
         }
         return ChatContext.describeNote(title: note.name, isPDF: note.kind == .pdf, pageCount: content?.pageCount ?? note.pages,
                                         folder: note.folder, pages: pages)
@@ -1457,6 +1810,30 @@ struct ConsentView: View {
     }
 }
 
+func answerLine(_ turn: ChatTurn, note: String?, order: [Int]?, now: Date = Date()) -> (shown: String, full: String) {
+    var shown = [String]()
+    if let note { shown.append(note) }
+    if let slot = turn.pageSlot, let index = order?.firstIndex(of: slot) { shown.append(uiText("chat.page", "\(index + 1)")) }
+    var flags = [String]()
+    if turn.revisionOf != nil { flags.append(uiText("chat.regenerated")) }
+    else if turn.replyTo != nil { flags.append(uiText("chat.reply")) }
+    if turn.status == .interrupted { flags.append(uiText("chat.stopped")) }
+    if turn.status == .failed { flags.append(uiText("chat.failed")) }
+    var full = shown
+    if let time = turn.createdAt {
+        let date = Date(timeIntervalSince1970: Double(time) / 1000)
+        let locale = InterfaceLanguage.shared.locale
+        let calendar = Calendar.current
+        let short: Date.FormatStyle = calendar.isDate(date, inSameDayAs: now) ? .dateTime.hour().minute()
+            : calendar.isDate(date, equalTo: now, toGranularity: .year) ? .dateTime.month(.abbreviated).day().hour().minute()
+            : .dateTime.year().month(.abbreviated).day()
+        shown.append(date.formatted(short.locale(locale)))
+        full.append(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: locale)))
+    }
+    if let model = turn.by, !model.isEmpty { full.append(model) }
+    return ((shown + flags).joined(separator: ", "), (full + flags).joined(separator: ", "))
+}
+
 func turnMetadata(_ turn: ChatTurn, order: [Int]? = nil) -> String {
     var parts = [String]()
     if let slot = turn.pageSlot, let index = order?.firstIndex(of: slot) { parts.append(uiText("chat.page", "\(index + 1)")) }
@@ -1469,11 +1846,12 @@ func turnMetadata(_ turn: ChatTurn, order: [Int]? = nil) -> String {
     else if turn.replyTo != nil { parts.append(uiText("chat.reply")) }
     if turn.status == .interrupted { parts.append(uiText("chat.stopped")) }
     if turn.status == .failed { parts.append(uiText("chat.failed")) }
-    return parts.joined(separator: " · ")
+    return parts.joined(separator: ", ")
 }
 
 struct ConversationSheet: View {
     let space: String?
+    let window: UUID
     let reopen: () -> Void
     let open: (LocalNote, String, ChatTurn?) -> Void
     @Environment(AIModel.self) private var ai
@@ -1484,17 +1862,18 @@ struct ConversationSheet: View {
     @State private var sessions: [ChatSessionRecord] = []
     @State private var wholeLibrary = true
 
-    static func show(space: String?, ai: AIModel, overlays: Overlays, openNote: @escaping (LocalNote) -> Void) {
-        let sheet = ConversationSheet(space: space, reopen: { show(space: space, ai: ai, overlays: overlays, openNote: openNote) }) { note, thread, turn in
+    static func show(space: String?, ai: AIModel, model: AppModel, window: UUID, overlays: Overlays, openNote: @escaping (LocalNote) -> Void) {
+        let sheet = ConversationSheet(space: space, window: window,
+                                      reopen: { show(space: space, ai: ai, model: model, window: window, overlays: overlays, openNote: openNote) }) { note, thread, turn in
             do { try ai.conversations.activate(thread, in: note.id) }
             catch { overlays.notify(uiError(error)); return }
-            let panel = ai.panel(note.id)
+            let panel = ai.panel(note.id, in: NoteWindows.showing(note.id, from: window, open: model.openNotes))
             panel.focusTurn = turn?.id
             panel.open = true
             overlays.dialog = nil
             if space == nil || (ai.conversations.perNote && space != note.id) { openNote(note) }
         }
-        overlays.show(DialogSpec(title: uiText("chat.sessions"), width: 600, content: AnyView(sheet), buttons: [DialogButton(label: uiText("range.close")) {}]))
+        overlays.show(DialogSpec(title: uiText("chat.sessions"), width: 600, content: AnyView(sheet), buttons: [DialogButton(label: uiText("range.close"), role: .cancel) {}]))
     }
 
     var body: some View {
@@ -1503,7 +1882,7 @@ struct ConversationSheet: View {
                 Text(uiText("chat.when_switching_notes")).font(.pen(13))
                 Picker(uiText("chat.when_switching_notes"), selection: Binding(get: { ai.conversations.perNote }, set: { enabled in
                     ai.conversations.setPerNote(enabled, viewing: space)
-                    if let space { ai.panel(space).open = true }
+                    if let space { ai.panel(space, in: window).open = true }
                 })) {
                     Text(uiText("chat.mode_keep")).tag(false)
                     Text(uiText("chat.mode_note")).tag(true)
@@ -1541,7 +1920,7 @@ struct ConversationSheet: View {
                                 Button(uiText("chat.delete_chat"), role: .destructive) {
                                     confirm(uiText("chat.delete_chat"), uiText("chat.delete_all_questions_and_answers_in", "\(session.chat.interfaceTitle)"), uiText("chat.delete")) {
                                         try ai.deleteSession(session.chat.id, in: session.note.id)
-                                        if space == session.note.id { ai.panel(session.note.id).open = true }
+                                        if space == session.note.id { ai.panel(session.note.id, in: window).open = true }
                                     }
                                 }
                             } label: { Image(systemName: "ellipsis.circle") }
@@ -1555,7 +1934,7 @@ struct ConversationSheet: View {
                                 Text(record.turn.question).font(.pen(14, true)).lineLimit(2)
                                 Text(record.turn.answer.isEmpty ? record.turn.error ?? "" : record.turn.answer)
                                     .font(.pen(13)).lineLimit(2)
-                                Text([record.note.name, turnMetadata(record.turn)].filter { !$0.isEmpty }.joined(separator: " · "))
+                                Text([record.note.name, turnMetadata(record.turn)].filter { !$0.isEmpty }.joined(separator: ", "))
                                     .font(.pen(11)).foregroundStyle(Pal.muted)
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain)
@@ -1571,7 +1950,7 @@ struct ConversationSheet: View {
                 }
             }.frame(height: 300)
             if let space {
-                let owner = ai.panel(space).space
+                let owner = ai.panel(space, in: window).space
                 DisclosureGroup(uiText("chat.chat_context_and_memos")) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
@@ -1615,9 +1994,9 @@ struct ConversationSheet: View {
     }
 
     private func confirm(_ title: String, _ message: String, _ action: String, work: @escaping () async throws -> Void) {
-        overlays.show(DialogSpec(title: title, message: message, buttons: [
-            DialogButton(label: uiText("c.cancel")) { reopen() },
-            DialogButton(label: action) {
+        overlays.show(DialogSpec(title: title, message: message, icon: "ic_trash_2", tone: .danger, buttons: [
+            DialogButton(label: uiText("c.cancel"), role: .cancel) { reopen() },
+            DialogButton(label: action, role: .danger) {
                 Task {
                     do { try await work() } catch { overlays.notify(AIModel.message(error, fallback: uiText("chat.cannot_save"))) }
                     reopen()
@@ -1629,8 +2008,8 @@ struct ConversationSheet: View {
     private func ask(_ title: String, _ initial: String, save: @escaping (String) throws -> Void) {
         let box = TextBox(text: initial)
         overlays.show(DialogSpec(title: title, content: AnyView(TextBoxField(box: box)), buttons: [
-            DialogButton(label: uiText("c.cancel")) { reopen() },
-            DialogButton(label: uiText("c.save"), keepOpen: true) {
+            DialogButton(label: uiText("c.cancel"), role: .cancel) { reopen() },
+            DialogButton(label: uiText("c.save"), role: .primary, keepOpen: true) {
                 let value = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !value.isEmpty else { box.error = uiText("chat.enter_some_text"); return }
                 do { try save(value) } catch { overlays.notify(AIModel.message(error, fallback: uiText("chat.cannot_save"))) }
@@ -1651,7 +2030,7 @@ enum ChatExporter {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             guard let latest = ai.conversations.records(in: session.note.id).first(where: { $0.id == session.chat.id }) else {
-                throw ChatProblem(uiText("chat.cannot_find_the_chat"))
+                throw ChatProblem(.cht013)
             }
             try latest.exported(as: format, note: session.note.name, heading: uiMessage).write(to: url, options: .atomic)
             overlays.notify(uiText("chat.chat_exported"))
@@ -1766,12 +2145,16 @@ private struct SuggestChip: View {
 private struct HoldToEdit: ViewModifier {
     @Binding var held: String?
     let id: String
+    var prepare: (() -> Void)? = nil
     let edit: () -> Void
 
     func body(content: Content) -> some View {
         content
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in held = id; edit() })
-            .contextMenu { Button(uiText("문구 고치기")) { edit() } }
+            .contextMenu {
+                Button(uiText("문구 고치기")) { edit() }
+                if let prepare { Button(uiText("입력칸에 넣기"), action: prepare) }
+            }
     }
 }
 
@@ -1917,7 +2300,7 @@ private struct ScrollViewFinder: NSViewRepresentable {
 private enum OpenCopies {
     static let root: URL = {
         let root = FileManager.default.temporaryDirectory.appending(path: "PenLens-ai-files")
-        try? FileManager.default.removeItem(at: root)
+        ErrorLog.attempt("chat.file.temp") { try FileManager.default.removeItem(at: root) }
         return root
     }()
 }

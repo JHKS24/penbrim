@@ -14,8 +14,8 @@ enum MathStore {
     static let catalog: MathCatalog.Catalog = MathCatalog.load()
     static let formulas: MathFormulas = {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: Bundle.main.bundleIdentifier ?? "kr.penlens.mac")
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            .appending(path: Bundle.main.bundleIdentifier ?? TestMode.realService)
+        ErrorLog.attempt("math.folder") { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         return MathFormulas(file: folder.appending(path: "MathFormulas.json"))
     }()
     static var korean: Bool { InterfaceLanguage.shared.locale.language.languageCode?.identifier != "en" }

@@ -1,3 +1,5 @@
+import Foundation
+
 public enum MathText {
     public enum Kind: String, Sendable { case inline, display }
     public struct Math: Equatable, Sendable {
@@ -21,6 +23,11 @@ public enum MathText {
     public struct Parsed: Equatable, Sendable {
         public let math: [Math]
         public let tables: [Table]
+    }
+
+    public static func holds(_ text: String, tex: String, at range: NSRange) -> Bool {
+        guard let m = parse(text).math.first(where: { $0.start == range.location && $0.end == NSMaxRange(range) }) else { return false }
+        return (text as NSString).substring(with: NSRange(location: m.texStart, length: m.texEnd - m.texStart)) == tex
     }
 
     public static func parse(_ text: String) -> Parsed {

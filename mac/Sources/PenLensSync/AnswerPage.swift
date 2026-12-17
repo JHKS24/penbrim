@@ -7,7 +7,7 @@ public enum AnswerPage {
     }
     public static func html(for markdown: String) -> String {
         let template = try? String(contentsOf: baseURL.appendingPathComponent("answer.html"), encoding: .utf8)
-        let data = try! JSONEncoder().encode(markdown)
+        let data = (try? JSONEncoder().encode(markdown)) ?? Data(#""""#.utf8)
         let literal = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "</", with: "<\\/")
             .replacingOccurrences(of: "\u{2028}", with: "\\u2028").replacingOccurrences(of: "\u{2029}", with: "\\u2029")
         let theme = "<style>:root{--ink:#202431;--muted:#51596A;--accent:#364D9B;--neutral:#F4F5F8;--border:#D9DDE5}" +

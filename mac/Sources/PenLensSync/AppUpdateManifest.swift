@@ -1,16 +1,18 @@
 import CryptoKit
 import Foundation
 
-public struct AppUpdateError: Error, CustomStringConvertible, Sendable {
-    public let description: String
-    public init(_ message: String) { description = message }
+public struct AppUpdateError: Error, CustomStringConvertible, Sendable, CodedError {
+    public let errorCode: ErrorCode
+    public let errorArguments: [String]
+    public var description: String { ErrorText.text(errorCode, errorArguments) }
+    public init(_ errorCode: ErrorCode, _ arguments: String...) { self.errorCode = errorCode; errorArguments = arguments }
 }
 
 enum UpdateLimits {
     static let manifest: Int64 = 16 * 1024
     static let mac: Int64 = 256 * 1024 * 1024
     static let bundleID = "kr.penlens.mac"
-    static func bad() -> AppUpdateError { AppUpdateError("GitHub 업데이트 정보의 형식이나 파일 이름이 올바르지 않아요.") }
+    static func bad() -> AppUpdateError { AppUpdateError(.upd020) }
     static func integer(_ value: Any?) throws -> Int64 {
         guard let number = value as? NSNumber, ["q", "i", "s", "l"].contains(String(cString: number.objCType)),
               number.int64Value > 0 else { throw bad() }
@@ -60,7 +62,7 @@ enum UpdateDigest {
         var sha = SHA256(), total: Int64 = 0
         while let bytes = try input.read(upToCount: 64 * 1024), !bytes.isEmpty {
             total += Int64(bytes.count)
-            guard total <= cap else { throw AppUpdateError("업데이트 파일이 허용 크기를 넘었어요.") }
+            guard total <= cap else { throw AppUpdateError(.upd019) }
             sha.update(data: bytes)
         }
         guard total > 0 else { throw UpdateLimits.bad() }
@@ -69,6 +71,6 @@ enum UpdateDigest {
     static func verify(_ file: URL, size: Int64, sha256: String) throws {
         guard size > 0, size <= UpdateLimits.mac else { throw UpdateLimits.bad() }
         let actual = try inspect(file, cap: size)
-        guard actual.size == size, actual.sha256 == sha256 else { throw AppUpdateError("업데이트 파일의 크기나 SHA-256이 맞지 않아요.") }
+        guard actual.size == size, actual.sha256 == sha256 else { throw AppUpdateError(.upd018) }
     }
 }

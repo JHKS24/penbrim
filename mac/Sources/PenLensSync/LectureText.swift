@@ -152,8 +152,8 @@ public struct LectureTextStore {
 
 extension String {
     func tutorMatch(_ pattern: String) -> [String]? {
-        let regex = try! NSRegularExpression(pattern: pattern)
-        guard let m = regex.firstMatch(in: self, range: NSRange(startIndex..., in: self)) else { return nil }
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let m = regex.firstMatch(in: self, range: NSRange(startIndex..., in: self)) else { return nil }
         return (0..<m.numberOfRanges).map { i in Range(m.range(at: i), in: self).map { String(self[$0]) } ?? "" }
     }
 }

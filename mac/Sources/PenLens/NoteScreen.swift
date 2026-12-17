@@ -7,12 +7,13 @@ import UniformTypeIdentifiers
 
 struct NoteScreen: View {
     let note: LocalNote
+    var startAt: Int? = nil
     let openRecordNote: (LocalNote) -> Void
     let back: () -> Void
     @Environment(Overlays.self) private var overlays
     @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.backRouter) private var backRouter
+    @Environment(\.panelWindow) private var panelWindow
     @Environment(\.titleInset) private var titleInset
     @AppStorage("page-rail") private var railOpen = false
     @AppStorage(NoteDark.key) private var noteDark = true
@@ -27,6 +28,7 @@ struct NoteScreen: View {
     @State private var bridge = EditBridge()
     @State private var pageTick = 0
     @State private var pageManager: PageManagerModel?
+    @State private var recordingOpen = false
     @State private var magnification: CGFloat = 1
     @State private var position = 0
     @State private var scrollTick = 0
@@ -39,7 +41,9 @@ struct NoteScreen: View {
     @State private var finding = false
     @State private var jump: Int?
     @State private var resume = ReadingSpot?.none
+    @State private var startedAt = false
     @State private var bookmarks: Set<Int> = []
+    @State private var cardCount: (stamp: String, count: Int)?
     @State private var audio = RecordingPlayer()
     @FocusState private var searchFocused: Bool
     @AppStorage("ai-panel-width") private var panelWidth: Double = PanelEdge.standard
@@ -49,51 +53,9 @@ struct NoteScreen: View {
     private var panelRange: ClosedRange<CGFloat> { 300...max(301, rowWidth - (railOpen ? 139 : 10) - 320) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Group { if searching { searchBar } else { header } }
-                .frame(height: 56)
-                .padding(.leading, 6).padding(.trailing, 8)
-                .padding(.top, titleInset)
-                .background(Pal.paper)
-            Rectangle().fill(Pal.border).frame(height: 1)
-            if editor != nil && !editState.reading {
-                EditToolbar(state: editState) { action in
-                    switch action {
-                    case .math: openMath()
-                    case .calculator: openCalculator()
-                    default: bridge.perform(action)
-                    }
-                }
-                Rectangle().fill(Pal.border).frame(height: 1)
-            }
-            HStack(spacing: 0) {
-                if railOpen, let content {
-                    let _ = pageTick
-                    PageRail(content: content, order: content.order, position: position, bookmarks: bookmarks,
-                             move: editor == nil || editState.reading ? nil : { order, slot in
-                                 bridge.stack?.setPageOrder(order, focus: slot)
-                             }, go: { jump = $0 })
-                        .frame(width: 128)
-                    Rectangle().fill(Pal.border).frame(width: 1)
-                }
-                HStack(spacing: 0) {
-                    canvas.environment(\.layoutDirection, readingDirection)
-                    if ai.panel(note.id).open {
-                        PanelEdge(width: $panelWidth, range: panelRange, onLeft: panelOnLeft).zIndex(1)
-                        ChatPanel(note: note, content: content, position: position, capture: capture, chat: ai.panel(note.id),
-                                  panelOnLeft: $panelOnLeft, openRecordNote: openRecordNote,
-                                  pin: { title, body in bridge.stack?.tuckPageNote(title: title, body: body) }) { ai.panel(note.id).open = false }
-                            .id(ObjectIdentifier(ai.panel(note.id)))
-                            .environment(\.layoutDirection, readingDirection)
-                            .frame(width: min(max(CGFloat(panelWidth), panelRange.lowerBound), panelRange.upperBound))
-                            .transition(.move(edge: .trailing))
-                    }
-                }
-                .environment(\.layoutDirection, panelOnLeft ? .rightToLeft : .leftToRight)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
-        }
-        .background(Pal.bg)
+        screen
+        .disabled(pageManager != nil)
+        .overlay { overviewLayer }
         .task(id: note.id + String(note.received.timeIntervalSince1970) + (note.driveOnly ? "d" : "")) {
             let note = note
             editor = nil
@@ -109,25 +71,36 @@ struct NoteScreen: View {
             if editor == nil { content = await Task.detached(priority: .userInitiated) { NoteContent(note: note) }.value }
             if content?.orderDamaged == true { overlays.notify(uiText("note.cannot_read_the_saved_page_order_showing_the_original")) }
             bookmarks = content?.note.bookmarks() ?? []
+            if let startAt, !startedAt, let content, content.order.indices.contains(startAt) { startedAt = true; jump = startAt }
             flashPill()
+            if let live = content?.note {
+                cardCount = await Task.detached(priority: .utility) { (live.cardStamp, live.reviewCards().count) }.value
+            }
         }
-        .onChange(of: ai.panel(note.id).sourcePage, initial: true) { _, _ in jumpToRecord() }
+        .onChange(of: ai.panel(note.id, in: panelWindow).sourcePage, initial: true) { _, _ in jumpToRecord() }
         .onChange(of: content?.order) { _, _ in jumpToRecord() }
+        .onChange(of: ai.conversations.session(for: note.id)) { old, new in ai.follow(old, to: new, in: panelWindow) }
         .task(id: query) { await find() }
         .onAppear {
-            if let spot = ReadingSpot.load(note.id) {
+            bridge.openTurn = { [note] turnID in ai.showTurn(turnID, note: note, in: panelWindow) }
+            bridge.findTurn = { noteID in answerTurn(for: noteID) }
+            bridge.dialog = { [overlays] spec in overlays.show(spec) }
+            capture.selection = { [bridge] in bridge.stack?.selectionPicture() }
+            capture.selectedPage = { [bridge, editState] in editState.hasSelection ? bridge.stack?.selectedPage : nil }
+            if startAt == nil, let spot = ReadingSpot.load(note.id) {
                 resume = spot
                 magnification = min(max(CGFloat(spot.zoom), PagesView.minZoom), PagesView.maxZoom)
             }
-            if let source = ai.panel(note.id).sourcePage, source.note == note.id {
+            if let source = ai.panel(note.id, in: panelWindow).sourcePage, source.note == note.id {
                 resume = ReadingSpot(slot: source.slot, x: 0.5, y: 0, zoom: Double(magnification))
             }
             backRouter?.set("note") {
-                if searching { closeSearch() } else if ai.panel(note.id).open { toggleChat() } else { back() }
+                if searching { closeSearch() } else if ai.panel(note.id, in: panelWindow).open { toggleChat() } else { back() }
                 return true
             }
         }
-        .onDisappear { backRouter?.remove("note"); audio.stop(); tutor?.detach(); tutor = nil }
+        .onDisappear { backRouter?.remove("note"); audio.stop(); tutor?.detach(); tutor = nil; overlays.overview = false }
+        .onChange(of: pageManager != nil) { _, shown in overlays.overview = shown }
         .onChange(of: editor.map(ObjectIdentifier.init)) { syncTutor() }
         .onReceive(NotificationCenter.default.publisher(for: TutorChoices.changed)) { _ in syncTutor() }
         .onChange(of: scrollTick) { _, _ in flashPill() }
@@ -136,7 +109,72 @@ struct NoteScreen: View {
             pageManager?.refresh(bridge.stack?.content ?? content, position: position)
         }
         .onChange(of: position) { _, now in pageManager?.refresh(nil, position: now) }
-        .background {
+        .background { shortcuts }
+    }
+
+    @ViewBuilder private var overviewLayer: some View {
+        if let pageManager {
+            GeometryReader { window in
+                ZStack {
+                    Pal.scrim.onTapGesture { closeOverview() }.accessibilityHidden(true)
+                    overview(pageManager, window: window.size)
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private var screen: some View {
+        VStack(spacing: 0) {
+            Group { if searching { searchBar } else { header } }
+                .frame(height: 56)
+                .padding(.leading, 6).padding(.trailing, 8)
+                .padding(.top, titleInset)
+                .background(Pal.paper)
+            Rectangle().fill(Pal.border).frame(height: 1)
+            if editor != nil && !editState.reading {
+                EditToolbar(state: editState, act: { action in
+                    switch action {
+                    case .math: openMath()
+                    case .calculator: openCalculator()
+                    default: bridge.perform(action)
+                    }
+                }, insertMore: { frame in insertMore(frame) }, layers: { close in
+                    AnyView(LayerCard(model: LayerListModel(stack: bridge.stack), close: close))
+                }, recording: { close in recordingCard(close) }, recordingOpen: $recordingOpen, covered: pageManager != nil)
+                Rectangle().fill(Pal.border).frame(height: 1)
+            }
+            HStack(spacing: 0) {
+                if railOpen, let content {
+                    let _ = pageTick
+                    PageRail(content: content, order: content.order, position: position, bookmarks: bookmarks,
+                             move: editor == nil || editState.reading ? nil : { order, slot in
+                                 bridge.stack?.setPageOrder(order, focus: slot)
+                             }, go: { jump = $0 })
+                        .frame(width: 128)
+                    Rectangle().fill(Pal.border).frame(width: 1)
+                }
+                HStack(spacing: 0) {
+                    canvas.environment(\.layoutDirection, readingDirection)
+                    if ai.panel(note.id, in: panelWindow).open {
+                        PanelEdge(width: $panelWidth, range: panelRange, onLeft: panelOnLeft).zIndex(1)
+                        ChatPanel(note: note, content: content, position: position, capture: capture, chat: ai.panel(note.id, in: panelWindow),
+                                  panelOnLeft: $panelOnLeft, openRecordNote: openRecordNote,
+                                  insertAnswer: insertAnswer) { ai.panel(note.id, in: panelWindow).open = false }
+                            .id(ObjectIdentifier(ai.panel(note.id, in: panelWindow)))
+                            .environment(\.layoutDirection, readingDirection)
+                            .frame(width: min(max(CGFloat(panelWidth), panelRange.lowerBound), panelRange.upperBound))
+                            .transition(.move(edge: .trailing))
+                    }
+                }
+                .environment(\.layoutDirection, panelOnLeft ? .rightToLeft : .leftToRight)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        }
+        .background(Pal.bg)
+    }
+
+    private var shortcuts: some View {
             Group {
                 Button("") { openSearch() }.keyboardShortcut("f")
                 Button("") { toggleRail() }.keyboardShortcut("s", modifiers: [.control, .command])
@@ -152,10 +190,27 @@ struct NoteScreen: View {
                 Button("") { undoKey(redo: false) }.keyboardShortcut("z")
                 Button("") { undoKey(redo: true) }.keyboardShortcut("z", modifiers: [.command, .shift])
             }
+            .disabled(pageManager != nil)
             .opacity(0)
             .allowsHitTesting(false)
-        }
     }
+
+    private func insertAnswer(_ turnID: String?, _ body: String, _ slot: Int?) -> Int? {
+        guard let stack = bridge.stack else { return nil }
+        let order = stack.content.order
+        if let turnID {
+            let id = BrimNoteID.make(turnID)
+            let there = stack.notesLayer.notes.first { $0.id == id }?.slot
+            let target = there ?? slot.flatMap { order.contains($0) ? $0 : nil } ?? stack.currentSlot
+            if let target, target != stack.currentSlot, let index = order.firstIndex(of: target) { jump = index }
+            return stack.insertAnswerNote(turnID: turnID, body: body, slot: target)
+        }
+        let target = slot.flatMap { order.contains($0) ? $0 : nil } ?? stack.currentSlot
+        if let target, target != stack.currentSlot, let index = order.firstIndex(of: target) { jump = index }
+        return stack.tuckPageNote(title: uiText("브림 답"), body: body, slot: target)
+    }
+
+    private func answerTurn(for noteID: String) -> String? { ai.answerTurn(for: noteID, note: note) }
 
     private func openMath() {
         guard let stack = bridge.stack else { return }
@@ -171,8 +226,8 @@ struct NoteScreen: View {
         }
         overlays.show(DialogSpec(title: uiText(here == nil ? "수식" : "수식 고치기"), width: 640,
                                  content: AnyView(MathEditor(model: model, close: { overlays.dialog = nil }, insert: insert)), buttons: [
-            DialogButton(label: uiText("c.cancel")) {},
-            DialogButton(label: uiText(here == nil ? "넣기" : "바꾸기"), keepOpen: true, run: insert),
+            DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+            DialogButton(label: uiText(here == nil ? "넣기" : "바꾸기"), role: .primary, keepOpen: true, run: insert),
         ]))
     }
 
@@ -194,14 +249,14 @@ struct NoteScreen: View {
         }
         overlays.show(DialogSpec(title: uiText("공학용 계산기"), width: 680,
                                  content: AnyView(CalculatorPanel(model: model, close: { overlays.dialog = nil })), buttons: [
-            DialogButton(label: uiText("닫기")) {},
+            DialogButton(label: uiText("닫기"), role: .cancel) {},
             DialogButton(label: uiText("식과 함께 넣기"), keepOpen: true) { put(true) },
-            DialogButton(label: uiText("결과 넣기"), keepOpen: true) { put(false) },
+            DialogButton(label: uiText("결과 넣기"), role: .primary, keepOpen: true) { put(false) },
         ]))
     }
 
     private func jumpToRecord() {
-        let panel = ai.panel(note.id)
+        let panel = ai.panel(note.id, in: panelWindow)
         guard let source = panel.sourcePage, source.note == note.id, let content else { return }
         panel.sourcePage = nil
         if let index = content.order.firstIndex(of: source.slot) { jump = index }
@@ -218,8 +273,8 @@ struct NoteScreen: View {
                 overlays.notify(uiText("기본 문구로 되돌렸어요."))
             })
         }
-        buttons.append(DialogButton(label: uiText("c.cancel")) {})
-        buttons.append(DialogButton(label: uiText("c.save"), keepOpen: true) {
+        buttons.append(DialogButton(label: uiText("c.cancel"), role: .cancel) {})
+        buttons.append(DialogButton(label: uiText("c.save"), role: .primary, keepOpen: true) {
             let value = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { box.error = uiText("chat.enter_some_text"); return }
             if value == PageStack.pdfQuestion { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(value, forKey: key) }
@@ -234,7 +289,7 @@ struct NoteScreen: View {
     private func syncTutor() {
         if TutorChoices.on, editor != nil {
             guard tutor == nil else { return }
-            tutor = TutorDriver(ai: ai, root: model.library.root, noteID: note.id, folder: note.folder,
+            tutor = TutorDriver(ai: ai, window: panelWindow, root: model.library.root, noteID: note.id, folder: note.folder,
                                 allNoteIDs: { [weak model] in model?.notes.map(\.id) ?? [] },
                                 sealed: { [weak model] in model?.keychain.driveSealed() })
         } else {
@@ -252,15 +307,16 @@ struct NoteScreen: View {
                           editor: editor, editState: editState, bridge: bridge,
                           notify: { overlays.notify($0) }, pagesChanged: { pageTick &+= 1 },
                           askAI: { [id = note.id] question in
-                              let panel = ai.panel(id)
+                              let panel = ai.panel(id, in: panelWindow)
                               panel.pendingAsk = question
                               withAnimation(.easeOut(duration: 0.2)) { panel.open = true }
                           },
                           quoteAI: { [id = note.id] text in
-                              let panel = ai.panel(id)
+                              let panel = ai.panel(id, in: panelWindow)
                               let passage = Quotes.clean(text)
                               guard !passage.isEmpty else { return }
                               panel.quote = passage
+                              panel.quoteNote = id
                               panel.focusTick += 1
                               withAnimation(.easeOut(duration: 0.2)) { panel.open = true }
                           },
@@ -282,62 +338,113 @@ struct NoteScreen: View {
                     .opacity(pillShown ? 1 : 0)
                     .animation(.easeOut(duration: 0.2), value: pillShown)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                    .padding(16)
+                    .padding(.trailing, 16).padding(.bottom, 16 + 42 + 10)
                     .allowsHitTesting(false)
             }
-            if let url = audio.playing {
+            if let url = audio.playing, !recordingOpen {
                 ReplayBar(audio: audio, name: note.recordingItems().first { $0.url == url }?.interfaceName ?? uiText("note.recording"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 16)
             }
-            if abs(magnification - 1) > 0.005 {
-                Button { magnification = 1 } label: {
-                    Text("\(Int((magnification * 100).rounded()))%")
-                        .font(.pen(13, true)).foregroundStyle(Pal.ink)
-                        .padding(.horizontal, 12).frame(height: 34)
-                        .background(Capsule().fill(Pal.glass))
-                        .overlay(Capsule().strokeBorder(Pal.border, lineWidth: 1))
-                        .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
-                }
-                .buttonStyle(.plain)
-                .help(uiText("menu.fit"))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(14)
+            if content != nil {
+                ZoomBox(magnification: $magnification, fitPage: fitPage)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(16)
             }
         }
     }
 
+    private func fitPage() {
+        guard let stack = bridge.pages, !stack.sideways, stack.frames.indices.contains(position), stack.viewportHeight > 0 else {
+            magnification = 1; return
+        }
+        let height = stack.frames[position].height + 2 * PageStack.gap
+        magnification = min(PagesView.maxZoom, max(PagesView.minZoom, stack.viewportHeight / max(height, 1)))
+        jump = position
+    }
+
     private var header: some View {
         HStack(spacing: 0) {
-            IconButton(icon: "ic_arrow_left", help: uiText("note.back_to_library"), action: back)
+            IconButton(icon: "ic_arrow_left", help: uiText("note.back_to_library"), box: 36, size: 20, action: back)
             IconButton(icon: "ic_panel_left", help: railOpen ? uiText("페이지 목록 숨기기 (⌃⌘S)") : uiText("페이지 목록 보기 (⌃⌘S)"),
-                       action: toggleRail)
-            Text(note.name).font(.pen(18, true)).foregroundStyle(Pal.ink).lineLimit(1)
-                .padding(.leading, 4).padding(.trailing, 6)
+                       selected: railOpen, box: 36, size: 20, action: toggleRail)
+                .padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 0) {
+                Button(action: renameNote) {
+                    Text(note.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Pal.ink).lineLimit(1)
+                        .padding(.horizontal, 6).frame(height: 25).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(radius: 6))
+                .help(uiText("c.rename"))
+                Text(note.folder.isEmpty ? uiText("폴더 없음") : FolderPath.label(note.folder))
+                    .font(.system(size: 11)).foregroundStyle(Pal.quiet).lineLimit(1)
+                    .padding(.horizontal, 6)
+            }
+            .padding(.leading, 4).padding(.trailing, 8)
             Spacer(minLength: 0)
             if let content, content.pageCount > 0 {
-                Button { showPageManager() } label: {
-                    Text("\(min(position + 1, content.pageCount)) / \(content.pageCount)")
-                        .font(.pen(13, true)).foregroundStyle(Pal.ink).monospacedDigit()
-                        .padding(.horizontal, 14).frame(height: 34)
-                        .background(Capsule().fill(Pal.neutral))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(PressStyle(radius: 17))
-                .help(uiText("페이지 관리"))
-                .padding(.trailing, 4)
+                pageBox(content)
+                    .padding(.trailing, 8)
             }
             if let slot = slotInView {
                 let marked = bookmarks.contains(slot)
                 IconButton(icon: marked ? "ic_bookmark_filled" : "ic_bookmark", help: marked ? uiText("note.remove_bookmark_d") : uiText("note.bookmark_this_page_d"),
-                           selected: marked) { toggleBookmark() }
+                           selected: marked, box: 36, size: 20) { toggleBookmark() }
             }
             if editor != nil {
-                IconButton(icon: "ic_book_open", help: editState.reading ? uiText("editor.read_off") : uiText("editor.read"), selected: editState.reading) { toggleRead() }
+                IconButton(icon: "ic_book_open", help: editState.reading ? uiText("editor.read_off") : uiText("editor.read"),
+                           selected: editState.reading, box: 36, size: 20) { toggleRead() }
             }
-            IconButton(icon: "ic_sparkles", help: uiText("editor.ai_mac"), selected: ai.panel(note.id).open) { toggleChat() }
-            MenuButton(icon: "ic_ellipsis_vertical", help: uiText("editor.more")) { frame in moreMenu(frame) }
+            let open = ai.panel(note.id, in: panelWindow).open
+            Button { toggleChat() } label: {
+                BrimMark(size: 20, tint: open ? Pal.brim : Pal.ink)
+                    .frame(width: 48, height: 36)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(open ? Pal.active : Pal.neutral))
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(PressStyle(radius: 8))
+            .help(uiText("브림 ⌘J"))
+            .accessibilityLabel(uiText("editor.ai_mac"))
+            .accessibilityAddTraits(open ? .isSelected : [])
+            .padding(.horizontal, 4)
+            MenuButton(icon: "ic_ellipsis_vertical", help: uiText("editor.more"), box: 36) { frame in moreMenu(frame) }
         }
+    }
+
+    private func pageBox(_ content: NoteContent) -> some View {
+        HStack(spacing: 2) {
+            IconButton(icon: "ic_layout_grid", help: uiText("한눈에 보기"), box: 36, size: 18) { showPageManager() }
+            Button { showPageManager() } label: {
+                Text("\(min(position + 1, content.pageCount)) / \(content.pageCount)")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.ink).monospacedDigit()
+                    .frame(minWidth: 64).frame(height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(radius: 6))
+            .help(uiText("한눈에 보기"))
+        }
+        .padding(.horizontal, 2)
+        .frame(height: 40)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Pal.neutral))
+    }
+
+    private func renameNote() {
+        guard let editor else {
+            LibraryFlows(model: model, overlays: overlays, shelf: .constant(""), open: { _ in }).rename(note)
+            return
+        }
+        let input = NameInput(note.name)
+        let overlays = overlays, model = model
+        let press = {
+            guard let name = input.value else { return }
+            overlays.dialog = nil
+            guard name != note.name else { return }
+            bridge.stack?.commitTyping()
+            do { try editor.rename(name); model.reloadNotes() } catch { overlays.notify(uiError(error)) }
+        }
+        overlays.show(DialogSpec(title: uiText("c.rename"), content: AnyView(NameField(input: input, hint: uiText("editor.rename_title"), submit: press)),
+                                 buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                           DialogButton(label: uiText("c.save"), role: .primary, keepOpen: true, run: press)]))
     }
 
     private var searchBar: some View {
@@ -428,7 +535,7 @@ struct NoteScreen: View {
     private func toggleRail() { railOpen.toggle() }
 
     private func toggleChat() {
-        let panel = ai.panel(note.id)
+        let panel = ai.panel(note.id, in: panelWindow)
         withAnimation(.easeOut(duration: 0.2)) { panel.open.toggle() }
         if panel.open { panel.focusTick += 1 }
     }
@@ -440,17 +547,19 @@ struct NoteScreen: View {
              MenuEntry(label: uiText("이 쪽에 메모지 붙이기"), icon: "ic_sticky_note", enabled: editor != nil && !editState.reading) {
                  bridge.stack?.addPageNote()
              },
-             MenuEntry(label: uiText("menu.ask_ai"), icon: "ic_sparkles") { if !ai.panel(note.id).open { toggleChat() } }]
+             MenuEntry(label: uiText("menu.ask_ai"), icon: "ic_brim") { if !ai.panel(note.id, in: panelWindow).open { toggleChat() } }]
             + (tutor != nil ? [MenuEntry(label: uiText("강의 자막 넣기"), icon: "ic_captions") { showLectures() }] : []),
+            reviewEntries(),
             [MenuEntry(label: uiText("menu.fullscreen"), icon: "ic_maximize") { (NSApp.mainWindow ?? NSApp.keyWindow)?.toggleFullScreen(nil) },
              MenuEntry(label: uiText("menu.show_rail"), icon: "ic_panel_left", checked: railOpen) { toggleRail() },
-             MenuEntry(label: uiText("페이지 관리"), icon: "ic_layout_grid") { showPageManager() },
+             MenuEntry(label: uiText("한눈에 보기"), icon: "ic_layout_grid") { showPageManager() },
              MenuEntry(label: uiText("페이지 설정"), icon: "ic_settings") { showPageSettings() }]
             + (scheme == .dark ? [MenuEntry(label: uiText("menu.note_invert"), icon: "ic_contrast", checked: noteDark) { NoteDark.set(!noteDark) }] : [])
             + [MenuEntry(label: uiText("menu.zoom_in"), icon: "ic_zoom_in") { magnification = min(PagesView.maxZoom, magnification * 1.25) },
              MenuEntry(label: uiText("menu.zoom_out"), icon: "ic_zoom_out") { magnification = max(PagesView.minZoom, magnification / 1.25) },
-             MenuEntry(label: uiText("menu.fit"), icon: "ic_square_dashed", enabled: abs(magnification - 1) > 0.005) { magnification = 1 }],
-            [MenuEntry(label: uiText("pm.add"), icon: "ic_file_plus", enabled: !editState.reading) {
+             MenuEntry(label: uiText("menu.fit"), icon: "ic_square_dashed", enabled: abs(magnification - 1) > 0.005) { magnification = 1 },
+             MenuEntry(label: uiText("쪽 맞춤"), icon: "ic_maximize") { fitPage() }],
+            [MenuEntry(label: uiText("pm.add"), icon: "ic_file_plus", enabled: editor != nil && !editState.reading) {
                  overlays.show(pageMenu(frame))
              },
              MenuEntry(label: uiText("menu.media"), icon: "ic_paperclip") { showMedia() }],
@@ -458,7 +567,7 @@ struct NoteScreen: View {
             MenuEntry(label: uiText("menu.save_pdf"), icon: "ic_file_down") { bridge.stack?.commitTyping(); PDFSaver.save(content?.note ?? note) { overlays.notify($0) } },
             MenuEntry(label: uiText("menu.share"), icon: "ic_share") { bridge.stack?.commitTyping(); PDFSaver.share(content?.note ?? note, at: frame) { overlays.notify($0) } },
             MenuEntry(label: uiText("menu.print"), icon: "ic_printer") { bridge.stack?.commitTyping(); PDFSaver.print(content?.note ?? note) { overlays.notify($0) } },
-            MenuEntry(label: uiText("set.title"), icon: "ic_settings") { openSettings() },
+            MenuEntry(label: uiText("set.title"), icon: "ic_settings") { overlays.openSettings() },
         ])
     }
 
@@ -467,8 +576,8 @@ struct NoteScreen: View {
         let list = LectureListModel(store: tutor.lectures, noteID: note.id)
         list.notify = { overlays.notify($0) }
         overlays.show(DialogSpec(title: uiText("강의 자막"), width: 480, content: AnyView(LectureList(model: list)),
-                                 buttons: [DialogButton(label: uiText("닫기")) {},
-                                           DialogButton(label: uiText("파일 넣기"), keepOpen: true) { list.add() }]))
+                                 buttons: [DialogButton(label: uiText("닫기"), role: .cancel) {},
+                                           DialogButton(label: uiText("파일 넣기"), role: .primary, keepOpen: true) { list.add() }]))
     }
 
     private var slotInView: Int? {
@@ -520,25 +629,55 @@ struct NoteScreen: View {
         let picker = pdf ? AnyView(PdfTurnPicker(choice: choice))
             : AnyView(NoteStylePicker(choice: choice, sizeEditable: content.isBlank, showsColor: true, showsKeep: false))
         overlays.show(DialogSpec(title: uiText("페이지 설정"), width: pdf ? 440 : 700, content: picker,
-                                 buttons: [DialogButton(label: uiText("c.cancel")) {},
-                                           DialogButton(label: uiText("적용")) {
+                                 buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                           DialogButton(label: uiText("적용"), role: .primary) {
                                                stack.applyStyle(choice.style, layout: choice.layout)
                                            }]))
     }
 
     private func showPageManager() {
         guard let content = bridge.stack?.content ?? content else { return }
-        let model = PageManagerModel(content: content, position: position)
-        pageManager = model
+        bridge.stack?.commitTyping()
+        withAnimation(Motion.easeOut) { pageManager = PageManagerModel(content: content, position: position) }
+    }
+
+    private func closeOverview() { withAnimation(Motion.easeOut) { pageManager = nil } }
+
+    private func overview(_ model: PageManagerModel, window: CGSize) -> some View {
         let writable = editor != nil && !editState.reading
-        overlays.show(DialogSpec(title: uiText("페이지 관리"), width: 900, content: AnyView(
-            PageManager(model: model, editable: writable, deletable: writable && note.kind != .pdf,
-                        go: { index in jump = index; overlays.dialog = nil },
-                        move: { order, slot in bridge.stack?.setPageOrder(order, focus: slot) },
-                        duplicate: { bridge.stack?.duplicatePages($0) },
-                        remove: { bridge.stack?.removePages($0) },
-                        add: { bridge.stack?.addPage(after: max(0, (bridge.stack?.content.order.count ?? 1) - 1)) })
-        ), buttons: [DialogButton(label: uiText("range.close")) {}]))
+        return PageOverview(model: model, editable: writable, deletable: writable && note.kind != .pdf, bookmarks: bookmarks, window: window,
+                            go: { index in jump = index; closeOverview() },
+                            move: { order, slot in bridge.stack?.setPageOrder(order, focus: slot) },
+                            duplicate: { bridge.stack?.duplicatePages($0) },
+                            remove: { bridge.stack?.removePages($0) },
+                            add: { bridge.stack?.addPage(after: max(0, (bridge.stack?.content.order.count ?? 1) - 1)) },
+                            close: closeOverview)
+    }
+
+    private func reviewEntries() -> [MenuEntry] {
+        let live = content?.note ?? note
+        let stamp = live.cardStamp
+        let count = cardCount?.stamp == stamp ? cardCount?.count ?? 0 : live.reviewCards().count
+        cardCount = (stamp, count)
+        return [MenuEntry(label: uiText("태그"), icon: "ic_tag") { NoteTagsView.show(notes: [live], model: model, overlays: overlays) },
+                MenuEntry(label: uiText("복습 카드 (%@)", "\(count)"), icon: "ic_notebook_text", enabled: count > 0) {
+                    ReviewCards.show(note: live, editor: editor, current: { editor }, overlays: overlays) { jump = $0 }
+                }]
+    }
+
+    private func insertMore(_ frame: CGRect) -> [MenuEntry] {
+        [MenuEntry(label: uiText("메모지"), icon: "ic_sticky_note") { bridge.stack?.addPageNote() },
+         MenuEntry(label: uiText("note.import_image_or_visualization"), icon: "ic_paperclip") { importVisual() },
+         MenuEntry(label: uiText("pm.add"), icon: "ic_file_plus", more: true) { overlays.show(pageMenu(frame)) }]
+        + (tutor != nil ? [MenuEntry(label: uiText("강의 자막 넣기"), icon: "ic_captions") { showLectures() }] : [])
+    }
+
+    private func recordingCard(_ close: @escaping () -> Void) -> AnyView {
+        guard let content else { return AnyView(EmptyView()) }
+        let slot = bridge.stack?.currentSlot ?? slotInView
+        return AnyView(RecordingCard(note: content.note, content: content, audio: audio, slot: slot,
+                                     page: (slot.flatMap { content.order.firstIndex(of: $0) } ?? position) + 1,
+                                     openMedia: { close(); showMedia() }, close: close))
     }
 
     private func pageMenu(_ frame: CGRect) -> MenuSpec {
@@ -560,7 +699,7 @@ struct NoteScreen: View {
                                      importVisual()
                                  }, DialogButton(label: uiText("tool.paste"), enabled: editor != nil, keepOpen: true) {
                                      pasteVisual()
-                                 }, DialogButton(label: uiText("range.close")) {}]))
+                                 }, DialogButton(label: uiText("range.close"), role: .cancel) {}]))
     }
 
     private func importVisual() {
@@ -605,12 +744,13 @@ struct NoteScreen: View {
 
     private func showVisual(_ visual: VisualAttachment, name: String) {
         overlays.show(DialogSpec(title: name, width: 680, content: AnyView(VisualPreview(attachment: visual) { picture in
-            let panel = ai.panel(note.id)
+            let panel = ai.panel(note.id, in: panelWindow)
             panel.visualReference = AIImage(image: picture, label: name)
+            panel.referenceNote = note.id
             panel.open = true
             panel.focusTick += 1
             overlays.dialog = nil
-        }), buttons: [DialogButton(label: uiText("note.attachments")) { showMedia() }, DialogButton(label: uiText("range.close")) {}]))
+        }), buttons: [DialogButton(label: uiText("note.attachments")) { showMedia() }, DialogButton(label: uiText("range.close"), role: .cancel) {}]))
     }
 }
 
@@ -726,6 +866,7 @@ struct PageThumb: View {
     let number: Int
     let chosen: Bool
     var marked = false
+    var current = false
     var width: CGFloat = 96
     let open: () -> Void
     @State private var image: NSImage?
@@ -739,18 +880,20 @@ struct PageThumb: View {
         VStack(spacing: 0) {
             ZStack {
                 RoundedRectangle(cornerRadius: 4).fill(Pal.paper)
-                RoundedRectangle(cornerRadius: 4).strokeBorder(Pal.border, lineWidth: 1)
                 if let image { Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit) }
+                RoundedRectangle(cornerRadius: 4).strokeBorder(Pal.border, lineWidth: 1)
+                if current { RoundedRectangle(cornerRadius: 4).strokeBorder(Pal.accent, lineWidth: 2) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 Text("\(number)").font(.pen(width > 120 ? 14 : 12, true)).foregroundStyle(chosen ? Pal.accent : Pal.muted)
                 if marked { Icon(name: "ic_bookmark_filled", size: 12, tint: Pal.accent) }
+                if current { Text(uiText("현재")).font(.system(size: width > 120 ? 13 : 11, weight: .semibold)).foregroundStyle(Pal.accent) }
             }
-            .frame(height: 20)
+            .frame(height: width > 120 ? 26 : 20, alignment: .bottom)
         }
         .padding(6)
-        .frame(height: (width / aspect).rounded() + 34)
+        .frame(height: (width / aspect).rounded() + (width > 120 ? 40 : 34))
         .background {
             if chosen {
                 RoundedRectangle(cornerRadius: 10).fill(Pal.active)
@@ -786,21 +929,17 @@ struct MediaList: View {
     var body: some View {
         let items = note.recordingItems()
         let linked = Set(items.flatMap { $0.transcripts.map(\.attachment) })
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(items) { item in
-                    RecordingRow(note: note, item: item, desk: desk, audio: audio, play: play, open: $open)
-                }
-                ForEach(Self.userFiles(note).filter { !linked.contains($0) }, id: \.self) { name in
-                    let visual = VisualAttachment.extensions.contains((name as NSString).pathExtension.lowercased())
-                    row(icon: "ic_paperclip", title: Self.displayName(name), detail: uiText("note.attachment")) {
-                        if visual { preview(name) } else { open(name) }
-                    }.contextMenu { Button(uiText("note.open_original_file")) { open(name) } }
-                }
+        VStack(spacing: 0) {
+            ForEach(items) { item in
+                RecordingRow(note: note, item: item, desk: desk, audio: audio, play: play, open: $open)
+            }
+            ForEach(Self.userFiles(note).filter { !linked.contains($0) }, id: \.self) { name in
+                let visual = VisualAttachment.extensions.contains((name as NSString).pathExtension.lowercased())
+                row(icon: "ic_paperclip", title: Self.displayName(name), detail: uiText("note.attachment")) {
+                    if visual { preview(name) } else { open(name) }
+                }.contextMenu { Button(uiText("note.open_original_file")) { open(name) } }
             }
         }
-        .frame(maxHeight: 520)
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 8)
     }
 
@@ -847,10 +986,10 @@ struct MediaList: View {
     private func open(_ name: String) {
         guard let source = note.attachmentURL(name) else { return }
         let folder = FileManager.default.temporaryDirectory.appending(path: "PenLens-\(note.id)")
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        ErrorLog.attempt("note.attachment.open") { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         let copy = folder.appending(path: Self.displayName(name).replacingOccurrences(of: "/", with: "-"))
-        try? FileManager.default.removeItem(at: copy)
-        if (try? FileManager.default.copyItem(at: source, to: copy)) != nil { NSWorkspace.shared.open(copy) }
+        ErrorLog.attempt("note.attachment.open") { try FileManager.default.removeItem(at: copy) }
+        if ErrorLog.attempt("note.attachment.open", { try FileManager.default.copyItem(at: source, to: copy) }) { NSWorkspace.shared.open(copy) }
     }
 }
 
@@ -859,19 +998,19 @@ enum PDFSaver {
     private static func fileName(_ note: LocalNote) -> String { note.name.replacingOccurrences(of: "/", with: "-") + ".pdf" }
 
     private static func export(_ note: LocalNote, to url: URL) async throws {
-        try await Task.detached(priority: .userInitiated) { try NoteContent(note: note).exportPDF(to: url) }.value
+        try await Task.detached(priority: .userInitiated) { _ = try NoteContent(note: note).exportPDF(to: url) }.value
     }
 
     private static func temporary(_ note: LocalNote) async throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "PenLens-out-\(note.id)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: fileName(note))
-        try? FileManager.default.removeItem(at: url)
+        ErrorLog.attempt("note.export") { try FileManager.default.removeItem(at: url) }
         try await export(note, to: url)
         return url
     }
 
-    static func save(_ note: LocalNote, notify: ((String) -> Void)? = nil) {
+    static func save(_ note: LocalNote, notify: ((String) -> Void)? = nil, done: (() -> Void)? = nil) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = fileName(note)
@@ -880,6 +1019,7 @@ enum PDFSaver {
             do {
                 try await export(note, to: url)
                 notify?(uiText("note.pdf_exported"))
+                done?()
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             } catch {
                 notify?(uiError(error))
@@ -924,12 +1064,12 @@ private struct ReplayBar: View {
         HStack(spacing: 12) {
             Text(name).font(.pen(14, true)).foregroundStyle(Pal.ink).lineLimit(1).frame(maxWidth: 140, alignment: .leading)
             Button(audio.running ? uiText("note.pause") : uiText("note.play")) { audio.pauseOrResume() }.controlSize(.small)
-            Text(Self.clock(audio.position)).font(.pen(13)).monospacedDigit().foregroundStyle(Pal.muted)
+            Text(PlayClock.text(audio.position)).font(.pen(13)).monospacedDigit().foregroundStyle(Pal.muted)
             Slider(value: Binding(get: { audio.position }, set: { audio.seek(to: $0, play: false) }),
                    in: 0...max(audio.duration, 0.1))
                 .controlSize(.small).frame(width: 260)
                 .accessibilityLabel(uiText("note.recording_playback_position"))
-            Text(Self.clock(audio.duration)).font(.pen(13)).monospacedDigit().foregroundStyle(Pal.muted)
+            Text(PlayClock.text(audio.duration)).font(.pen(13)).monospacedDigit().foregroundStyle(Pal.muted)
             Button(uiText("range.close")) { audio.stop() }.controlSize(.small)
         }
         .padding(.horizontal, 18).frame(height: 48)
@@ -937,11 +1077,40 @@ private struct ReplayBar: View {
         .overlay(Capsule().strokeBorder(Pal.border, lineWidth: 1))
         .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
     }
+}
 
-    static func clock(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded(.down))
-        return total >= 3600 ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
-                             : String(format: "%d:%02d", total / 60, total % 60)
+private struct ZoomBox: View {
+    @Binding var magnification: CGFloat
+    let fitPage: () -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            IconButton(icon: "ic_minus", help: uiText("menu.zoom_out"), box: 36, size: 16) {
+                magnification = max(PagesView.minZoom, magnification / 1.25)
+            }
+            Button { magnification = 1 } label: {
+                Text("\(Int((magnification * 100).rounded()))%")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Pal.ink).monospacedDigit()
+                    .frame(width: 52, height: 30).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(radius: 6))
+            .help(uiText("menu.fit"))
+            IconButton(icon: "ic_plus", help: uiText("menu.zoom_in"), box: 36, size: 16) {
+                magnification = min(PagesView.maxZoom, magnification * 1.25)
+            }
+            Rectangle().fill(Pal.border).frame(width: 1, height: 24).padding(.horizontal, 2)
+            Button(action: fitPage) {
+                Text(uiText("쪽 맞춤")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.accent)
+                    .padding(.horizontal, 6).frame(height: 27).contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(radius: 6))
+            .help(uiText("한 쪽이 창 높이에 다 보이게 해요"))
+        }
+        .padding(.horizontal, 3)
+        .frame(height: 42)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Pal.paper))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
     }
 }
 

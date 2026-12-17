@@ -150,7 +150,7 @@ struct AnswerWeb: NSViewRepresentable {
                       let address = parts[1] as? String, let view = message.webView else { return }
                 Task {
                     var source: String?
-                    if let url = URL(string: address), url.scheme?.lowercased() == "https", url.user == nil, url.password == nil {
+                    if let url = URL(string: address), url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, !TestMode.current.refuses(url) {
                         let config = URLSessionConfiguration.ephemeral
                         config.urlCredentialStorage = nil; config.httpCookieStorage = nil
                         let session = URLSession(configuration: config)
@@ -213,7 +213,7 @@ final class AnswerScheme: NSObject, WKURLSchemeHandler, @unchecked Sendable {
     static func page(_ markdown: String, dark: Bool) -> String? {
         guard let folder = AnswerAssets.folder,
               let template = try? String(contentsOf: folder.appending(path: "answer.html"), encoding: .utf8) else { return nil }
-        guard let json = try? JSONSerialization.data(withJSONObject: [markdown], options: [.fragmentsAllowed]),
+        guard let json = try? JSONSerialization.data(withJSONObject: [LooseMath.marked(markdown)], options: [.fragmentsAllowed]),
               var quoted = String(data: json, encoding: .utf8) else { return nil }
         quoted = String(quoted.dropFirst().dropLast())
             .replacingOccurrences(of: "</", with: "<\\/")

@@ -78,7 +78,7 @@ enum ConversationWire {
         struct MemoRow: Decodable { let text: String; let on: Bool; let order: Int64 }
         struct Wire: Decodable { let version: Int; let threads: [String: ThreadRow]; let turns: [String: TurnRow]; let memos: [String: MemoRow] }
         let wire = try JSONDecoder().decode(Wire.self, from: data)
-        guard wire.version == 1 else { throw ChatProblem("지원하지 않는 AI 대화 기록 형식이에요.") }
+        guard wire.version == 1 else { throw ChatProblem(.cht089) }
         var turns: [String: [ChatTurn]] = [:]
         for (id, row) in wire.turns {
             var turn = ChatTurn(question: row.q, answer: row.a, context: row.c ?? "",

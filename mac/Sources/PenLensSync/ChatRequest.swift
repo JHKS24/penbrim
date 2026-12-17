@@ -27,17 +27,17 @@ enum ChatRequestBuilder {
         let width = max(1, Int(Double(image.width) * scale)), height = max(1, Int(Double(image.height) * scale))
         guard let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
-            throw ChatProblem("선택 영역 이미지를 준비하지 못했어요.")
+            throw ChatProblem(.cht066)
         }
         canvas.setFillColor(CGColor(gray: 1, alpha: 1)); canvas.fill(CGRect(x: 0, y: 0, width: width, height: height))
         canvas.interpolationQuality = .high
         canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let bytes = NSMutableData()
         guard let scaled = canvas.makeImage(), let dest = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else {
-            throw ChatProblem("선택 영역 이미지를 준비하지 못했어요.")
+            throw ChatProblem(.cht066)
         }
         CGImageDestinationAddImage(dest, scaled, [kCGImageDestinationLossyCompressionQuality: 0.86] as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { throw ChatProblem("선택 영역 이미지를 준비하지 못했어요.") }
+        guard CGImageDestinationFinalize(dest) else { throw ChatProblem(.cht066) }
         return (bytes as Data).base64EncodedString()
     }
 
@@ -48,24 +48,24 @@ enum ChatRequestBuilder {
                      metadata: ChatModel? = nil, pictures: [String] = [], files: [(name: String, data: Data)] = [],
                      texts: [(name: String, text: String)] = [], instructionOverride: String? = nil, tutorDirections: String? = nil) throws -> [String: Any] {
         let instruction = tutorDirections != nil ? ChatInstructions.system : instructionOverride ?? ChatInstructions.system
-        guard ChatCapabilities.validChoice(provider, model) else { throw ChatProblem("모델 ID 형식을 확인해 주세요.") }
+        guard ChatCapabilities.validChoice(provider, model) else { throw ChatProblem(.cht049) }
         if web && !ChatCapabilities.supportsWebSearch(provider, model, metadata) {
-            throw ChatProblem("이 모델의 웹 검색 지원을 확인하지 못했어요. 다른 모델을 선택하거나 웹 검색을 꺼 주세요.")
+            throw ChatProblem(.cht067)
         }
         let pictured = imageJPEG != nil || !pictures.isEmpty
         if (pictured || pdf != nil || !files.isEmpty) && metadata?.imageInput == false && provider != .compatible {
-            throw ChatProblem("이 모델은 이미지와 PDF를 받지 않아요. 다른 모델을 선택해 주세요.")
+            throw ChatProblem(.cht068)
         }
         if pictured && provider == .chatGPT && !ChatCapabilities.seesPictures(provider, model, metadata) {
-            throw ChatProblem("이 ChatGPT 모델의 이미지 입력 지원을 확인하지 못했어요. 다른 모델을 골라 주세요.")
+            throw ChatProblem(.cht069)
         }
-        if !files.isEmpty && provider == .compatible { throw ChatProblem("이 연결은 PDF를 받지 않아요. 첨부한 PDF를 빼거나 다른 AI를 골라 주세요.") }
+        if !files.isEmpty && provider == .compatible { throw ChatProblem(.cht070) }
         let keeping = keep && provider == .openAI
         let old = history
         let document = pdf
-        if let document, document.data.isEmpty || document.data.count > ChatPDF.limit(provider) { throw ChatProblem("노트 PDF가 너무 커서 보낼 수 없어요.") }
+        if let document, document.data.isEmpty || document.data.count > ChatPDF.limit(provider) { throw ChatProblem(.cht071) }
         if files.contains(where: { $0.data.isEmpty }) || files.reduce(document?.data.count ?? 0, { $0 + $1.data.count }) > ChatPDF.limit(provider) {
-            throw ChatProblem("첨부한 PDF가 너무 커서 보낼 수 없어요. 노트 PDF와 합쳐 \(ChatPDF.limit(provider) / (1024 * 1024))MB까지 보낼 수 있어요.")
+            throw ChatProblem(.cht072, "\(ChatPDF.limit(provider) / (1024 * 1024))")
         }
         func safeName(_ name: String) -> String {
             let kept = String(name.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0 != "\"" && $0 != "\\" })

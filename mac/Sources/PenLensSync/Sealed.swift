@@ -2,7 +2,7 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 
-public enum SealError: Error, Equatable, CustomStringConvertible {
+public enum SealError: Error, Equatable, CustomStringConvertible, CodedError {
     case damagedKeyring
     case emptyPassphrase
     case wrongPassphrase
@@ -10,16 +10,17 @@ public enum SealError: Error, Equatable, CustomStringConvertible {
     case notSealed
     case damaged
 
-    public var description: String {
+    public var errorCode: ErrorCode {
         switch self {
-        case .damagedKeyring: "Drive 암호화 정보가 손상됐어요."
-        case .emptyPassphrase: "동기화 암호를 넣어 주세요."
-        case .wrongPassphrase: "동기화 암호가 맞지 않아요."
-        case .badSize: "암호화한 백업 파일의 크기가 맞지 않아요."
-        case .notSealed: "암호화한 백업 파일이 아니에요."
-        case .damaged: "암호화한 백업 파일을 열지 못했어요. 파일이 바뀌었거나 다른 열쇠로 암호화됐어요."
+        case .damagedKeyring: .enc001
+        case .emptyPassphrase: .enc002
+        case .wrongPassphrase: .enc003
+        case .badSize: .enc004
+        case .notSealed: .enc005
+        case .damaged: .enc006
         }
     }
+    public var description: String { errorText() }
 }
 
 public struct DriveKey: Sendable {

@@ -32,7 +32,7 @@ public enum OtherAPIs {
     ]
     static let listKey = "ai-other-apis"
 
-    public static func all(_ defaults: UserDefaults = .standard) -> [OtherAPI] {
+    public static func all(_ defaults: UserDefaults = TestMode.defaults) -> [OtherAPI] {
         guard let data = defaults.data(forKey: listKey), let list = try? JSONDecoder().decode([OtherAPI].self, from: data) else { return [] }
         var seen = Set<String>()
         return list.compactMap { api in
@@ -55,10 +55,10 @@ public enum OtherAPIs {
 
     public static func address(_ raw: String) throws -> String {
         guard let parts = URLComponents(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let scheme = parts.scheme?.lowercased(), let host = parts.host, !host.isEmpty else { throw ChatProblem("주소 형식을 확인해 주세요.") }
-        guard scheme == "https" || scheme == "http" else { throw ChatProblem("https:// 또는 http://로 시작하는 주소를 넣어 주세요.") }
-        guard parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { throw ChatProblem("주소 뒤의 ?나 #는 빼 주세요.") }
-        guard scheme == "https" || isLocalHost(host) else { throw ChatProblem("http 주소는 같은 네트워크의 서버만 쓸 수 있어요. 인터넷 주소는 https로 넣어 주세요.") }
+              let scheme = parts.scheme?.lowercased(), let host = parts.host, !host.isEmpty else { throw ChatProblem(.cht092) }
+        guard scheme == "https" || scheme == "http" else { throw ChatProblem(.cht093) }
+        guard parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil else { throw ChatProblem(.cht094) }
+        guard scheme == "https" || isLocalHost(host) else { throw ChatProblem(.cht095) }
         var path = parts.percentEncodedPath
         while path.hasSuffix("/") { path.removeLast() }
         let shown = host.contains(":") ? "[\(host)]" : host

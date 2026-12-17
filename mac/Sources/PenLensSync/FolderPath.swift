@@ -59,11 +59,13 @@ public enum FolderPath {
         return out
     }
 
-    public static func problem(_ name: String, in parent: String) -> String? {
+    public static func problem(_ name: String, in parent: String) -> String? { problemCode(name, in: parent)?.korean }
+
+    public static func problemCode(_ name: String, in parent: String) -> ErrorCode? {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty { return "폴더 이름을 써 주세요." }
-        if clean.contains("/") { return "폴더 이름에는 /를 쓸 수 없어요." }
-        if child(parent, clean).utf16.count > max { return "폴더 이름이 너무 길어요." }
+        if clean.isEmpty { return .edt069 }
+        if clean.contains("/") { return .edt070 }
+        if child(parent, clean).utf16.count > max { return .edt071 }
         return nil
     }
 

@@ -76,8 +76,8 @@ struct RecordingRow: View {
         panel.nameFieldStringValue = "\(String(name)) \(stamp.string(from: item.startedAt)).m4a"
         panel.allowedContentTypes = [.mpeg4Audio]
         guard panel.runModal() == .OK, let target = panel.url else { return }
-        try? FileManager.default.removeItem(at: target)
-        try? FileManager.default.copyItem(at: item.url, to: target)
+        ErrorLog.attempt("recording.save") { try FileManager.default.removeItem(at: target) }
+        ErrorLog.attempt("recording.save") { try FileManager.default.copyItem(at: item.url, to: target) }
     }
 }
 

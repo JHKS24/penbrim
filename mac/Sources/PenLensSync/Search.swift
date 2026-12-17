@@ -6,6 +6,11 @@ public struct SearchHit: Sendable, Equatable {
     public let position: Int
     public let boxes: [CGRect]
     public let excerpt: String
+    public let pageNote: String?
+
+    public init(position: Int, boxes: [CGRect], excerpt: String, pageNote: String? = nil) {
+        self.position = position; self.boxes = boxes; self.excerpt = excerpt; self.pageNote = pageNote
+    }
 }
 
 extension NoteContent {
@@ -16,6 +21,7 @@ extension NoteContent {
         let options: NSString.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
         var hits: [SearchHit] = []
         let document = pdfForSearch()
+        let stuck = Dictionary(grouping: note.pageNotes(), by: \.slot)
         for (position, slot) in order.enumerated() {
             let aspect = aspect(slot: slot)
             for block in texts[slot] ?? [] {
@@ -28,6 +34,13 @@ extension NoteContent {
                     hits.append(SearchHit(position: position, boxes: boxes, excerpt: Self.excerpt(text, found)))
                     range = NSRange(location: found.location + max(1, found.length), length: text.length - found.location - max(1, found.length))
                     if range.length <= 0 { break }
+                }
+            }
+            for stuckNote in stuck[slot] ?? [] {
+                let text = (stuckNote.title.isEmpty ? stuckNote.body : stuckNote.title + "\n" + stuckNote.body) as NSString
+                let found = text.range(of: needle, options: options)
+                if found.location != NSNotFound {
+                    hits.append(SearchHit(position: position, boxes: [], excerpt: Self.excerpt(text, found), pageNote: stuckNote.id))
                 }
             }
             if let document, let source = sourcePage(slot), let page = document.page(at: source), let cg = page.pageRef {
@@ -70,18 +83,19 @@ extension NoteContent {
         return (start > 0 ? "\u{2026}" : "") + piece + (end < text.length ? "\u{2026}" : "")
     }
 
-    public func exportPDF(to url: URL) throws {
+    @discardableResult public func exportPDF(to url: URL) throws -> NotePDFParts {
         try exportPDF(to: url, beforeRender: { _ in })
     }
 
-    func exportPDF(to url: URL, beforeRender: (Int) throws -> Void) throws {
+    @discardableResult func exportPDF(to url: URL, beforeRender: (Int) throws -> Void) throws -> NotePDFParts {
         try Task.checkCancellation()
         let snapshot = try exportSnapshot()
         var first = CGRect(origin: .zero, size: snapshot.exportSize(slot: snapshot.order.first ?? 0))
         guard let context = CGContext(url as CFURL, mediaBox: &first, [kCGPDFContextTitle as String: snapshot.note.name] as CFDictionary) else {
-            throw BackupFormatError.damagedNote("PDF 파일을 만들지 못했어요.")
+            throw BackupFormatError.damaged(.bak022)
         }
         var complete = false
+        var parts = NotePDFParts(pages: [])
         defer {
             context.closePDF()
             if !complete { try? FileManager.default.removeItem(at: url) }
@@ -97,8 +111,10 @@ extension NoteContent {
             context.scaleBy(x: 1, y: -1)
             snapshot.draw(slot: slot, in: context, rect: box)
             context.endPDFPage()
+            parts.pages.append(snapshot.pdfPart(slot: slot))
         }
         try Task.checkCancellation()
         complete = true
+        return parts
     }
 }

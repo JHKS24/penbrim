@@ -228,3 +228,13 @@
 "ChatGPT 연결의 기기 식별자가 올바르지 않아요." = "The ChatGPT connection’s device ID isn’t valid.";
 "로그인할 브라우저를 열지 못했어요." = "Couldn’t open a browser to sign in.";
 "이 연결은 PDF를 받지 않아요. 첨부한 PDF를 빼거나 다른 AI를 골라 주세요." = "This connection doesn’t take PDFs. Remove the PDF or choose another AI.";
+"노트를 먼저 받아 주세요." = "Download the note first.";
+"태그 이름을 확인해 주세요." = "Check the tag name.";
+"태그는 노트마다 20개까지 붙일 수 있어요." = "A note can have up to 20 tags.";
+"카드 앞면을 써 주세요." = "Write the front of the card.";
+"카드 앞면은 500자까지 쓸 수 있어요." = "The front of a card can be up to 500 characters.";
+"카드 뒷면은 4,000자까지 쓸 수 있어요." = "The back of a card can be up to 4,000 characters.";
+"카드를 확인해 주세요." = "Check the card.";
+"복습 카드는 노트마다 200장까지 만들 수 있어요." = "A note can have up to 200 review cards.";
+"카드가 그사이 바뀌었어요." = "The card changed in the meantime.";
+"저장된 메모지를 읽지 못해 바꾸지 않았어요." = "Couldn’t read the saved sticky notes, so they weren’t changed.";

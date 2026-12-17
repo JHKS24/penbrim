@@ -40,9 +40,9 @@ public final class MathFormulas: @unchecked Sendable {
                 broken = file.appendingPathExtension(UUID().uuidString).appendingPathExtension("broken")
             }
             do { try fm.moveItem(at: file, to: broken) }
-            catch { NSLog("Could not preserve damaged formulas file: %@", error.localizedDescription) }
+            catch { ErrorLog.swallowed(error, "math.formulas.preserve") }
         } catch {
-            NSLog("Could not read formulas: %@", error.localizedDescription)
+            ErrorLog.swallowed(error, "math.formulas.read")
         }
     }
 
@@ -100,7 +100,7 @@ public final class MathFormulas: @unchecked Sendable {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(state).write(to: file, options: .atomic)
         } catch {
-            NSLog("Formulas updated in memory only: %@", error.localizedDescription)
+            ErrorLog.swallowed(error, "math.formulas.write")
         }
     }
 }

@@ -6,7 +6,7 @@ extension BackupReader {
         skipping: Set<String> = [], additional: (@MainActor @Sendable (Set<String>, Date) -> Set<String>)? = nil,
         onFailures: (@MainActor @Sendable ([String: String]) -> Void)? = nil,
         onPublished: (@MainActor @Sendable (Set<String>) -> Void)? = nil) async throws -> Bool {
-        guard let destination = source as? any RemoteDestination else { throw NoteEditError("이 연결에서는 노트를 올릴 수 없어요.") }
+        guard let destination = source as? any RemoteDestination else { throw NoteEditError(.edt059) }
         return try await ReaderGate.run(scope: library.root.path, background: true) {
             let store = try await WriterStore(library: self.library, scope: destination.writerScope())
             let publisher = NotePublisher(reader: self, destination: destination, store: store, skipping: skipping)

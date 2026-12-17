@@ -7,6 +7,7 @@ final class TutorDriver: TutorOverlayHost {
     let overlay = TutorOverlay(frame: .zero)
     weak var stack: EditablePageStack?
     private let ai: AIModel
+    private let window: UUID
     private let noteID: String
     private let folder: String
     private let logs: TutorLogStore
@@ -20,14 +21,14 @@ final class TutorDriver: TutorOverlayHost {
 
     private struct LocateInput { let slot: Int; let jpeg: String; let picture: Size; let band: Int; let page: Size; let grid: PenLensSync.Grid }
 
-    init(ai: AIModel, root: URL, noteID: String, folder: String, allNoteIDs: @escaping () -> [String], sealed: @escaping () -> Bool?) {
-        self.ai = ai; self.noteID = noteID; self.folder = folder; self.allNoteIDs = allNoteIDs; self.sealed = sealed
+    init(ai: AIModel, window: UUID, root: URL, noteID: String, folder: String, allNoteIDs: @escaping () -> [String], sealed: @escaping () -> Bool?) {
+        self.ai = ai; self.window = window; self.noteID = noteID; self.folder = folder; self.allNoteIDs = allNoteIDs; self.sealed = sealed
         logs = TutorLogStore(documents: root)
         lectures = LectureTextStore(documents: root)
         overlay.host = self
     }
 
-    private var fake: Bool { UserDefaults.standard.bool(forKey: "tutor.fake") }
+    private var fake: Bool { TestMode.defaults.bool(forKey: "tutor.fake") }
 
     func tutorPageRect(slot: Int) -> CGRect? {
         guard let stack, let i = stack.content.order.firstIndex(of: slot), stack.frames.indices.contains(i) else { return nil }
@@ -67,7 +68,7 @@ final class TutorDriver: TutorOverlayHost {
         if let picked = TutorChoices.choice, ai.ready(picked.provider), let provider = ChatProvider(rawValue: picked.provider) {
             return Choice(provider: provider, model: picked.model, effort: picked.effort.flatMap { $0 == "auto" ? nil : $0 }, p: picked.provider)
         }
-        let panel = UserDefaults.standard.string(forKey: "ai-panel-provider")
+        let panel = TestMode.defaults.string(forKey: "ai-panel-provider")
         let p = [panel].compactMap { $0 }.first { ai.ready($0) && !ai.model($0).isEmpty } ?? ai.providers.first { ai.ready($0) && !ai.model($0).isEmpty }
         guard let p, let provider = ChatProvider(rawValue: p) else { return nil }
         let level = ai.effort(p)
@@ -75,14 +76,58 @@ final class TutorDriver: TutorOverlayHost {
     }
 
     func tutorAsk(_ kind: TutorKind, typed: String) {
-        guard let stack, let slot = tutorSlotInView() else { return }
+        guard let slot = tutorSlotInView() else { return }
+        let choice = fake ? nil : choice()
+        guard let choice else { ask(kind, typed: typed, slot: slot, choice: nil, plan: nil, consented: false); return }
+        let plan = plan(slot: slot, choice: choice)
+        if ai.agreed(choice.p) { ask(kind, typed: typed, slot: slot, choice: choice, plan: plan, consented: false); return }
+        askConsent(kind, typed: typed, choice: choice, plan: plan)
+    }
+
+    private func plan(slot: Int, choice: Choice) -> TutorPlan {
+        let chat = ai.panel(noteID, in: window)
+        let space = ai.conversations.read(chat.space)
+        let log = log()
+        return TutorPlan.make(provider: choice.p, model: choice.model, effort: choice.effort, slot: slot,
+                              sees: ai.service.tutorSees(provider: choice.provider, model: choice.model),
+                              lecture: !((try? lectures.list(noteID)) ?? []).isEmpty, wholeNote: chat.scope.sendsWholeNote,
+                              compatible: choice.provider == .compatible, references: chat.references,
+                              historyOn: space.conversations.first { $0.id == chat.thread }?.history ?? true,
+                              hasHistory: !space.history(for: chat.thread).isEmpty, hasMemos: !space.memos.isEmpty,
+                              hasEarlier: log.keep == true && !log.sessions.isEmpty, hasMemory: !memory().isEmpty)
+    }
+
+    private func memory() -> String {
+        TutorMemory.gather(ai.memos(noteID).filter(\.included).map(\.text), folder: folder, memory: logs.memoryEverywhere(allNoteIDs()))
+    }
+
+    private func askConsent(_ kind: TutorKind, typed: String, choice: Choice, plan: TutorPlan) {
+        guard let show = stack?.dialog else { return }
+        let page = plan.picture ? picture(plan.slot) : nil
+        let parts = plan.items(page: uiText("%d쪽", number(plan.slot))).map(BrimWords.consent)
+        let remember = ConsentChoice()
+        show(DialogSpec(title: uiText("chat.send_to", "\(ai.label(choice.p))"), width: 600,
+                        content: AnyView(ConsentView(parts: parts, image: page, choice: remember)), buttons: [
+            DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+            DialogButton(label: uiText("chat.send.chat"), role: .primary) { [weak self] in
+                guard let self else { return }
+                guard let picked = self.choice() else { self.tutorAsk(kind, typed: typed); return }
+                let now = self.plan(slot: plan.slot, choice: picked)
+                guard now == plan else { self.askConsent(kind, typed: typed, choice: picked, plan: now); return }
+                if remember.on { self.ai.agree(choice.p) }
+                self.ask(kind, typed: typed, slot: plan.slot, choice: choice, plan: plan, consented: true)
+            },
+        ]))
+    }
+
+    private func ask(_ kind: TutorKind, typed: String, slot: Int, choice: Choice?, plan: TutorPlan?, consented: Bool) {
+        guard let stack else { return }
         tutorStop()
         token += 1
         let asked = token
         overlay.preparing(slot: slot)
-        let choice = fake ? nil : choice()
         guard fake || choice != nil else { overlay.finish(uiText("과외에 쓸 AI가 연결되어 있지 않아요. 설정에서 연결해 주세요.")); return }
-        let sees = fake || choice.map { ai.service.tutorSees(provider: $0.provider, model: $0.model) } ?? false
+        let sees = fake || plan?.picture == true
         let content = stack.content
         let isPDF = content.note.kind == .pdf
         let aspect = Float(content.aspect(slot: slot))
@@ -98,7 +143,7 @@ final class TutorDriver: TutorOverlayHost {
             var marked: CGImage?
             if let page, sees {
                 marked = TutorPicture.mark(page, anchors: anchors)
-                if let marked, !self.fake, let helper = TutorChoices.pointChoice, self.ai.ready(helper.provider),
+                if let marked, !self.fake, let helper = TutorChoices.pointChoice, self.ai.ready(helper.provider), self.ai.agreed(helper.provider),
                    let jpeg = try? ChatService.tutorJPEG(marked) {
                     self.locateInput = LocateInput(slot: slot, jpeg: jpeg, picture: Size(width: marked.width, height: marked.height),
                                                    band: TutorPicture.band(page), page: Size(width: page.width, height: page.height), grid: anchors.grid)
@@ -128,8 +173,8 @@ final class TutorDriver: TutorOverlayHost {
                             guard asked == self.token else { return }
                             self.overlay.receive(raw)
                         }
-                    } else if let choice {
-                        let chat = self.ai.panel(self.noteID)
+                    } else if let choice, let plan {
+                        let chat = self.ai.panel(self.noteID, in: self.window)
                         var ask = ChatAsk(provider: choice.provider, model: choice.model, effort: choice.effort, question: question,
                                           image: marked.map { ChatImage(image: $0, label: uiText("%d쪽", n)) }, noteText: context, pdf: nil,
                                           web: false, includeHistory: chat.references, space: chat.space, conversationId: chat.thread,
@@ -140,15 +185,22 @@ final class TutorDriver: TutorOverlayHost {
                         ask.tutorSessionID = self.overlay.sessionID
                         ask.tutorLog = self.log()
                         ask.contextWindow = self.ai.models.metadata(choice.provider, choice.model)?.contextWindow
-                        if chat.sharePdf && choice.provider != .compatible {
+                        ask.tutorEarlier = plan.earlier
+                        ask.consented = consented
+                        if plan.pdf {
                             self.overlay.waiting(uiText("chat.preparing_the_note_pdf"))
-                            let made = try await AIModel.notePDF(note: content.note, content: content, requestID: self.overlay.sessionID)
-                            notePDF = made; ask.pdf = made; ask.pdfPageOrder = content.order
+                            ask.pdfPageOrder = content.order
+                            if let reused = await self.ai.service.reusableNotePDF(for: ask, in: content) {
+                                ask.pdf = reused
+                            } else {
+                                let made = try await AIModel.notePDF(note: content.note, content: content, requestID: self.overlay.sessionID,
+                                                                     for: self.noteID)
+                                notePDF = made.url; ask.pdf = made.url; ask.pdfParts = made.parts
+                            }
                             guard asked == self.token else { return }
                             self.overlay.waiting(uiText("생각하는 중"))
                         }
-                        let memos = TutorMemory.gather(self.ai.memos(self.noteID).filter(\.included).map(\.text), folder: self.folder,
-                                                       memory: self.logs.memoryEverywhere(self.allNoteIDs()))
+                        let memos = plan.memory ? self.memory() : ""
                         for try await event in self.ai.service.tutor(ask, memos: memos) {
                             guard asked == self.token else { return }
                             switch event {
@@ -198,7 +250,7 @@ final class TutorDriver: TutorOverlayHost {
     }
 
     func tutorLocate(slot: Int, area: Region, from: String, to: String, said: String, found: @escaping (Region) -> Void) {
-        guard let input = locateInput, input.slot == slot, let helper = TutorChoices.pointChoice,
+        guard let input = locateInput, input.slot == slot, let helper = TutorChoices.pointChoice, ai.agreed(helper.provider),
               let provider = ChatProvider(rawValue: helper.provider) else { return }
         let named = from == to ? "G:" + from : "G:\(from)-\(to)"
         Task { [weak self] in

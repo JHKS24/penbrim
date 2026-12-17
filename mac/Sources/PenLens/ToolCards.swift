@@ -5,16 +5,94 @@ import SwiftUI
 struct ToolCard: View {
     @Bindable var state: EditState
     let tool: EditTool
+    var sizes = false
     let act: (EditAction) -> Void
+    let close: () -> Void
 
     var body: some View {
         switch tool {
-        case .pen: PenCard(state: state, highlighter: false)
-        case .highlighter: PenCard(state: state, highlighter: true)
-        case .eraser: EraserCard(state: state, act: act)
-        case .lasso: LassoCard(state: state, act: act)
+        case .pen: PenCard(state: state, highlighter: false, sizes: sizes, close: close)
+        case .highlighter: PenCard(state: state, highlighter: true, sizes: sizes, close: close)
+        case .eraser: EraserCard(state: state, act: act, close: close)
+        case .lasso: LassoCard(state: state, act: act, close: close)
         default: EmptyView()
         }
+    }
+}
+
+struct InkSwatch: View {
+    let ink: UInt32
+    let chosen: Bool
+    let dark: Bool
+    var width: CGFloat = 28
+    let pick: () -> Void
+
+    var body: some View {
+        let shown = NoteColors.shown(ink | 0xFF00_0000, dark: dark)
+        Button(action: pick) {
+            Circle().fill(Color(ink: shown)).frame(width: 24, height: 24)
+                .overlay(Circle().strokeBorder(Pal.border, lineWidth: 1).opacity(chosen ? 0 : 0.6))
+                .overlay(Circle().strokeBorder(Pal.accent, lineWidth: 2).frame(width: 32, height: 32).opacity(chosen ? 1 : 0))
+                .frame(width: width, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(uiText("tool.color"))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+struct SizeDots: View {
+    @Bindable var state: EditState
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(EditState.sizes.enumerated()), id: \.offset) { index, size in
+                let chosen = abs(state.size - size) < 0.001
+                let dot = CGFloat(4 + index * 4)
+                Button { state.size = size } label: {
+                    Circle().fill(chosen ? Pal.accent : Pal.muted).frame(width: dot, height: dot)
+                        .frame(width: 32, height: 40)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(chosen ? Pal.active : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help([uiText("tool.fine"), uiText("tool.medium"), uiText("text.bold")][index])
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
+        }
+    }
+}
+
+enum PenOnly {
+    @MainActor static func set(_ on: Bool, _ state: EditState, overlays: Overlays) {
+        state.penOnly = on
+        if on { overlays.notify(uiText("펜으로만 써요. 마우스와 트랙패드는 화면만 움직여요.")) }
+    }
+}
+
+struct CardSegments: View {
+    let labels: [String]
+    let selected: Int
+    let choose: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(labels.enumerated()), id: \.offset) { i, label in
+                let on = i == selected
+                Button { choose(i) } label: {
+                    Text(label).font(.system(size: 13, weight: on ? .semibold : .medium))
+                        .foregroundStyle(on ? Pal.brim : Pal.muted).lineLimit(1)
+                        .frame(maxWidth: .infinity).frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(on ? Pal.active : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(radius: 7))
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 9).fill(Pal.neutral))
     }
 }
 
@@ -48,6 +126,12 @@ private struct LevelRow: View {
 struct PenCard: View {
     @Bindable var state: EditState
     let highlighter: Bool
+    var sizes = false
+    let close: () -> Void
+    @State private var more = false
+    @Environment(Overlays.self) private var overlays
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(NoteDark.key) private var noteDark = true
 
     static var pens: [(InkStroke.Brush, String, String)] { [
         (.calligraphy, uiText("tool.calligraphy_pen"), "ic_feather"), (.fountain, uiText("pen.fountain"), "ic_pen_tool"), (.ballpoint, uiText("pen.ballpoint"), "ic_pen_line"),
@@ -55,39 +139,59 @@ struct PenCard: View {
     ] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            shelf
-            sample
-                .frame(height: 64)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.border, lineWidth: 1))
-            let range = state.range(highlighter: highlighter)
-            LevelRow(label: uiText("pen.size"), value: "\(Int((state.size / 0.05).rounded()))",
-                     position: Binding(get: { levelOf(state.size, range) }, set: { state.size = valueAt($0, range) }),
-                     minus: { state.size = min(range.upperBound, max(range.lowerBound, ((state.size - 0.05) / 0.05).rounded() * 0.05)) },
-                     plus: { state.size = min(range.upperBound, max(range.lowerBound, ((state.size + 0.05) / 0.05).rounded() * 0.05)) })
-            if highlighter {
-                LevelRow(label: uiText("pen.opacity"), value: "\(Int((state.markOpacity * 100).rounded()))",
-                         position: Binding(get: { Double((state.markOpacity - 0.1) / 0.9) },
-                                           set: { state.markOpacity = min(1, max(0.1, ((0.1 + 0.9 * Float($0)) / 0.05).rounded() * 0.05)) }),
-                         minus: { state.markOpacity = max(0.1, state.markOpacity - 0.05) },
-                         plus: { state.markOpacity = min(1, state.markOpacity + 0.05) })
-            } else {
-                Picker("", selection: $state.pressure) {
-                    Text(uiText("pen.fixed")).tag(false)
-                    Text(uiText("pen.pressure")).tag(true)
+        PopCard(title: highlighter ? uiText("형광펜 설정") : uiText("펜 설정"), width: 340, done: close) {
+            VStack(alignment: .leading, spacing: 12) {
+                shelf
+                sample
+                    .frame(height: 56)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(ink: NoteColors.shown(0xFFFF_FFFF, dark: scheme == .dark && noteDark))))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.border, lineWidth: 1))
+                Text(uiText("잉크 색")).font(.system(size: 13, weight: .medium)).foregroundStyle(Pal.muted)
+                HStack(spacing: 0) {
+                    let dark = scheme == .dark && noteDark
+                    ForEach(EditState.colors, id: \.self) { ink in
+                        InkSwatch(ink: ink, chosen: state.color & 0x00FF_FFFF == ink & 0x00FF_FFFF && (highlighter || state.penGradient == 0),
+                                  dark: dark) { state.color = ink }
+                    }
+                    IconButton(icon: more ? "ic_chevron_up" : "ic_plus", help: uiText("색 더 보기"), selected: more, box: 40, size: 16) {
+                        withAnimation(Motion.easeOut) { more.toggle() }
+                    }
                 }
-                .pickerStyle(.segmented).labelsHidden()
-                .help(uiText("tool.on_a_drawing_tablet_pen_pressure_controls_stroke_width"))
-            }
-            Rectangle().fill(Pal.border).frame(height: 1)
-            ColorGrid(chosen: highlighter || state.penGradient == 0 ? state.color : 0) { state.color = $0 }
-            if !highlighter {
-                GradientRow(chosen: state.penGradient) { state.pickGradient($0) }
+                if more {
+                    ColorGrid(chosen: highlighter || state.penGradient == 0 ? state.color : 0) { state.color = $0 }
+                    if !highlighter {
+                        GradientRow(chosen: state.penGradient) { state.pickGradient($0) }
+                    }
+                }
+                let range = state.range(highlighter: highlighter)
+                LevelRow(label: uiText("pen.size"), value: "\(Int((state.size / 0.05).rounded()))",
+                         position: Binding(get: { levelOf(state.size, range) }, set: { state.size = valueAt($0, range) }),
+                         minus: { state.size = min(range.upperBound, max(range.lowerBound, ((state.size - 0.05) / 0.05).rounded() * 0.05)) },
+                         plus: { state.size = min(range.upperBound, max(range.lowerBound, ((state.size + 0.05) / 0.05).rounded() * 0.05)) })
+                if sizes { SizeDots(state: state) }
+                if highlighter {
+                    LevelRow(label: uiText("pen.opacity"), value: "\(Int((state.markOpacity * 100).rounded()))",
+                             position: Binding(get: { Double((state.markOpacity - 0.1) / 0.9) },
+                                               set: { state.markOpacity = min(1, max(0.1, ((0.1 + 0.9 * Float($0)) / 0.05).rounded() * 0.05)) }),
+                             minus: { state.markOpacity = max(0.1, state.markOpacity - 0.05) },
+                             plus: { state.markOpacity = min(1, state.markOpacity + 0.05) })
+                } else {
+                    CardSegments(labels: [uiText("pen.fixed"), uiText("pen.pressure")], selected: state.pressure ? 1 : 0) {
+                        state.pressure = $0 == 1
+                    }
+                    .help(uiText("tool.on_a_drawing_tablet_pen_pressure_controls_stroke_width"))
+                }
+                Rectangle().fill(Pal.border).frame(height: 1)
+                Toggle(isOn: Binding(get: { state.penOnly }, set: { PenOnly.set($0, state, overlays: overlays) })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(uiText("펜으로만 쓰기")).font(.system(size: 15, weight: .medium)).foregroundStyle(Pal.ink)
+                        Text(uiText("태블릿 펜으로만 쓰고, 마우스와 트랙패드로 끌면 화면이 움직여요."))
+                            .font(.system(size: 12)).foregroundStyle(Pal.muted).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(.switch)
             }
         }
-        .padding(16)
-        .frame(width: 380)
     }
 
     private var shelf: some View {
@@ -106,11 +210,11 @@ struct PenCard: View {
     private func cell(_ label: String, _ icon: String, _ chosen: Bool, _ pick: @escaping () -> Void) -> some View {
         Button(action: pick) {
             VStack(spacing: 6) {
-                Icon(name: icon, size: 28, tint: chosen ? Pal.accent : Pal.ink)
-                    .offset(y: chosen ? -4 : 0)
-                Text(label).font(.pen(11, chosen)).foregroundStyle(chosen ? Pal.accent : Pal.muted).lineLimit(1)
+                Icon(name: icon, size: 26, tint: chosen ? Pal.accent : Pal.ink)
+                    .offset(y: chosen ? -3 : 0)
+                Text(label).font(.pen(11, chosen)).foregroundStyle(chosen ? Pal.accent : Pal.muted).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .frame(width: 66, height: 66)
+            .frame(width: 56, height: 60)
             .background(RoundedRectangle(cornerRadius: 12).fill(chosen ? Pal.active : .clear))
             .contentShape(Rectangle())
         }
@@ -120,7 +224,8 @@ struct PenCard: View {
     }
 
     private var sample: some View {
-        Canvas { context, size in
+        let dark = scheme == .dark && noteDark
+        return Canvas { context, size in
             let n = 36
             let rect = CGRect(origin: .zero, size: size)
             let aspect = size.width / max(size.height, 1)
@@ -136,7 +241,9 @@ struct PenCard: View {
                                    width: width, points: points, brush: highlighter ? .ballpoint : state.brush,
                                    gradient: state.inkGradient(highlighter: highlighter))
             context.withCGContext { cg in
-                StrokeRenderer.draw([stroke], shapes: [StrokeRenderer.build(stroke, aspect: aspect)], in: cg, rect: rect)
+                NoteColors.drawing(dark: dark) {
+                    StrokeRenderer.draw([stroke], shapes: [StrokeRenderer.build(stroke, aspect: aspect)], in: cg, rect: rect)
+                }
             }
         }
         .padding(.horizontal, 4)
@@ -147,10 +254,11 @@ struct PenCard: View {
 struct EraserCard: View {
     @Bindable var state: EditState
     let act: (EditAction) -> Void
+    let close: () -> Void
 
     var body: some View {
+        PopCard(title: uiText("eraser.title"), width: 340, done: close) {
         VStack(alignment: .leading, spacing: 12) {
-            Text(uiText("eraser.title")).font(.pen(15, true)).foregroundStyle(Pal.ink)
             Picker("", selection: $state.areaEraser) {
                 Text(uiText("eraser.stroke")).tag(false)
                 Text(uiText("eraser.area")).tag(true)
@@ -167,18 +275,18 @@ struct EraserCard: View {
             }
             .buttonStyle(PressStyle(radius: 10))
         }
-        .padding(16)
-        .frame(width: 320)
+        }
     }
 }
 
 struct LassoCard: View {
     @Bindable var state: EditState
     let act: (EditAction) -> Void
+    let close: () -> Void
 
     var body: some View {
+        PopCard(title: uiText("select.title"), width: 340, done: close) {
         VStack(alignment: .leading, spacing: 12) {
-            Text(uiText("select.title")).font(.pen(15, true)).foregroundStyle(Pal.ink)
             Picker("", selection: $state.lassoRect) {
                 Text(uiText("select.free")).tag(false)
                 Text(uiText("select.rect")).tag(true)
@@ -190,8 +298,7 @@ struct LassoCard: View {
                 button(uiText("tool.paste"), "ic_clipboard_paste") { act(.paste) }
             }
         }
-        .padding(16)
-        .frame(width: 300)
+        }
     }
 
     private func button(_ label: String, _ icon: String, _ run: @escaping () -> Void) -> some View {

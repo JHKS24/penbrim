@@ -13,7 +13,7 @@ struct ChatSSELines {
             return parser.completed != nil
         }
         lastCR = false
-        guard line.count < 2 * 1024 * 1024 else { throw ChatProblem("서버 응답이 너무 커요.") }
+        guard line.count < 2 * 1024 * 1024 else { throw ChatProblem(.cht034) }
         line.append(byte)
         return false
     }
@@ -34,7 +34,7 @@ struct ChatSSE {
     init(provider: ChatProvider, requestId: String? = nil) { self.provider = provider; self.requestId = requestId }
     mutating func line(_ raw: String, emit: (String) -> Void) throws {
         total += raw.utf8.count + 1
-        guard total <= 2 * 1024 * 1024 else { throw ChatProblem("서버 응답이 너무 커요.", requestId: requestId) }
+        guard total <= 2 * 1024 * 1024 else { throw ChatProblem(.cht034, requestId: requestId) }
         let line = first && raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
         first = false
         if line.isEmpty {
@@ -43,28 +43,28 @@ struct ChatSSE {
             let encoded = data.joined(separator: "\n")
             if encoded == "[DONE]" { return }
             guard let bytes = encoded.data(using: .utf8), let event = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
-                throw ChatProblem("응답을 읽지 못했어요.", requestId: requestId)
+                throw ChatProblem(.cht073, requestId: requestId)
             }
             let type = event["type"] as? String ?? name ?? ""
-            if let name, name != "message", type != name { throw ChatProblem("응답 이벤트가 올바르지 않아요.", requestId: requestId) }
+            if let name, name != "message", type != name { throw ChatProblem(.cht074, requestId: requestId) }
             if provider == .claude { try anthropic(type, event, emit) } else { try responses(type, event, emit) }
         } else if line.hasPrefix("data:") { data.append(strip(String(line.dropFirst(5)))) }
         else if line.hasPrefix("event:") { name = strip(String(line.dropFirst(6))) }
     }
     func finish() throws -> [String: Any] {
-        guard let completed else { throw ChatProblem(provider == .chatGPT ? "ChatGPT 응답이 완료되기 전에 연결이 끊겼어요." : "응답이 완료되기 전에 연결이 끊겼어요.", requestId: requestId) }
+        guard let completed else { throw ChatProblem(provider == .chatGPT ? .cht134 : .cht135, requestId: requestId) }
         return completed
     }
     private func strip(_ s: String) -> String { s.hasPrefix(" ") ? String(s.dropFirst()) : s }
     static func incomplete(_ response: [String: Any], requestId: String?) -> ChatProblem {
         let reason = (response["incomplete_details"] as? [String: Any])?["reason"] as? String
-        return ChatProblem(reason == "max_output_tokens" ? "ChatGPT가 응답을 끝내지 못했어요. 질문을 나누거나 추론 강도를 낮춰 주세요." : "ChatGPT 응답이 완료되지 않았어요.", code: "response.incomplete", requestId: requestId)
+        return ChatProblem(reason == "max_output_tokens" ? .cht136 : .cht137, code: "response.incomplete", requestId: requestId)
     }
     private mutating func responses(_ type: String, _ event: [String: Any], _ emit: (String) -> Void) throws {
         switch type {
         case "response.completed":
-            guard var response = event["response"] as? [String: Any] else { throw ChatProblem("ChatGPT 최종 응답이 없어요.") }
-            if let status = response["status"] as? String, !status.isEmpty && status != "completed" { throw ChatProblem("ChatGPT 응답이 완료되지 않았어요.") }
+            guard var response = event["response"] as? [String: Any] else { throw ChatProblem(.cht075) }
+            if let status = response["status"] as? String, !status.isEmpty && status != "completed" { throw ChatProblem(.cht036) }
             let visible = (response["output"] as? [[String: Any]] ?? []).flatMap { $0["content"] as? [[String: Any]] ?? [] }
                 .contains { !(($0[$0["type"] as? String == "refusal" ? "refusal" : "text"] as? String) ?? "").chatBlank }
             if !visible && !parts.isEmpty {
@@ -123,7 +123,7 @@ struct ChatSSE {
                 message["usage"] = usage
             }
         case "message_stop":
-            guard !message.isEmpty else { throw ChatProblem("최종 응답이 없어요.") }
+            guard !message.isEmpty else { throw ChatProblem(.cht076) }
             message["content"] = blocks.keys.sorted().compactMap { blocks[$0] }; completed = message
         case "error": throw ChatFailures.api(nil, body: event, provider: provider, requestId: requestId)
         default: break

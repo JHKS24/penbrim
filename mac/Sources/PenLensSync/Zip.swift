@@ -1,22 +1,29 @@
 import Foundation
 import Compression
 
-public enum ZipError: Error, Equatable, CustomStringConvertible {
+public enum ZipError: Error, Equatable, CustomStringConvertible, CodedError {
     case damaged
     case compressed(String)
     case unsafeName(String)
     case tooLarge(String)
     case badChecksum(String)
 
-    public var description: String {
+    public var errorCode: ErrorCode {
         switch self {
-        case .damaged: "노트 백업 파일이 손상됐어요."
-        case .compressed(let name): "노트 백업 안의 \(name)이(가) 압축돼 있어 읽지 않았어요."
-        case .unsafeName(let name): "노트 백업 안의 파일 이름이 안전하지 않아요: \(name)"
-        case .tooLarge(let name): "노트 백업 안의 \(name)이(가) 너무 커요."
-        case .badChecksum(let name): "노트 백업 안의 \(name)이(가) 손상됐어요."
+        case .damaged: .zip001
+        case .compressed: .zip002
+        case .unsafeName: .zip003
+        case .tooLarge: .zip004
+        case .badChecksum: .zip005
         }
     }
+    public var errorArguments: [String] {
+        switch self {
+        case .damaged: []
+        case .compressed(let name), .unsafeName(let name), .tooLarge(let name), .badChecksum(let name): [name]
+        }
+    }
+    public var description: String { errorText() }
 }
 
 public struct StoredZip: Sendable {

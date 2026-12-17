@@ -21,6 +21,7 @@ struct TranslatePopover: ViewModifier {
                 if let pick {
                     WebTranslateCard(text: pick.text, close: { self.pick = nil },
                                      onMac: Self.systemAvailable ? { onMac = pick; self.pick = nil } : nil)
+                    .popoverPaper()
                 }
             }
             .modifier(SystemTranslate(pick: Binding(get: { onMac }, set: { if $0 == nil { onMac = nil; pick = nil } })))
@@ -142,7 +143,7 @@ enum ObjectTools {
 
     static func temporaryFile(_ data: Data, ext: String) -> URL? {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Penbrim-share", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        ErrorLog.attempt("note.share") { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         let url = folder.appendingPathComponent("Penbrim_\(stamp()).\(ext)")
         do { try data.write(to: url, options: .atomic); return url } catch { return nil }
     }
@@ -154,7 +155,7 @@ enum ObjectTools {
         panel.canCreateDirectories = true
         let finish: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            done((try? data.write(to: url, options: .atomic)) != nil)
+            done(ErrorLog.attempt("note.object.save") { try data.write(to: url, options: .atomic) })
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { finish(panel.runModal()) }
     }

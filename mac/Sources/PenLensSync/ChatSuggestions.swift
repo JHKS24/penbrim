@@ -102,14 +102,14 @@ public struct ChatSuggestChoice: Equatable, Sendable {
 
 public enum ChatSuggestSettings {
     public static var on: Bool {
-        get { UserDefaults.standard.bool(forKey: "suggest.on") }
-        set { UserDefaults.standard.set(newValue, forKey: "suggest.on") }
+        get { TestMode.defaults.bool(forKey: "suggest.on") }
+        set { TestMode.defaults.set(newValue, forKey: "suggest.on") }
     }
     public static var choice: ChatSuggestChoice? {
-        get { UserDefaults.standard.string(forKey: "suggest.choice").flatMap { ChatSuggestChoice(encoded: $0) } }
+        get { TestMode.defaults.string(forKey: "suggest.choice").flatMap { ChatSuggestChoice(encoded: $0) } }
         set {
-            if let newValue { UserDefaults.standard.set(newValue.encoded, forKey: "suggest.choice") }
-            else { UserDefaults.standard.removeObject(forKey: "suggest.choice") }
+            if let newValue { TestMode.defaults.set(newValue.encoded, forKey: "suggest.choice") }
+            else { TestMode.defaults.removeObject(forKey: "suggest.choice") }
         }
     }
 }

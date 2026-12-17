@@ -48,7 +48,6 @@ if not m or m.group(1) != 'kr.penlens.next' or "application-debuggable" in text 
 data=(root/'Penbrim.apk').read_bytes()
 (root/'legacy').mkdir()
 (root/'legacy'/'PenLens-Next.apk').write_bytes(data)
-# Lectern 1.0.0 reads JHKS24/lectern for Lectern.apk and lectern-update.json; the same APK under those names moves it to Penbrim.
 (root/'lectern').mkdir()
 (root/'lectern'/'Lectern.apk').write_bytes(data)
 for manifest,name in ((root/'penbrim-update.json','Penbrim.apk'),(root/'legacy'/'penlens-update.json','PenLens-Next.apk'),

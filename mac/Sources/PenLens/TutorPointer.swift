@@ -17,12 +17,12 @@ struct PointerStyle: Equatable {
 
     static var imageURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "kr.penlens.mac", isDirectory: true)
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? TestMode.realService, isDirectory: true)
         return dir.appendingPathComponent("tutor-pointer.png")
     }
 
     static func load() -> PointerStyle {
-        let d = UserDefaults.standard
+        let d = TestMode.defaults
         var shape = Shape(rawValue: d.string(forKey: "tutor.pointer.shape") ?? "") ?? .finger
         if shape == .image && !FileManager.default.fileExists(atPath: imageURL.path) { shape = .finger }
         let size = d.object(forKey: "tutor.pointer.size") as? Double ?? 1
@@ -33,7 +33,7 @@ struct PointerStyle: Equatable {
     }
 
     func save() {
-        let d = UserDefaults.standard
+        let d = TestMode.defaults
         d.set(shape.rawValue, forKey: "tutor.pointer.shape"); d.set(Int(color), forKey: "tutor.pointer.color")
         d.set(Double(size), forKey: "tutor.pointer.size"); d.set(Double(hotX), forKey: "tutor.pointer.hotX"); d.set(Double(hotY), forKey: "tutor.pointer.hotY")
         NotificationCenter.default.post(name: PointerStyle.changed, object: nil)
@@ -233,7 +233,7 @@ struct PointerPreview: NSViewRepresentable {
 
 extension NSImage {
     static func icon(_ name: String, size: CGFloat, tint: NSColor) -> NSImage? {
-        guard let data = IconData.all[name] else { return nil }
+        guard let data = IconData.named(name) else { return nil }
         return NSImage(size: NSSize(width: size, height: size), flipped: true) { _ in
             guard let c = NSGraphicsContext.current?.cgContext else { return false }
             let scale = size / data.viewport

@@ -20,6 +20,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         set { defaults.set(!newValue, forKey: "ai-cache-off") }
     }
     public var nameLanguage: () -> String = { "Korean" }
+    public var agreed: (ChatProvider) -> Bool
     public var pdfCacheDirectory: URL = ChatKeptPDF.folder
     private let defaults: UserDefaults
     private let http: ChatHTTP
@@ -28,14 +29,23 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
     private var archiveTask: Task<Void, Never>?
     public private(set) var archivalIssue: String?
     var archiveQueue: OpenAIArchiveQueue { OpenAIArchiveQueue(directory: conversations.directory.appending(path: "OpenAIArchives")) }
-    public init(credentials: ChatCredentials, models: ChatModels, conversations: ChatConversations, defaults: UserDefaults = .standard) {
+    public init(credentials: ChatCredentials, models: ChatModels, conversations: ChatConversations, defaults: UserDefaults = TestMode.defaults) {
         self.credentials = credentials; self.models = models; self.conversations = conversations; self.defaults = defaults; self.http = .shared
+        agreed = { ChatConsent.isAgreed(for: $0, defaults: defaults) }
         installForget(); installConversationDeletions()
     }
-    init(credentials: ChatCredentials, models: ChatModels, conversations: ChatConversations, defaults: UserDefaults, http: ChatHTTP) {
-        self.credentials = credentials; self.models = models; self.conversations = conversations; self.defaults = defaults; self.http = http; installForget(); installConversationDeletions()
+    init(credentials: ChatCredentials, models: ChatModels, conversations: ChatConversations, defaults: UserDefaults, http: ChatHTTP,
+         agreed: @escaping (ChatProvider) -> Bool = { _ in true }) {
+        self.credentials = credentials; self.models = models; self.conversations = conversations; self.defaults = defaults; self.http = http
+        self.agreed = agreed
+        installForget(); installConversationDeletions()
     }
-    public func reusableNotePDF(for request: ChatAsk) async -> URL? {
+
+    func sendKey(_ provider: ChatProvider, consented: Bool = false) async throws -> String {
+        guard consented || agreed(provider) else { throw ChatProblem(.cht143) }
+        return try await credentials.authorization(for: provider)
+    }
+    public func reusableNotePDF(for request: ChatAsk, in content: NoteContent) async -> URL? {
         guard aiCache, request.provider != .compatible, request.includeHistory else { return nil }
         let continuing = !conversations.read(request.space).history(for: request.conversationId, replyTo: request.replyTo,
             revisionOf: request.revisionOf, before: request.again, window: request.contextWindow).isEmpty
@@ -44,7 +54,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         let folder = request.pdfCacheDirectory ?? pdfCacheDirectory
         return await Task.detached {
             ChatPDF.reusableURL(provider: request.provider, page: page, order: request.pdfPageOrder, window: request.contextWindow,
-                                cacheKey: key, continuing: continuing, folder: folder)
+                                cacheKey: key, continuing: continuing, folder: folder, content: content)
         }.value
     }
     public func ask(_ request: ChatAsk) -> AsyncThrowingStream<ChatEvent, Error> {
@@ -54,7 +64,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                 request.space = ChatConversations.normalizedSpace(request.space)
                 let pendingKey = request.space + "\u{0}" + request.conversationId
                 guard conversations.pending.insert(pendingKey).inserted else {
-                    let problem = ChatProblem("앞 질문의 답을 기다리는 중이에요.")
+                    let problem = ChatProblem(.cht077)
                     do {
                         if request.acceptedID != nil { try finishPreparation(request, error: problem) }
                         continuation.finish(throwing: problem)
@@ -69,15 +79,15 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                 var checkpoint: Task<Void, Never>?
                 defer { checkpoint?.cancel() }
                 do {
-                    guard !request.question.chatBlank else { throw ChatProblem("물어볼 말을 써 주세요.") }
+                    guard !request.question.chatBlank else { throw ChatProblem(.cht078) }
                     let space = conversations.read(request.space)
-                    guard space.conversations.contains(where: { $0.id == request.conversationId }) else { throw ChatProblem("대화를 찾지 못했어요.") }
+                    guard space.conversations.contains(where: { $0.id == request.conversationId }) else { throw ChatProblem(.cht013) }
                     if request.acceptedID == nil { try accept(request, id: turnID) }
                     turn = conversations.read(request.space).conversations.first { $0.id == request.conversationId }?.turns.first { $0.id == turnID }
-                    guard ChatCapabilities.validChoice(request.provider, request.model) else { throw ChatProblem("설정에서 모델 목록을 불러오고 모델을 골라 주세요.") }
+                    guard ChatCapabilities.validChoice(request.provider, request.model) else { throw ChatProblem(.cht079) }
                     let previousModel = models.defaultModel(for: request.provider)
                     let previousEffort = models.effort(for: request.provider)
-                    do { try await credentials.refreshSharedForQuestion(provider: request.provider) } catch is CancellationError { throw CancellationError() } catch {}
+                    do { try await credentials.refreshSharedForQuestion(provider: request.provider) } catch is CancellationError { throw CancellationError() } catch { ErrorLog.swallowed(error, "chat.credentials.refresh") }
                     if request.model == previousModel {
                         let selected = models.defaultModel(for: request.provider)
                         if selected != previousModel { request.model = selected; request.effort = models.effort(for: request.provider) }
@@ -85,10 +95,12 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                     }
                     let all = request.includeHistory ? space.history(for: request.conversationId, replyTo: request.replyTo, revisionOf: request.revisionOf, before: request.again, window: request.contextWindow) : []
                     let history = all
-                    let memos = [request.includeHistory ? space.memos : "", request.tutorMemory].filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    let carry = TutorPlan.carries(historyOn: space.conversations.first { $0.id == request.conversationId }?.history ?? true,
+                                                  references: request.includeHistory)
+                    let memos = [request.includeHistory ? space.memos : "", carry.memory ? request.tutorMemory : ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
                     if request.isTutor {
                         let log = request.tutorLog ?? conversations.tutorLog(request.sourceNoteID ?? request.space)
-                        let earlier = log.keep == true ? TutorLogStore.contextFor(log, slot: request.pageSlot ?? 0,
+                        let earlier = log.keep == true && request.tutorEarlier && carry.earlier ? TutorLogStore.contextFor(log, slot: request.pageSlot ?? 0,
                             excludingSessionIDs: Set(history.compactMap(\.tutorSessionID))) : ""
                         if !earlier.isEmpty {
                             let base = request.recordedContext ?? ChatContext.assembled(noteText: request.noteText, imageLabel: request.image?.label)
@@ -96,10 +108,10 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                         }
                     }
                     turn?.by = request.by.isEmpty ? "\(request.provider.label): \(request.model)" : request.by
-                    var key = try await credentials.authorization(for: request.provider)
+                    var key = try await sendKey(request.provider, consented: request.consented)
                     var base: String?
                     if request.provider == .compatible, let (id, _) = OtherAPIs.split(request.model) {
-                        guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem("그 연결이 지워졌어요. 모델을 다시 골라 주세요.") }
+                        guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem(.cht080) }
                         key = credentials.otherKey(id); base = api.baseURL
                     }
                     let metadata = models.metadata(request.provider, request.model)
@@ -170,9 +182,9 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                 } catch {
                     checkpoint?.cancel(); checkpoint = nil
                     let cancelled = Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
-                    let problem = error as? ChatProblem ?? ChatProblem("제공자에 연결하지 못했어요. 네트워크를 확인해 주세요.")
+                    let problem = error as? ChatProblem ?? ChatProblem(.cht081)
                     if var turn {
-                        turn.status = cancelled || problem.code == "response.incomplete" ? .interrupted : .failed
+                        turn.status = cancelled || [.cht136, .cht137].contains(problem.errorCode) ? .interrupted : .failed
                         turn.error = cancelled ? nil : problem.message
                         turn.locallyPending = nil
                         do { try conversations.save(turn, in: request.space, thread: request.conversationId) }
@@ -186,7 +198,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
     }
     public func accept(_ request: ChatAsk, id: String) throws {
         guard request.question.utf16.count <= ChatAsk.questionLimit else {
-            throw ChatProblem("질문은 16,000자까지 보낼 수 있어요. 질문이나 선택한 글을 줄여 주세요.", code: "question_too_long")
+            throw ChatProblem(.cht082, code: "question_too_long")
         }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         var turn = ChatTurn(question: request.question, answer: "",
@@ -199,17 +211,18 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         try conversations.append(turn, to: request.conversationId, in: request.space, holdFor: hold ? note : nil)
     }
 
-    public func compact(space: String, thread: String, provider: ChatProvider, model: String, effort: String?, by: String, contextWindow: Int? = nil) async throws -> String {
+    public func compact(space: String, thread: String, provider: ChatProvider, model: String, effort: String?, by: String, contextWindow: Int? = nil,
+                        consented: Bool = false) async throws -> String {
         let value = conversations.read(space)
         let chat = value.conversations.first { $0.id == thread }
         let turns = Array((chat?.turns ?? []).filter { !$0.answer.isEmpty && ($0.status == nil || $0.status == .complete) })
-        guard let chat, !turns.isEmpty else { throw ChatProblem("요약할 답이 아직 없어요.") }
+        guard let chat, !turns.isEmpty else { throw ChatProblem(.cht083) }
         let sent = value.history(for: thread, window: contextWindow)
-        do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch {}
-        var key = try await credentials.authorization(for: provider)
+        do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch { ErrorLog.swallowed(error, "chat.credentials.refresh") }
+        var key = try await sendKey(provider, consented: consented)
         var base: String?
         if provider == .compatible, let (id, _) = OtherAPIs.split(model) {
-            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem("그 연결이 지워졌어요. 모델을 다시 골라 주세요.") }
+            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem(.cht080) }
             key = credentials.otherKey(id); base = api.baseURL
         }
         let history = !sent.isEmpty ? sent : ChatHistory.select(turns, window: contextWindow)
@@ -221,7 +234,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, web: false, pdf: false, requestId: reply.requestId) }
         APIUsage.shared.record(provider, body: reply.body)
         let summary = try ChatResponse.answer(reply.body, provider: provider, web: false).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !summary.isEmpty else { throw ChatProblem("답을 받지 못했어요.") }
+        guard !summary.isEmpty else { throw ChatProblem(.cht084) }
         let id = try conversations.new(in: space, name: String((chat.name.isEmpty || chat.name == "새 대화" ? (turns.first?.question ?? "") : chat.name).prefix(70)) + " 이어서")
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         try conversations.append(ChatTurn(question: "앞 대화를 요약해 줘.", answer: summary, id: UUID().uuidString, by: by, order: now, createdAt: now,
@@ -230,11 +243,11 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
     }
 
     public func suggest(provider: ChatProvider, model: String, effort: String?, picture: CGImage?, text: String?, quote: String?, recent: [String], language: String) async throws -> [String] {
-        do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch {}
-        var key = try await credentials.authorization(for: provider)
+        do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch { ErrorLog.swallowed(error, "chat.credentials.refresh") }
+        var key = try await sendKey(provider)
         var base: String?
         if provider == .compatible, let (id, _) = OtherAPIs.split(model) {
-            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem("그 연결이 지워졌어요. 모델을 다시 골라 주세요.") }
+            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem(.cht080) }
             key = credentials.otherKey(id); base = api.baseURL
         }
         let metadata = models.metadata(provider, model)
@@ -248,7 +261,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, web: false, pdf: false, requestId: reply.requestId) }
         APIUsage.shared.record(provider, body: reply.body)
         let questions = ChatSuggestions.parse(try ChatResponse.answer(reply.body, provider: provider, web: false))
-        guard !questions.isEmpty else { throw ChatProblem("추천 질문을 받지 못했어요.") }
+        guard !questions.isEmpty else { throw ChatProblem(.cht085) }
         return questions
     }
 
@@ -262,6 +275,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
             guard let picked = ChatProvider(rawValue: choice.provider) else { return nil }
             selected = picked
         } else { selected = provider }
+        guard agreed(selected) else { return nil }
         let model = choice?.model ?? model
         let effort = ChatNaming.effort(picked: choice?.effort, levels: choice == nil ? models.efforts(for: selected, model: model) : [])
         let language = nameLanguage()
@@ -270,16 +284,16 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                 let name = try await nameConversation(provider: selected, model: model, effort: effort,
                     question: turn.question, answer: turn.answer, language: language)
                 try conversations.renameStock(thread, in: space, name: name)
-            } catch {}
+            } catch { ErrorLog.swallowed(error, "chat.naming") }
         }
     }
 
     public func nameConversation(provider: ChatProvider, model: String, effort: String?, question: String, answer: String, language: String) async throws -> String {
-        do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch {}
-        var key = try await credentials.authorization(for: provider)
+        do { try await credentials.refreshShared() } catch is CancellationError { throw CancellationError() } catch { ErrorLog.swallowed(error, "chat.credentials.refresh") }
+        var key = try await sendKey(provider)
         var base: String?
         if provider == .compatible, let (id, _) = OtherAPIs.split(model) {
-            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem("그 연결이 지워졌어요. 모델을 다시 골라 주세요.") }
+            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem(.cht080) }
             key = credentials.otherKey(id); base = api.baseURL
         }
         let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort,
@@ -308,10 +322,10 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
     public static func tutorJPEG(_ image: CGImage) throws -> String { try ChatRequestBuilder.jpeg(image) }
 
     public func locate(provider: ChatProvider, model: String, effort: String?, pictureJpeg: String, area: String, said: String) async throws -> String {
-        var key = try await credentials.authorization(for: provider)
+        var key = try await sendKey(provider)
         var base: String?
         if provider == .compatible, let (id, _) = OtherAPIs.split(model) {
-            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem("그 연결이 지워졌어요. 모델을 다시 골라 주세요.") }
+            guard let api = credentials.otherAPIs.first(where: { $0.id == id }) else { throw ChatProblem(.cht080) }
             key = credentials.otherKey(id); base = api.baseURL
         }
         let body = try ChatRequestBuilder.body(provider: provider, model: model, effort: effort,
@@ -356,7 +370,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
                     }) { try self.conversations.setOpenAIConversation(nil, for: entry.thread, in: entry.space) }
                     try self.archiveQueue.complete(entry)
                 }
-            } catch {  }
+            } catch { ErrorLog.swallowed(error, "chat.archive") }
         }
     }
     func waitForArchives() async { await archiveTask?.value }
@@ -406,7 +420,7 @@ private enum ChatRun {
         let document = try ask.pdf.flatMap { ask.provider == .compatible ? nil : try ChatPDF.prepare($0, provider: ask.provider,
             page: page, order: ask.pdfPageOrder, window: ask.contextWindow,
             cacheKey: cache ? ChatRequestBuilder.cacheKey(space: ask.space, conversation: ask.conversationId, sourceNoteID: ask.sourceNoteID) : nil,
-            continuing: !history.isEmpty, folder: ask.pdfCacheDirectory ?? ChatKeptPDF.folder) }
+            parts: ask.pdfParts, folder: ask.pdfCacheDirectory ?? ChatKeptPDF.folder) }
         let pdf = document?.pdf
         if let selection = document?.selection { await ask.onPDFSelection?(selection) }
         if let skipped = document?.notice { try await emit(.notice(skipped)) }

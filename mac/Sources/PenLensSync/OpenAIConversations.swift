@@ -37,7 +37,7 @@ struct OpenAIConversationDeletions: Sendable {
     static func create(key: String, http: ChatHTTP) async throws -> String {
         let reply = try await http.json(ChatHTTP.request(provider: .openAI, path: "/conversations", key: key, body: Data("{}".utf8)))
         guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: .openAI) }
-        guard let id = reply.body["id"] as? String else { throw ChatProblem("OpenAI 대화를 만들지 못했어요.") }
+        guard let id = reply.body["id"] as? String else { throw ChatProblem(.cht090) }
         return id
     }
     static func archive(_ id: String, question: String, context: String, answer: String, key: String, http: ChatHTTP) async throws -> Bool {
@@ -64,13 +64,13 @@ struct OpenAIConversationDeletions: Sendable {
         repeat {
             let reply = try await send(path + "/items?limit=100&order=asc" + (after.map { "&after=" + ChatModels.encode($0) } ?? ""), method: "GET")
             if reply.status == 404 { break }
-            guard let items = reply.body["data"] as? [[String: Any]], let more = reply.body["has_more"] as? Bool else { throw ChatProblem("OpenAI 대화 항목을 읽지 못했어요.") }
+            guard let items = reply.body["data"] as? [[String: Any]], let more = reply.body["has_more"] as? Bool else { throw ChatProblem(.cht091) }
             for item in items {
-                guard let itemID = item["id"] as? String else { throw ChatProblem("OpenAI 대화 항목을 읽지 못했어요.") }
+                guard let itemID = item["id"] as? String else { throw ChatProblem(.cht091) }
                 _ = try await send(path + "/items/" + ChatModels.encode(itemID), method: "DELETE")
             }
             if more {
-                guard let cursor = items.last?["id"] as? String else { throw ChatProblem("OpenAI 대화 항목을 읽지 못했어요.") }
+                guard let cursor = items.last?["id"] as? String else { throw ChatProblem(.cht091) }
                 after = cursor
             } else { after = nil }
         } while after != nil

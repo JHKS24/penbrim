@@ -370,6 +370,13 @@ public final class NoteContent: @unchecked Sendable {
         return strokes
     }
 
+    func unreadInk(slot: Int) -> Data? {
+        lock.withLock {
+            guard inkCache[slot] == nil else { return nil }
+            return exportInk.map { $0[slot] ?? Data() } ?? storedNote.inkData(page: slot) ?? Data()
+        }
+    }
+
     func ink(slot: Int) -> ([InkStroke], [StrokeShape]) {
         lock.lock(); defer { lock.unlock() }
         if let cached = inkCache[slot], let shapes = cached.1 { return (cached.0, shapes) }
@@ -378,6 +385,13 @@ public final class NoteContent: @unchecked Sendable {
         let built = (strokes, strokes.map { StrokeRenderer.build($0, aspect: aspect) })
         if exportInk == nil { inkCache[slot] = built }
         return built
+    }
+
+    public func inkArea(slot: Int, at indices: [Int], in rect: CGRect) -> CGRect {
+        let shapes = ink(slot: slot).1, scale = rect.width / StrokeRenderer.unit
+        let area = indices.filter(shapes.indices.contains).reduce(CGRect.null) { $0.union(shapes[$1].bounds) }
+        guard !area.isNull else { return .null }
+        return area.applying(CGAffineTransform(scaleX: scale, y: scale)).offsetBy(dx: rect.minX, dy: rect.minY).insetBy(dx: -2, dy: -2).integral
     }
 
     public func image(_ file: String) -> CGImage? {
@@ -400,7 +414,9 @@ public final class NoteContent: @unchecked Sendable {
 
     func updateInk(_ strokes: [InkStroke], slot: Int) {
         lock.withLock {
-            inkCache[slot] = (strokes, nil)
+            guard let old = inkCache[slot], let shapes = old.1 else { inkCache[slot] = (strokes, nil); return }
+            let known = StrokeMemory(old.0, shapes), aspect = aspect(slot: slot)
+            inkCache[slot] = (strokes, strokes.map { known[$0] ?? StrokeRenderer.build($0, aspect: aspect) })
         }
     }
 
@@ -571,9 +587,9 @@ public enum ObjectLocks {
     }
 
     public static func encode(_ ids: Set<String>) throws -> Data {
-        guard ids.count <= 4_000, ids.allSatisfy(validID) else { throw NoteEditError("잠금 항목을 확인해 주세요.") }
+        guard ids.count <= 4_000, ids.allSatisfy(validID) else { throw NoteEditError(.edt003) }
         let data = try JSONSerialization.data(withJSONObject: ["version": 1, "ids": ids.sorted()], options: .sortedKeys)
-        guard data.count <= 256 * 1024 else { throw NoteEditError("잠금 파일이 너무 커요.") }
+        guard data.count <= 256 * 1024 else { throw NoteEditError(.edt004) }
         return data
     }
 
@@ -623,6 +639,12 @@ public enum PageNotes {
         return notes.sorted { ($0.slot, $0.y) < ($1.slot, $1.y) }
     }
 
+    public static func readable(_ raw: Data) -> Bool {
+        guard raw.count <= cap, let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+              (json["version"] as? NSNumber)?.intValue == 1, let rows = json["notes"] as? [[String: Any]] else { return false }
+        return decode(raw).count == rows.count
+    }
+
     public static func encode(_ notes: [PageNote]) -> Data {
         let rows: [[String: Any]] = notes.sorted { ($0.slot, $0.y) < ($1.slot, $1.y) }.map {
             ["id": $0.id, "slot": $0.slot, "y": $0.y, "title": $0.title, "body": $0.body, "color": $0.color, "updatedAt": $0.updatedAt]
@@ -638,7 +660,7 @@ struct PDFPageSources: Codable {
     static func decode(_ raw: Data) throws -> Self {
         let map = try JSONDecoder().decode(Self.self, from: raw)
         guard map.version == 1, map.sources.allSatisfy({ (1..<PageOrder.maxPages).contains($0.key) && (-1..<$0.key).contains($0.value) })
-        else { throw NoteEditError("PDF 원본 쪽 번호를 확인해 주세요.") }
+        else { throw NoteEditError(.edt005) }
         return map
     }
 }

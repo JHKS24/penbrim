@@ -85,9 +85,9 @@ struct ChatPreparedAttachments: Sendable {
     private static func load(_ list: [ChatAttachment]) throws -> Self {
         func read(_ item: ChatAttachment, limit: Int) throws -> Data {
             guard item.url.isFileURL, let size = try? item.url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                  size > 0, size <= limit else { throw ChatProblem("\(item.name): 파일 크기를 확인해 주세요.") }
+                  size > 0, size <= limit else { throw ChatProblem(.cht086, "\(item.name)") }
             let data = try Data(contentsOf: item.url)
-            guard !data.isEmpty, data.count <= limit else { throw ChatProblem("\(item.name): 파일 크기를 확인해 주세요.") }
+            guard !data.isEmpty, data.count <= limit else { throw ChatProblem(.cht086, "\(item.name)") }
             return data
         }
         var result = Self()
@@ -99,7 +99,7 @@ struct ChatPreparedAttachments: Sendable {
                 let data = try read(item, limit: 40 * 1024 * 1024)
                 guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                       let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-                    throw ChatProblem("\(item.name): 사진을 읽지 못했어요.")
+                    throw ChatProblem(.cht087, "\(item.name)")
                 }
                 let jpeg = try ChatRequestBuilder.jpeg(image, edge: Double(ChatLimits.pictureEdge))
                 result.pictures.append(jpeg)
@@ -109,7 +109,7 @@ struct ChatPreparedAttachments: Sendable {
                 result.files.append((item.name, bytes))
             case .text:
                 bytes = try read(item, limit: 2 * 1024 * 1024); kind = "text"
-                guard let text = String(data: bytes, encoding: .utf8) else { throw ChatProblem("\(item.name): UTF-8 텍스트가 아니라서 보낼 수 없어요.") }
+                guard let text = String(data: bytes, encoding: .utf8) else { throw ChatProblem(.cht088, "\(item.name)") }
                 result.texts.append((item.name, String(text.prefix(ChatLimits.textCharacters))))
                 fallback = "txt"
             }
@@ -123,7 +123,7 @@ struct ChatPreparedAttachments: Sendable {
     struct Staged: Sendable { let descriptor: ChatTurnFile; let url: URL }
     static func stage(_ items: [ChatFileItem], turnID: String, in folder: URL) -> [Staged] {
         guard turnID.chatMatches("[A-Za-z0-9_-]{1,160}"),
-              (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return [] }
+              ErrorLog.attempt("chat.turn.files", { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }) else { return [] }
         return items.enumerated().compactMap { index, item in
             guard !Task.isCancelled else { return nil }
             let name = "\(ChatTurnFile.prefix)\(turnID)-\(index + 1).\(item.ext)"

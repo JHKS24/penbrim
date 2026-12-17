@@ -1,3 +1,4 @@
+import PenLensSync
 import SwiftUI
 
 struct MenuEntry: Identifiable {
@@ -20,20 +21,33 @@ struct MenuSpec {
 }
 
 struct DialogButton {
+    enum Role { case cancel, primary, danger, plain }
     let label: String
+    var role: Role = .plain
+    var icon: String? = nil
     var enabled = true
     var keepOpen = false
     let run: () -> Void
 }
 
 struct DialogSpec: Identifiable {
+    enum Tone { case normal, danger }
     let id = UUID()
     var title: String?
     var message: String? = nil
-    var width: CGFloat = 400
+    var width: CGFloat = 460
+    var icon: String? = nil
+    var tone: Tone = .normal
     var content: AnyView? = nil
     var buttons: [DialogButton] = []
     var dismissable = true
+    var closed: (() -> Void)? = nil
+
+    var returnButton: DialogButton? {
+        let primary = buttons.filter { $0.role == .primary }
+        guard primary.count == 1, primary[0].enabled else { return nil }
+        return primary[0]
+    }
 }
 
 struct Notice: Equatable {
@@ -46,13 +60,40 @@ struct Notice: Equatable {
 @MainActor @Observable
 final class Overlays {
     var menu: MenuSpec?
-    var dialog: DialogSpec?
+    var dialog: DialogSpec? { didSet { if let old = oldValue, old.id != dialog?.id { finish(old) } } }
     var notice: Notice?
+    var settings: SettingsTab?
+    var overview = false
     var noticeLift: CGFloat = 0
+
+    var blocksScreen: Bool { settings != nil || dialog != nil }
+    var covers: Bool { blocksScreen || overview }
     @ObservationIgnored private var noticeRun: (() -> Void)?
 
     func show(_ menu: MenuSpec) { self.menu = menu }
     func show(_ dialog: DialogSpec) { menu = nil; self.dialog = dialog }
+
+    func openSettings(_ tab: SettingsTab? = nil) {
+        menu = nil
+        let tab = tab ?? SettingsTab(rawValue: UserDefaults.standard.string(forKey: SettingsTab.key) ?? "") ?? .ai
+        UserDefaults.standard.set(tab.rawValue, forKey: SettingsTab.key)
+        settings = tab
+    }
+
+    func press(_ button: DialogButton) {
+        guard button.enabled else { return }
+        let id = dialog?.id
+        settle.pressing(id, cancel: button.role == .cancel)
+        if !button.keepOpen { dialog = nil }
+        button.run()
+        settle.pressed(id)
+    }
+
+    @ObservationIgnored private var settle = DialogSettle()
+
+    private func finish(_ old: DialogSpec) {
+        if settle.leaving(old.id) { old.closed?() }
+    }
 
     func notify(_ text: String, action: String? = nil, sticky: Bool = false, run: (() -> Void)? = nil) {
         let notice = Notice(text: text, action: action)
@@ -156,7 +197,7 @@ struct NoticeBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(notice.text).font(.pen(14)).foregroundStyle(.white).frame(minHeight: 40)
+            Text(coded: notice.text).font(.pen(14)).foregroundStyle(.white).frame(minHeight: 40)
             if let action = notice.action {
                 Button { overlays.runNotice() } label: {
                     Text(action).font(.pen(14, true)).foregroundStyle(Color(argb: 0xFFB9_C8FF))
@@ -203,20 +244,20 @@ struct MenuCard: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(spec.groups.filter { !$0.isEmpty }.enumerated()), id: \.offset) { index, group in
-                        if index > 0 { DottedRule().padding(.horizontal, 18).padding(.vertical, 4) }
+                        if index > 0 { Rectangle().fill(Pal.border).frame(height: 1).padding(.horizontal, 12).padding(.vertical, 4) }
                         ForEach(group) { row($0) }
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(6)
             }
             .scrollIndicators(.never)
             .frame(maxHeight: room)
             .fixedSize(horizontal: false, vertical: true)
             if !spec.icons.isEmpty {
-                DottedRule().padding(.horizontal, 18).padding(.bottom, 2)
+                Rectangle().fill(Pal.border).frame(height: 1).padding(.horizontal, 12).padding(.bottom, 2)
                 HStack(spacing: 0) {
                     ForEach(spec.icons) { entry in
-                        IconButton(icon: entry.icon ?? "ic_x", help: entry.label, box: 48) {
+                        IconButton(icon: entry.icon ?? "ic_x", help: entry.label, box: 44, size: 20) {
                             overlays.menu = nil
                             entry.run()
                         }
@@ -230,10 +271,10 @@ struct MenuCard: View {
                 .padding(.bottom, 4)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 22).fill(Pal.paper))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Pal.border, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 22))
-        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Pal.paper))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
     }
 
     private func row(_ entry: MenuEntry) -> some View {
@@ -243,27 +284,27 @@ struct MenuCard: View {
         } label: {
             HStack(spacing: 0) {
                 if let icon = entry.icon {
-                    Icon(name: icon, size: 21, tint: entry.danger ? Pal.danger : Pal.ink).padding(.trailing, 14)
+                    Icon(name: icon, size: 18, tint: entry.danger ? Pal.danger : Pal.ink).padding(.trailing, 10)
                 } else if indent {
-                    Color.clear.frame(width: 21, height: 1).padding(.trailing, 14)
+                    Color.clear.frame(width: 18, height: 1).padding(.trailing, 10)
                 }
                 Text(entry.label)
-                    .font(.pen(15, entry.chosen))
-                    .foregroundStyle(entry.danger ? Pal.danger : entry.chosen ? Pal.accent : Pal.ink)
+                    .font(.system(size: 13, weight: entry.chosen ? .semibold : .regular))
+                    .foregroundStyle(entry.danger ? Pal.danger : entry.chosen ? Pal.brim : Pal.ink)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                if entry.chosen { Icon(name: "ic_check", size: 20, tint: Pal.accent) }
+                if entry.chosen { Icon(name: "ic_check", size: 16, tint: Pal.brim) }
                 if let on = entry.checked {
-                    Toggle("", isOn: .constant(on)).toggleStyle(.switch).labelsHidden().controlSize(.small).allowsHitTesting(false)
+                    Toggle("", isOn: .constant(on)).toggleStyle(.switch).labelsHidden().controlSize(.mini).allowsHitTesting(false)
                 }
-                if entry.more { Icon(name: "ic_chevron_right", size: 18, tint: Pal.quiet) }
+                if entry.more { Icon(name: "ic_chevron_right", size: 16, tint: Pal.quiet) }
             }
-            .padding(.leading, 20)
-            .padding(.trailing, 16)
-            .frame(height: 46)
+            .padding(.leading, 10)
+            .padding(.trailing, 10)
+            .frame(height: 36)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RowStyle(radius: 0))
+        .buttonStyle(RowStyle(radius: 8))
         .disabled(!entry.enabled)
         .opacity(entry.enabled ? 1 : 0.4)
     }
@@ -276,50 +317,92 @@ struct DialogCard: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.18)
+            Pal.scrim
                 .onTapGesture { if spec.dismissable { overlays.dialog = nil } }
-            VStack(alignment: .leading, spacing: 0) {
-                if let title = spec.title {
-                    Text(title).font(.pen(17, true)).foregroundStyle(Pal.ink)
-                        .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 12)
-                }
-                if let message = spec.message {
-                    Text(message).font(.pen(14)).foregroundStyle(Pal.muted).lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 24).padding(.bottom, 16)
-                }
-                if let content = spec.content { content }
-                if !spec.buttons.isEmpty {
-                    HStack(spacing: 0) {
-                        ForEach(Array(spec.buttons.enumerated()), id: \.offset) { index, button in
-                            if index > 0 { Rectangle().fill(Pal.ink.opacity(0.23)).frame(width: 1, height: 16) }
-                            Button {
-                                if !button.keepOpen { overlays.dialog = nil }
-                                button.run()
-                            } label: {
-                                Text(button.label).font(.pen(spec.buttons.count == 3 ? 16 : 17, true))
-                                    .foregroundStyle(Pal.ink.opacity(button.enabled ? 1 : 0.4))
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
+                .accessibilityHidden(true)
+            HugHeight(limit: max(200, window.height - 24)) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if spec.title != nil || spec.icon != nil { head }
+                    if spec.message != nil || spec.content != nil {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if let message = spec.message {
+                                    Text(message).font(.pen(14)).foregroundStyle(Pal.muted).lineSpacing(4)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.horizontal, 24).padding(.bottom, 16)
+                                }
+                                if let content = spec.content { content }
                             }
-                            .buttonStyle(RowStyle(radius: 12))
-                            .disabled(!button.enabled)
                         }
+                        .scrollBounceBehavior(.basedOnSize)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 4)
-                    .padding(.bottom, 20)
+                    if !spec.buttons.isEmpty { buttons }
                 }
+                .frame(width: min(spec.width, window.width - 20), alignment: .leading)
             }
-            .frame(width: min(spec.width, window.width - 20), alignment: .leading)
-            .frame(maxHeight: max(200, window.height - 24))
-            .background(RoundedRectangle(cornerRadius: 26).fill(Pal.paper))
-            .clipShape(RoundedRectangle(cornerRadius: 26))
-            .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Pal.paper))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityAddTraits(.isModal)
         }
         .onExitCommand { if spec.dismissable { overlays.dialog = nil } }
+    }
+
+    private var head: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let icon = spec.icon {
+                let danger = spec.tone == .danger
+                Icon(name: icon, size: 23, tint: danger ? Pal.danger : Pal.brim)
+                    .frame(width: 48, height: 48)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(danger ? Pal.dangerBg : Pal.active))
+            }
+            if let title = spec.title {
+                Text(title).font(.system(size: 18, weight: .bold)).foregroundStyle(Pal.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .frame(minHeight: spec.icon == nil ? 0 : 48, alignment: .leading)
+        .padding(.horizontal, 24).padding(.top, 24).padding(.bottom, 14)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            ForEach(Array(spec.buttons.enumerated()), id: \.offset) { _, button in
+                ActionButton(label: button.label, icon: button.icon, kind: Self.kind(button.role), height: 34) {
+                    overlays.press(button)
+                }
+                .disabled(!button.enabled)
+                .layoutPriority(button.role == .primary || button.role == .danger ? 1 : 0)
+            }
+        }
+        .minimumScaleFactor(0.75)
+        .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24)
+    }
+
+    static func kind(_ role: DialogButton.Role) -> ActionButton.Kind {
+        switch role {
+        case .primary: .primary
+        case .danger: .danger
+        case .cancel, .plain: .normal
+        }
+    }
+}
+
+private struct HugHeight: Layout {
+    let limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: ideal.width, height: min(ideal.height, limit))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

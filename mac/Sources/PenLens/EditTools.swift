@@ -86,6 +86,17 @@ final class EditState {
     var canUndo = false
     var canRedo = false
     var hasSelection = false
+    var selectedSlot: Int?
+    var penOnly = false {
+        didSet {
+            guard penOnly != oldValue, !loading else { return }
+            UserDefaults.standard.set(penOnly, forKey: Self.penOnlyKey)
+            NotificationCenter.default.post(name: Self.penOnlyChanged, object: self)
+        }
+    }
+    static let penOnlyKey = "penOnly"
+    static let penOnlyChanged = Notification.Name("kr.penlens.pen-only")
+    @ObservationIgnored private var penOnlyWatch: NSObjectProtocol?
     private var loading = true
 
     init() {
@@ -105,8 +116,19 @@ final class EditState {
         if d.object(forKey: "edit-eraser-size") != nil { eraserSize = min(60, max(4, d.integer(forKey: "edit-eraser-size"))) }
         eraseHighlighterOnly = d.bool(forKey: "edit-erase-marks-only")
         lassoRect = d.bool(forKey: "edit-lasso-rect")
+        penOnly = d.bool(forKey: Self.penOnlyKey)
         loading = false
+        penOnlyWatch = NotificationCenter.default.addObserver(forName: Self.penOnlyChanged, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, note.object as AnyObject? !== self else { return }
+                self.loading = true
+                self.penOnly = UserDefaults.standard.bool(forKey: Self.penOnlyKey)
+                self.loading = false
+            }
+        }
     }
+
+    deinit { if let penOnlyWatch { NotificationCenter.default.removeObserver(penOnlyWatch) } }
 
     private func save() {
         guard !loading else { return }
@@ -168,34 +190,75 @@ extension Color {
 struct EditToolbar: View {
     @Bindable var state: EditState
     let act: (EditAction) -> Void
+    var insertMore: (_ frame: CGRect) -> [MenuEntry] = { _ in [] }
+    var layers: (_ close: @escaping () -> Void) -> AnyView = { _ in AnyView(EmptyView()) }
+    var recording: (_ close: @escaping () -> Void) -> AnyView = { _ in AnyView(EmptyView()) }
+    @Binding var recordingOpen: Bool
+    var covered = false
     @State private var card: EditTool?
+    @State private var layersOpen = false
+    @State private var width: CGFloat = 1440
+    @State private var insertFrame: CGRect = .zero
+    @Environment(Overlays.self) private var overlays
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(NoteDark.key) private var noteDark = true
+
+    private var dark: Bool { scheme == .dark && noteDark }
+    private var iconsOnly: Bool { width < 1180 }
+    private var insertsInMenu: Bool { width < 1040 }
+    private var sizesInCard: Bool { width < 900 }
+    private var hidden: Bool { covered || overlays.dialog != nil || overlays.settings != nil }
 
     var body: some View {
-        ScrollView(.horizontal) {
-            if state.tool == .text {
-                TextToolbar(text: state.text, handwriting: { state.tool = state.toolBeforeText == .text ? .pen : state.toolBeforeText },
-                            insertBox: { act(.textBox) }, math: { act(.math) }, calculator: { act(.calculator) })
-            } else {
-                row
+        HStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                if state.tool == .text {
+                    TextToolbar(text: state.text, handwriting: { state.tool = state.toolBeforeText == .text ? .pen : state.toolBeforeText },
+                                insertBox: { act(.textBox) }, math: { act(.math) }, calculator: { act(.calculator) }, covered: hidden)
+                } else {
+                    row
+                }
             }
+            .scrollIndicators(.never)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            right
+                .fixedSize()
+                .padding(.leading, 8).padding(.trailing, 12)
         }
-        .scrollIndicators(.never)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 52)
         .background(Pal.paper)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: hidden) { _, now in
+            guard now else { return }
+            if card != nil { closeCard() }
+            layersOpen = false
+            recordingOpen = false
+        }
     }
+
+    private func closeCard() { card = nil; state.cardOpen = false; state.cardClosedAt = Date() }
+
+    private func openCard(_ tool: EditTool) { card = tool; state.cardOpen = true }
 
     private var row: some View {
         HStack(spacing: 2) {
             ForEach([EditTool.text, .pen, .highlighter, .eraser, .lasso, .hand], id: \.self) { tool in
                 IconButton(icon: tool.icon, help: tool.help, selected: state.tool == tool, box: 40) {
-                    if state.tool == tool, tool.hasCard { card = tool; state.cardOpen = true } else { state.tool = tool }
+                    if state.tool == tool, tool.hasCard { openCard(tool) } else { state.tool = tool }
                 }
-                .popover(isPresented: Binding(get: { card == tool }, set: { open in
-                    if !open { card = nil; state.cardOpen = false; state.cardClosedAt = Date() }
-                }), arrowEdge: .bottom) {
-                    ToolCard(state: state, tool: tool) { card = nil; state.cardOpen = false; state.cardClosedAt = Date(); act($0) }
-                        .escCloses("tool") { card = nil; state.cardOpen = false; state.cardClosedAt = Date() }
+                .overlay(alignment: .bottom) {
+                    if tool == .pen || tool == .highlighter {
+                        let ink = tool == .pen ? state.penColor : state.markColor
+                        RoundedRectangle(cornerRadius: 2).fill(Color(ink: NoteColors.shown(ink | 0xFF00_0000, dark: dark)))
+                            .frame(width: 14, height: 3).padding(.bottom, 4)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .popover(isPresented: Binding(get: { card == tool }, set: { open in if !open { closeCard() } }), arrowEdge: .bottom) {
+                    ToolCard(state: state, tool: tool, sizes: sizesInCard, act: { closeCard(); act($0) }, close: closeCard)
+                        .escCloses("tool") { closeCard() }
+                        .environment(overlays)
+                        .popoverPaper()
                 }
             }
             divider
@@ -205,10 +268,15 @@ struct EditToolbar: View {
                 .disabled(!state.canRedo).opacity(state.canRedo ? 1 : 0.35)
             divider
             if state.tool == .pen || state.tool == .highlighter {
-                ForEach(EditState.colors, id: \.self) { ink in swatch(ink) }
-                divider
-                ForEach(Array(EditState.sizes.enumerated()), id: \.offset) { index, size in
-                    sizeDot(size, index)
+                HStack(spacing: 0) {
+                    ForEach(EditState.colors, id: \.self) { ink in
+                        InkSwatch(ink: ink, chosen: state.color & 0x00FF_FFFF == ink & 0x00FF_FFFF && (state.tool == .highlighter || state.penGradient == 0),
+                                  dark: dark) { state.color = ink }
+                    }
+                    IconButton(icon: "ic_plus", help: uiText("색 더 보기"), box: 40, size: 18) { openCard(state.tool) }
+                }
+                if !sizesInCard {
+                    SizeDots(state: state)
                 }
                 divider
             }
@@ -218,12 +286,15 @@ struct EditToolbar: View {
                 IconButton(icon: "ic_trash_2", help: uiText("tool.delete"), box: 40) { act(.delete) }
                 divider
             }
-            IconButton(icon: "ic_clipboard_paste", help: uiText("tool.paste_v"), box: 40) { act(.paste) }
-            IconButton(icon: "ic_image_plus", help: uiText("tool.image"), box: 40) { act(.picture) }
-            IconButton(icon: "ic_sigma", help: uiText("수식 넣기"), box: 40) { act(.math) }
-            IconButton(icon: "ic_calculator", help: uiText("공학용 계산기"), box: 40) { act(.calculator) }
+            if !insertsInMenu {
+                IconButton(icon: "ic_clipboard_paste", help: uiText("tool.paste_v"), box: 40) { act(.paste) }
+                IconButton(icon: "ic_image_plus", help: uiText("tool.image"), box: 40) { act(.picture) }
+                IconButton(icon: "ic_sigma", help: uiText("수식 넣기"), box: 40) { act(.math) }
+                IconButton(icon: "ic_calculator", help: uiText("공학용 계산기"), box: 40) { act(.calculator) }
+            }
+            insertButton.padding(.leading, 2)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .frame(height: 52)
     }
 
@@ -231,29 +302,70 @@ struct EditToolbar: View {
         Rectangle().fill(Pal.border).frame(width: 1, height: 24).padding(.horizontal, 6)
     }
 
-    private func swatch(_ ink: UInt32) -> some View {
-        let chosen = state.color & 0x00FF_FFFF == ink & 0x00FF_FFFF && (state.tool == .highlighter || state.penGradient == 0)
-        return Button { state.color = ink } label: {
-            Circle().fill(Color(ink: ink)).frame(width: 22, height: 22)
-                .overlay(Circle().strokeBorder(Pal.paper, lineWidth: chosen ? 2 : 0).padding(2))
-                .overlay(Circle().strokeBorder(chosen ? Color(ink: ink) : Pal.quiet.opacity(0.6), lineWidth: chosen ? 2 : 1).padding(-2))
-                .frame(width: 34, height: 40)
-                .contentShape(Rectangle())
+    private var insertButton: some View {
+        Button { overlays.show(insertMenu(insertFrame)) } label: {
+            HStack(spacing: 4) {
+                Text(uiText("넣기")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.ink)
+                Icon(name: "ic_chevron_down", size: 14, tint: Pal.muted)
+            }
+            .frame(width: 76, height: 36)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Pal.neutral))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
-        .buttonStyle(.plain)
-        .help(uiText("tool.color"))
+        .buttonStyle(PressStyle(radius: 8))
+        .anchor($insertFrame)
+        .help(uiText("넣기"))
     }
 
-    private func sizeDot(_ size: Float, _ index: Int) -> some View {
-        let chosen = abs(state.size - size) < 0.001
-        return Button { state.size = size } label: {
-            Circle().fill(chosen ? Pal.accent : Pal.ink).frame(width: CGFloat(6 + index * 4), height: CGFloat(6 + index * 4))
-                .frame(width: 34, height: 40)
-                .background(RoundedRectangle(cornerRadius: 10).fill(chosen ? Pal.accent.opacity(0.12) : .clear))
-                .contentShape(Rectangle())
+    private func insertMenu(_ frame: CGRect) -> MenuSpec {
+        MenuSpec(anchor: frame, groups: [
+            [MenuEntry(label: uiText("붙여넣기 ⌘V"), icon: "ic_clipboard_paste") { act(.paste) },
+             MenuEntry(label: uiText("tool.image"), icon: "ic_image_plus") { act(.picture) },
+             MenuEntry(label: uiText("수식 넣기"), icon: "ic_sigma") { act(.math) },
+             MenuEntry(label: uiText("공학용 계산기"), icon: "ic_calculator") { act(.calculator) },
+             MenuEntry(label: uiText("insert.textbox"), icon: "ic_text_box") { act(.textBox) }],
+            insertMore(frame),
+        ], width: 240)
+    }
+
+    private var right: some View {
+        HStack(spacing: 8) {
+            labelButton(uiText("펜으로만"), icon: "ic_pen_star", width: 80, on: state.penOnly,
+                        help: uiText("펜으로만 쓰기: 마우스와 트랙패드로 끌면 화면이 움직여요")) {
+                PenOnly.set(!state.penOnly, state, overlays: overlays)
+            }
+            labelButton(uiText("층 목록"), icon: "ic_layers", width: 68, on: layersOpen, help: uiText("이 쪽에 놓인 것을 앞에서부터 봐요")) {
+                layersOpen.toggle()
+            }
+            .popover(isPresented: $layersOpen, arrowEdge: .bottom) {
+                layers({ layersOpen = false }).escCloses("layers") { layersOpen = false }.environment(overlays).popoverPaper()
+            }
+            labelButton(uiText("녹음"), icon: "ic_mic", width: 60, on: recordingOpen, help: uiText("이 노트의 녹음을 들어요")) {
+                recordingOpen.toggle()
+            }
+            .popover(isPresented: $recordingOpen, arrowEdge: .bottom) {
+                recording({ recordingOpen = false }).escCloses("recording") { recordingOpen = false }.environment(overlays).popoverPaper()
+            }
         }
-        .buttonStyle(.plain)
-        .help([uiText("tool.fine"), uiText("tool.medium"), uiText("text.bold")][index])
+    }
+
+    @ViewBuilder
+    private func labelButton(_ label: String, icon: String, width: CGFloat, on: Bool, help: String, run: @escaping () -> Void) -> some View {
+        if iconsOnly {
+            IconButton(icon: icon, help: label, selected: on, box: 34, size: 18, action: run)
+                .background(RoundedRectangle(cornerRadius: 8).fill(on ? Color.clear : Pal.neutral))
+                .accessibilityAddTraits(on ? .isSelected : [])
+        } else {
+            Button(action: run) {
+                Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(on ? Pal.brim : Pal.ink).lineLimit(1)
+                    .padding(.horizontal, 12).frame(minWidth: width).frame(height: 34)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(on ? Pal.active : Pal.neutral))
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(PressStyle(radius: 8))
+            .help(help)
+            .accessibilityAddTraits(on ? .isSelected : [])
+        }
     }
 }
 

@@ -7,20 +7,20 @@ struct UpdateBundleInfo: Sendable {
     init(_ url: URL) throws {
         let path = url.appending(path: "Contents/Info.plist")
         guard url.pathExtension == "app", let input = try? FileHandle(forReadingFrom: path) else {
-            throw AppUpdateError("Penbrim 앱의 번들 ID나 빌드 번호를 읽지 못했어요.")
+            throw AppUpdateError(.upd001)
         }
         defer { try? input.close() }
         guard let plist = try? input.read(upToCount: 1024 * 1024 + 1), plist.count <= 1024 * 1024,
               let row = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
               row["CFBundleIdentifier"] as? String == UpdateLimits.bundleID,
               let text = row["CFBundleVersion"] as? String, text.range(of: "^[0-9]{1,18}$", options: .regularExpression) != nil,
-              let build = Int64(text), build > 0 else { throw AppUpdateError("Penbrim 앱의 번들 ID나 빌드 번호를 읽지 못했어요.") }
+              let build = Int64(text), build > 0 else { throw AppUpdateError(.upd001) }
         self.build = build
         version = try UpdateLimits.version(row["CFBundleShortVersionString"])
     }
     func requireNewer(than installed: UpdateBundleInfo, entry: MacUpdateEntry) throws {
-        guard build > installed.build else { throw AppUpdateError("설치된 앱보다 새 빌드가 아니에요.") }
-        guard build == entry.build, version == entry.version else { throw AppUpdateError("다운로드한 앱의 버전과 GitHub 업데이트 정보가 맞지 않아요.") }
+        guard build > installed.build else { throw AppUpdateError(.upd002) }
+        guard build == entry.build, version == entry.version else { throw AppUpdateError(.upd003) }
     }
 }
 
@@ -30,14 +30,14 @@ enum UpdateSignature {
     static func code(at bundle: URL) throws -> SecStaticCode {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code else {
-            throw AppUpdateError("앱의 코드 서명을 읽지 못했어요.")
+            throw AppUpdateError(.upd004)
         }
         return code
     }
     static func requirement(of code: SecStaticCode) throws -> SecRequirement {
         var requirement: SecRequirement?
         guard SecCodeCopyDesignatedRequirement(code, [], &requirement) == errSecSuccess, let requirement else {
-            throw AppUpdateError("실행 중인 앱의 지정 서명 요구사항을 읽지 못했어요.")
+            throw AppUpdateError(.upd005)
         }
         return requirement
     }
@@ -47,15 +47,15 @@ enum UpdateSignature {
               let info = information as? [String: Any], let flags = info[kSecCodeInfoFlags as String] as? NSNumber,
               flags.uint32Value & adHocFlag == 0,
               let certificates = info[kSecCodeInfoCertificates as String] as? [SecCertificate], !certificates.isEmpty else {
-            throw AppUpdateError("실행 중인 앱이 임시 서명 또는 서명 없는 빌드라 자동 업데이트를 설치할 수 없어요. 정식 서명된 Penbrim을 먼저 설치해 주세요.")
+            throw AppUpdateError(.upd006)
         }
         guard SecStaticCodeCheckValidity(code, Self.flags, nil) == errSecSuccess else {
-            throw AppUpdateError("실행 중인 앱의 서명이 유효하지 않아요. 정식 서명된 Penbrim을 다시 설치해 주세요.")
+            throw AppUpdateError(.upd007)
         }
     }
     static func validate(_ bundle: URL, against requirement: SecRequirement) throws {
         guard SecStaticCodeCheckValidity(try code(at: bundle), flags, requirement) == errSecSuccess else {
-            throw AppUpdateError("업데이트 앱의 서명이 실행 중인 앱과 맞지 않거나 손상됐어요. 공개 서명 빌드와 Apple Development 서명 빌드는 서로 업데이트할 수 없어요.")
+            throw AppUpdateError(.upd008)
         }
     }
 }
@@ -73,7 +73,7 @@ struct AppUpdateVerifier: @unchecked Sendable {
             var onDisk: SecStaticCode?
             guard SecCodeCopySelf([], &live) == errSecSuccess, let live,
                   SecCodeCopyStaticCode(live, [], &onDisk) == errSecSuccess, let onDisk else {
-                throw AppUpdateError("실행 중인 앱의 코드 서명을 읽지 못했어요.")
+                throw AppUpdateError(.upd009)
             }
             code = onDisk
         } else {
@@ -82,7 +82,7 @@ struct AppUpdateVerifier: @unchecked Sendable {
         try UpdateSignature.requireTrustedRunning(code)
         requirement = try UpdateSignature.requirement(of: code)
         if let live, SecCodeCheckValidity(live, [], requirement) != errSecSuccess {
-            throw AppUpdateError("실행 중인 앱과 디스크의 서명이 달라요. 앱을 다시 열고 업데이트를 확인해 주세요.")
+            throw AppUpdateError(.upd010)
         }
     }
     func validate(_ bundle: URL, entry: MacUpdateEntry) throws {
@@ -91,13 +91,13 @@ struct AppUpdateVerifier: @unchecked Sendable {
     }
     func requireWritableLocation() throws {
         guard try UpdateBundleInfo(running).build == installed.build else {
-            throw AppUpdateError("앱 파일이 이미 다른 빌드로 바뀌었어요. 앱을 다시 열고 업데이트를 확인해 주세요.")
+            throw AppUpdateError(.upd011)
         }
         try UpdateSignature.validate(running, against: requirement)
         let parent = running.deletingLastPathComponent()
         guard running.standardizedFileURL == running.resolvingSymlinksInPath().standardizedFileURL,
               FileManager.default.isWritableFile(atPath: parent.path), FileManager.default.isWritableFile(atPath: running.path) else {
-            throw AppUpdateError("앱이 있는 폴더에 쓸 수 없어요. Penbrim을 쓰기 가능한 응용 프로그램 폴더로 옮겨 주세요.")
+            throw AppUpdateError(.upd012)
         }
     }
 }
@@ -126,11 +126,11 @@ enum AppUpdateArchive {
                   !parts.dropLast().contains(""), paths.insert(name.lowercased()).inserted,
                   u16(at + 8) & 1 == 0, u16(at + 10) == 0 || u16(at + 10) == 8,
                   [0, 0x8000, 0x4000].contains((u32(at + 38) >> 16) & 0xf000) else {
-                throw AppUpdateError("업데이트 zip 안의 파일 경로나 링크가 안전하지 않아요.")
+                throw AppUpdateError(.upd013)
             }
             if top != "__MACOSX" { tops.insert(top) }
             total += Int64(u32(at + 24))
-            guard total <= 1024 * 1024 * 1024 else { throw AppUpdateError("업데이트 압축을 풀면 허용 크기를 넘어요.") }
+            guard total <= 1024 * 1024 * 1024 else { throw AppUpdateError(.upd014) }
             let local = u32(at + 42)
             guard local + 30 <= u32(end + 16), u32(local) == 0x04034b50,
                   u16(local + 26) == length, local + 30 + length + u16(local + 28) + u32(at + 20) <= u32(end + 16),
@@ -138,7 +138,7 @@ enum AppUpdateArchive {
             at = next
         }
         guard at == end else { throw UpdateLimits.bad() }
-        guard tops.count == 1, let top = tops.first else { throw AppUpdateError("업데이트 zip에 앱이 하나만 있어야 해요.") }
+        guard tops.count == 1, let top = tops.first else { throw AppUpdateError(.upd015) }
         return top
     }
 
@@ -150,7 +150,7 @@ enum AppUpdateArchive {
         process.arguments = ["-x", "-k", zip.path, folder.path]
         process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
         try process.run(); process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw AppUpdateError("업데이트 zip의 압축을 풀지 못했어요.") }
+        guard process.terminationStatus == 0 else { throw AppUpdateError(.upd016) }
         let bundle = folder.appending(path: name)
         _ = try UpdateBundleInfo(bundle)
         return bundle
@@ -217,13 +217,13 @@ enum AppUpdateInstaller {
     private static func move(_ replacement: URL, to renamed: URL, entry: MacUpdateEntry, verifier: AppUpdateVerifier) -> Bool {
         let fm = FileManager.default
         guard (try? fm.attributesOfItem(atPath: renamed.path)) == nil else { return false }
-        guard (try? fm.moveItem(at: replacement, to: renamed)) != nil else { return false }
+        guard ErrorLog.attempt("update.install", { try fm.moveItem(at: replacement, to: renamed) }) else { return false }
         do {
             try verifier.validate(renamed, entry: entry)
             try fm.trashItem(at: verifier.running, resultingItemURL: nil)
             return true
         } catch {
-            if (try? fm.moveItem(at: renamed, to: replacement)) == nil { try? fm.removeItem(at: renamed) }
+            if !ErrorLog.attempt("update.install", { try fm.moveItem(at: renamed, to: replacement) }) { ErrorLog.attempt("update.install") { try fm.removeItem(at: renamed) } }
             return false
         }
     }

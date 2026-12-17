@@ -1,8 +1,3 @@
-/*
-  Penbrim site. The PenLens page's voice kept: white paper, a light serif for headings, grey sans for
-  the facts, one blue. Every picture is a screenshot of the app; the page adds only words around them.
-*/
-
 :root {
   color-scheme: light;
   --paper: #ffffff;
@@ -55,8 +50,6 @@ p { margin: 0; }
 .skip { position: absolute; left: -9999px; }
 .skip:focus { left: 16px; top: 12px; background: var(--paper); padding: 8px 12px; z-index: 10; }
 
-/* Header */
-
 .top { height: 72px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
 
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--heading); text-decoration: none;
@@ -69,8 +62,6 @@ p { margin: 0; }
   transform: scaleX(0); transform-origin: left center; transition: transform 180ms ease; }
 .nav a:hover::after, .nav a:focus-visible::after { transform: scaleX(1); }
 .nav .lang { color: var(--fine); }
-
-/* Hero */
 
 .hero { padding: 72px 0 0; text-align: center; }
 
@@ -94,8 +85,6 @@ h1 { font-family: var(--serif); font-weight: 200; font-size: 60px; line-height: 
 
 .hero-shot { margin: 56px auto 0; }
 
-/* Pictures */
-
 .shot { margin: 0; }
 .shot img { width: 100%; border-radius: 10px; border: 1px solid var(--hair); box-shadow: var(--shot-shadow); background: var(--paper); }
 .crop img { border-radius: 8px; box-shadow: var(--crop-shadow); }
@@ -104,15 +93,12 @@ h1 { font-family: var(--serif); font-weight: 200; font-size: 60px; line-height: 
 figcaption { margin-top: 14px; font-size: 14px; line-height: 1.6; color: var(--fine); }
 figcaption strong { color: var(--heading); font-weight: 700; }
 
-/* Sections */
-
 .part { padding: 128px 0 0; }
 .part > .wrap > header { max-width: var(--text); }
 h2 { font-family: var(--serif); font-weight: 300; font-size: 40px; line-height: 1.28; letter-spacing: -0.02em; }
 .part header p { margin-top: 18px; }
 h3 { font-size: 18px; line-height: 1.45; font-weight: 700; letter-spacing: -0.005em; }
 
-/* Text beside a picture */
 .side { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center; }
 .side.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
 .side.flip > header { order: 2; }
@@ -124,7 +110,6 @@ h3 { font-size: 18px; line-height: 1.45; font-weight: 700; letter-spacing: -0.00
 
 .note { margin-top: 18px; font-size: 15px; line-height: 1.65; color: var(--fine); }
 
-/* Asking, step by step */
 .steps { list-style: none; margin: 48px 0 0; padding: 0; counter-reset: step; }
 .steps > li { counter-increment: step; }
 .steps .pair { margin-top: 40px; }
@@ -136,12 +121,10 @@ h3 { font-size: 18px; line-height: 1.45; font-weight: 700; letter-spacing: -0.00
 .connect p { margin-top: 12px; }
 .connect .shot { max-width: 460px; justify-self: end; }
 
-/* Tablet and Mac */
 .band { background: var(--band); margin-top: 128px; padding: 112px 0 120px; }
 .band.part { padding-top: 112px; }
 .devices { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 56px; align-items: end; }
 
-/* Download */
 #download header { max-width: var(--text); }
 .downloads { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 48px; }
 .dl { border: 1px solid var(--line); border-radius: 6px; padding: 28px 28px 26px; display: flex; flex-direction: column; }
@@ -159,7 +142,6 @@ h3 { font-size: 18px; line-height: 1.45; font-weight: 700; letter-spacing: -0.00
 .after { margin-top: 28px; font-size: 15px; line-height: 1.7; color: var(--body); max-width: 46rem; }
 .after + .after { margin-top: 8px; }
 
-/* Questions */
 .faq { margin-top: 40px; border-top: 1px solid var(--line); max-width: 52rem; }
 .faq details { border-bottom: 1px solid var(--line); }
 .faq summary { cursor: pointer; list-style: none; padding: 22px 36px 22px 0; position: relative; color: var(--heading); font-size: 18px; }
@@ -169,7 +151,6 @@ h3 { font-size: 18px; line-height: 1.45; font-weight: 700; letter-spacing: -0.00
 .faq details[open] summary::after { transform: rotate(225deg); margin-top: -2px; }
 .faq details p { padding: 0 0 24px; max-width: 44rem; }
 
-/* Footer */
 .foot { margin-top: 128px; border-top: 1px solid var(--hair); padding: 32px 0 48px; font-size: 14px; color: var(--fine); }
 .foot .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 32px; }
 .foot nav { display: flex; flex-wrap: wrap; gap: 24px; }
@@ -178,7 +159,6 @@ h3 { font-size: 18px; line-height: 1.45; font-weight: 700; letter-spacing: -0.00
 .foot .brand { font-size: 15px; }
 .foot .brand img { width: 22px; height: 22px; }
 
-/* Plain pages (privacy) */
 .doc { max-width: 46rem; padding-top: 56px; }
 .doc h1 { font-size: 44px; }
 .doc h2 { font-size: 26px; margin-top: 48px; }

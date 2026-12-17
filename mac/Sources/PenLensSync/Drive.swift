@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import Network
 
-public enum DriveAuthError: Error, Equatable, CustomStringConvertible {
+public enum DriveAuthError: Error, Equatable, CustomStringConvertible, CodedError {
     case badClientFile
     case webClient
     case cancelled
@@ -14,20 +14,27 @@ public enum DriveAuthError: Error, Equatable, CustomStringConvertible {
     case noRefreshToken
     case revoked
 
-    public var description: String {
+    public var errorCode: ErrorCode {
         switch self {
-        case .badClientFile: "Google Cloud에서 받은 OAuth 클라이언트 JSON 파일이 아니에요."
-        case .webClient: "웹 애플리케이션용 클라이언트예요. 유형을 '데스크톱 앱'으로 만든 파일을 골라 주세요."
-        case .cancelled: "Google 연결을 취소했어요."
-        case .timedOut: "브라우저에서 응답이 오지 않아 연결을 멈췄어요. 다시 시도해 주세요."
-        case .denied(let why): "Google이 연결을 허락하지 않았어요(\(why))."
-        case .stateMismatch: "브라우저에서 온 응답이 이 연결 요청과 맞지 않아요. 다시 시도해 주세요."
-        case .scopeMissing: "Drive 앱 데이터 권한을 허용해야 태블릿 백업을 읽을 수 있어요."
-        case .exchangeFailed(let why): "Google 계정 권한을 받지 못했어요. \(why)"
-        case .noRefreshToken: "Google이 계속 연결할 권한을 주지 않았어요. 다시 연결해 주세요."
-        case .revoked: "Google 계정 연결이 끊겼어요. 다시 연결해 주세요."
+        case .badClientFile: .drv010
+        case .webClient: .drv011
+        case .cancelled: .drv012
+        case .timedOut: .drv013
+        case .denied: .drv014
+        case .stateMismatch: .drv015
+        case .scopeMissing: .drv016
+        case .exchangeFailed: .drv017
+        case .noRefreshToken: .drv018
+        case .revoked: .drv019
         }
     }
+    public var errorArguments: [String] {
+        switch self {
+        case .denied(let why), .exchangeFailed(let why): [why]
+        default: []
+        }
+    }
+    public var description: String { errorText() }
 }
 
 public struct OAuthClient: Sendable, Equatable, Codable {
@@ -98,7 +105,7 @@ public final class PendingSignIn: Sendable {
         let query = try await receiver.wait(seconds: 300)
         if let error = query["error"] { throw error == "access_denied" ? DriveAuthError.cancelled : DriveAuthError.denied(error) }
         guard query["state"] == state else { throw DriveAuthError.stateMismatch }
-        guard let code = query["code"], !code.isEmpty else { throw DriveAuthError.exchangeFailed("응답에 코드가 없어요.") }
+        guard let code = query["code"], !code.isEmpty else { throw DriveAuthError.exchangeFailed(ErrorCode.drv034.korean) }
         var form = ["grant_type": "authorization_code", "code": code, "code_verifier": verifier,
                     "redirect_uri": redirect, "client_id": client.id]
         form["client_secret"] = client.secret
@@ -293,7 +300,7 @@ public actor DriveAuth {
             throw DriveAuthError.exchangeFailed(String(why.prefix(300)))
         }
         guard let token = json["access_token"] as? String, OAuthClient.isPlain(token), token.utf8.count <= 4096 else {
-            throw DriveAuthError.exchangeFailed("응답을 읽지 못했어요.")
+            throw DriveAuthError.exchangeFailed(ErrorCode.drv035.korean)
         }
         let life = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3_600
         let scopes = Set(((json["scope"] as? String) ?? "").split(separator: " ").map(String.init))
@@ -338,7 +345,7 @@ public struct DriveSource: RemoteSource {
         if let value = await auth.deltaScope { return value }
         let (data, _) = try await get("/drive/v3/about", ["fields": "user(permissionId)"])
         guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any], let user = o["user"] as? [String: Any],
-              let id = user["permissionId"] as? String, !id.isEmpty else { throw RemoteError.http(200, "계정을 확인하지 못했어요.") }
+              let id = user["permissionId"] as? String, !id.isEmpty else { throw RemoteError.http(200, ErrorCode.drv030.korean) }
         let value = DeltaFormat.hash(Data("\(auth.client.id)\n\(id)\n\(api.absoluteString)\nappDataFolder".utf8))
         await auth.setDeltaScope(value)
         return value
@@ -356,7 +363,7 @@ public struct DriveSource: RemoteSource {
     }
 
     private func shareAIConnections() async {
-        guard (auth.store as? Keychain)?.service == "kr.penlens.mac" else { return }
+        guard (auth.store as? Keychain)?.service == TestMode.realService else { return }
         try? await AISharing.shared.attachIfStale(self)
     }
 
@@ -376,8 +383,8 @@ public struct DriveSource: RemoteSource {
             query["pageToken"] = page
             let (data, _) = try await get("/drive/v3/files", query)
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let rows = json["files"] as? [[String: Any]] else { throw RemoteError.http(200, "응답을 읽지 못했어요.") }
-            if json["incompleteSearch"] as? Bool == true { throw RemoteError.http(200, "파일 목록이 불완전해요.") }
+                  let rows = json["files"] as? [[String: Any]] else { throw RemoteError.http(200, ErrorCode.drv031.korean) }
+            if json["incompleteSearch"] as? Bool == true { throw RemoteError.http(200, ErrorCode.drv032.korean) }
             for row in rows {
                 guard let id = row["id"] as? String, Self.isDriveId(id), let name = row["name"] as? String,
                       name.hasPrefix("penlens-") else { continue }

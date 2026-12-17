@@ -1700,7 +1700,13 @@ open class MainActivity : Activity() {
     }.getOrNull()
 
     private fun pictures(id: String, slot: Int, pageWidth: Int): List<Pair<Region, Bitmap>> =
-        runCatching { pageImages.page(id, slot) }.getOrDefault(emptyList()).mapNotNull { img ->
+        pictures(id, pictureRows(id, slot), pageWidth)
+
+    private fun pictureRows(id: String, slot: Int): List<kr.penlens.domain.PageImage> =
+        runCatching { pageImages.page(id, slot) }.getOrDefault(emptyList())
+
+    private fun pictures(id: String, rows: List<kr.penlens.domain.PageImage>, pageWidth: Int): List<Pair<Region, Bitmap>> =
+        rows.mapNotNull { img ->
             val w = ((img.bounds.right - img.bounds.left) * pageWidth).toInt().coerceIn(32, 2048)
             runCatching { pageImages.decode(id, img, w) }.getOrNull()?.let { img.bounds to it }
         }
@@ -2360,11 +2366,36 @@ open class MainActivity : Activity() {
         val file = java.io.File(dir, if (cache) "chat-$conversation.pdf" else "fresh-$conversation.pdf")
         storage.flush()
         val result = kr.penlens.provider.NotePdfWindow.prepare(pageManagement.order(book), pageSlot, byteLimit, pageLimit,
-            file, continuing, cache) { order, target ->
-            target.outputStream().use { out ->
-                PdfExport.annotated(book, storage.pdf(book.id), storage, out, order, notePaper.read(book),
-                    notePaper.size(book), paperColor(book), { slot, width -> pictures(book.id, slot, width) }) { page -> typed.page(book.id, page) }
+            file, continuing, cache, parts = { slots ->
+                val sources = if (book.kind == Kind.PDF)
+                    kr.penlens.storage.PdfPageSources.read(kr.penlens.storage.PdfPageSources.fileFor(storage.pdf(book.id))) else emptyMap()
+                val picturesBySlot = runCatching { pageImages.all(book.id) }.getOrDefault(emptyList()).groupBy { it.page }
+                kr.penlens.provider.NotePdfParts(slots.map { slot ->
+                    kr.penlens.provider.NotePdfParts.page(slot, if (book.kind == Kind.PDF) sources[slot] ?: slot else null,
+                        storage.ink(book.id, slot), picturesBySlot[slot].orEmpty(), typed.page(book.id, slot))
+                })
+            }) { order, target ->
+            val sources = if (book.kind == Kind.PDF)
+                kr.penlens.storage.PdfPageSources.read(kr.penlens.storage.PdfPageSources.fileFor(storage.pdf(book.id))) else emptyMap()
+            val drawnStrokes = HashMap<Int, List<Long>>()
+            val drawnPictures = HashMap<Int, List<String>>()
+            val drawnTexts = HashMap<Int, Map<String, String>>()
+            val drawingStore = object : kr.penlens.domain.NotebookStore by storage {
+                override fun ink(id: String, page: Int) = storage.ink(id, page)
+                    .also { strokes -> if (id == book.id) drawnStrokes[page] = strokes.map(kr.penlens.provider.NotePdfParts::mark) }
             }
+            target.outputStream().use { out ->
+                PdfExport.annotated(book, storage.pdf(book.id), drawingStore, out, order, notePaper.read(book), notePaper.size(book),
+                    paperColor(book), { slot, width ->
+                        val rows = pictureRows(book.id, slot)
+                        drawnPictures[slot] = rows.map { it.id }
+                        pictures(book.id, rows, width)
+                    }, sources) { page -> typed.page(book.id, page).also { blocks -> drawnTexts[page] = blocks.associate { it.id to it.text } } }
+            }
+            if (order.all { it in drawnStrokes && it in drawnPictures && it in drawnTexts }) kr.penlens.provider.NotePdfParts(order.map { slot ->
+                kr.penlens.provider.NotePdfParts.Page(slot, if (book.kind == Kind.PDF) sources[slot] ?: slot else null,
+                    drawnStrokes.getValue(slot), drawnPictures.getValue(slot), drawnTexts.getValue(slot))
+            }) else null
         }
         return NotePdf(result.file?.let { ChatPdf(it, sha256(it), result.coverage) },
             if (result.file == null) this@MainActivity.getString(R.string.label_sent_without_the_pdf_because_it_exceeds_mb, byteLimit / (1024 * 1024)) else null,

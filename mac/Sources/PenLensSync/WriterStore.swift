@@ -78,7 +78,7 @@ struct WriterStore: Sendable {
         let saved = (try? Data(contentsOf: stampsURL)).flatMap { try? JSONDecoder().decode([PathStamp].self, from: $0) } ?? []
         let prior = Dictionary(saved.map { (WireKey($0.path), $0) }, uniquingKeysWith: { first, _ in first })
         let (note, edits, inputs) = try NoteFiles.lock.withLock {
-            guard let note = library.note(id: id), !note.driveOnly else { throw NoteEditError("이 맥으로 받은 뒤 편집해 주세요.") }
+            guard let note = library.note(id: id), !note.driveOnly else { throw NoteEditError(.edt017) }
             let edits = try library.editGeneration(id: id)
             var inputs: [(path: String, url: URL, stamp: String)] = []
             func add(_ path: String, _ url: URL) throws {
@@ -176,7 +176,7 @@ struct WriterStore: Sendable {
         }
         for path in try FileManager.default.contentsOfDirectory(at: blobs, includingPropertiesForKeys: nil)
             where path.lastPathComponent.hasPrefix(".capture-") || path.lastPathComponent.isLowerHex(count: 64) && !keep.contains(path.lastPathComponent) {
-            try? NoteFiles.remove(path)
+            ErrorLog.attempt("sync.capture.remove") { try NoteFiles.remove(path) }
         }
     }
 }

@@ -49,7 +49,7 @@ struct ChatOAuth: Sendable {
     }
     static func random() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw ChatProblem("로그인 정보를 준비하지 못했어요.") }
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw ChatProblem(.cht052) }
         return base64(Data(bytes))
     }
     static func base64(_ data: Data) -> String { data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") }
@@ -83,20 +83,20 @@ struct ChatOAuth: Sendable {
         return fields
     }
     func complete(_ attempt: Attempt, callback: [String: String]) async throws -> ChatGPTTokens {
-        guard callback["error"] == nil else { throw ChatProblem("ChatGPT 로그인이 승인되지 않았어요.") }
+        guard callback["error"] == nil else { throw ChatProblem(.cht053) }
         let client = callback["client_id"] ?? attempt.previous?.client ?? "", code = callback["code"] ?? ""
         guard Self.validClient(client), attempt.previous == nil || client == attempt.previous?.client,
-              code.utf8.count <= 4096, Self.token(code) else { throw ChatProblem("ChatGPT 로그인 응답이 올바르지 않아요.") }
+              code.utf8.count <= 4096, Self.token(code) else { throw ChatProblem(.cht054) }
         let reply = try await request("/api/accounts/oauth/token", fields: [("grant_type", "authorization_code"), ("client_id", client),
             ("code", code), ("code_verifier", attempt.verifier), ("redirect_uri", attempt.redirect), ("resource", Self.resource)])
         let idToken = reply.body["id_token"] as? String ?? ""
         let keys = try await request("/.well-known/jwks.json", fields: nil)
         let identity = try Self.validateID(idToken, client: client, nonce: attempt.nonce, jwks: keys.body, now: Date())
-        guard attempt.previous == nil || attempt.previous?.subject == identity.subject else { throw ChatProblem("선택한 ChatGPT 계정과 일치하지 않아요.") }
+        guard attempt.previous == nil || attempt.previous?.subject == identity.subject else { throw ChatProblem(.cht055) }
         return try tokens(reply.body, client: client, subject: identity.subject, email: identity.email, host: attempt.host, idToken: idToken)
     }
     func refresh(_ old: ChatGPTTokens) async throws -> ChatGPTTokens {
-        guard old.earliestRefresh.map({ Date() >= $0 }) ?? true else { throw ChatProblem("ChatGPT 세션을 아직 갱신할 수 없어요. 잠시 뒤 다시 시도해 주세요.") }
+        guard old.earliestRefresh.map({ Date() >= $0 }) ?? true else { throw ChatProblem(.cht056) }
         let reply = try await request("/api/accounts/oauth/token", fields: [("grant_type", "refresh_token"), ("client_id", old.client), ("refresh_token", old.refresh), ("resource", Self.resource)])
         return try tokens(reply.body, client: old.client, subject: old.subject, email: old.email, host: old.host, idToken: old.idToken)
     }
@@ -114,28 +114,29 @@ struct ChatOAuth: Sendable {
             let reply = try await http.json(request, limit: 262144)
             guard reply.status == 200 else {
                 let code = reply.body["error"] as? String
-                throw ChatProblem("ChatGPT 연결 요청이 거부됐어요 (HTTP \(reply.status)).",
+                let signIn = code == "invalid_grant" || reply.status == 401
+                throw ChatProblem(signIn ? .cht096 : .cht057, "\(reply.status)",
                                   code: code == "invalid_grant" ? "invalid_grant" : reply.status == 401 ? "chatgpt.unauthorized" : nil)
             }
             return reply
         } catch is CancellationError { throw CancellationError() }
         catch let error as ChatProblem { throw error }
-        catch { throw ChatProblem("ChatGPT 로그인 서버에 연결하지 못했어요.") }
+        catch { throw ChatProblem(.cht058) }
     }
     private func tokens(_ json: [String: Any], client: String, subject: String, email: String?, host: String, idToken: String) throws -> ChatGPTTokens {
         let access = json["access_token"] as? String ?? "", refresh = json["refresh_token"] as? String ?? ""
         let expires = json["expires_in"] as? Double ?? 0
         let scopes = Set((json["scope"] as? String ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
         guard Self.token(access), Self.token(refresh), expires >= 1 && expires <= 2592000,
-              (json["token_type"] as? String)?.lowercased() == "bearer" else { throw ChatProblem("ChatGPT 토큰 응답이 올바르지 않아요.") }
-        guard Self.required.isSubset(of: scopes) else { throw ChatProblem("ChatGPT 플랜 사용 권한을 받지 못했어요.") }
+              (json["token_type"] as? String)?.lowercased() == "bearer" else { throw ChatProblem(.cht059) }
+        guard Self.required.isSubset(of: scopes) else { throw ChatProblem(.cht060) }
         let early = (json["earliest_refresh_at"] as? Double).flatMap { (1...253402300799).contains($0) ? Date(timeIntervalSince1970: $0) : nil }
         return ChatGPTTokens(access: access, refresh: refresh, idToken: idToken, expires: Date().addingTimeInterval(expires), client: client,
                              subject: subject, email: email, host: host, scopes: scopes, earliestRefresh: early)
     }
 
     static func validateID(_ jwt: String, client: String, nonce: String, jwks: [String: Any], now: Date) throws -> (subject: String, email: String?) {
-        func invalid() -> ChatProblem { ChatProblem("ChatGPT 계정 확인에 실패했어요.") }
+        func invalid() -> ChatProblem { ChatProblem(.cht061) }
         let pieces = jwt.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard token(jwt), pieces.count == 3, let headerData = decode(pieces[0]), let claimsData = decode(pieces[1]), let signature = decode(pieces[2]),
               let header = try? JSONSerialization.jsonObject(with: headerData) as? [String: Any], header["alg"] as? String == "RS256", header["crit"] == nil,
@@ -198,7 +199,7 @@ final class ChatLoopback: @unchecked Sendable {
                     switch status {
                     case .ready:
                         receiver.port = receiver.listener.port?.rawValue ?? 0; receiver.started(nil)
-                    case .failed: receiver.finish(.failure(ChatProblem("로그인 연결을 열지 못했어요."))); receiver.started(ChatProblem("로그인 연결을 열지 못했어요."))
+                    case .failed: receiver.finish(.failure(ChatProblem(.cht062))); receiver.started(ChatProblem(.cht062))
                     case .cancelled: receiver.started(CancellationError())
                     default: break
                     }
@@ -210,7 +211,7 @@ final class ChatLoopback: @unchecked Sendable {
         return receiver
     }
     func wait(seconds: Double = 300) async throws -> [String: String] {
-        queue.asyncAfter(deadline: .now() + seconds) { self.finish(.failure(ChatProblem("ChatGPT 로그인 시간이 초과됐어요."))) }
+        queue.asyncAfter(deadline: .now() + seconds) { self.finish(.failure(ChatProblem(.cht063))) }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 queue.async { if let result = self.result { continuation.resume(with: result) } else { self.waiter = continuation } }

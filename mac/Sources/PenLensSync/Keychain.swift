@@ -5,7 +5,7 @@ public final class Keychain: KeyStore, CredentialStore, @unchecked Sendable {
     let service: String
     let vault: SecretVault?
 
-    public convenience init(service: String = "kr.penlens.mac") {
+    public convenience init(service: String = TestMode.realService) {
         self.init(service: service, vault: SecretVault.standard(service: service))
     }
     init(service: String, vault: SecretVault?) { self.service = service; self.vault = vault }
@@ -34,7 +34,7 @@ public final class Keychain: KeyStore, CredentialStore, @unchecked Sendable {
 
     public func setRefreshToken(_ token: String?) throws {
         if let token { try write("google-refresh", Data(token.utf8)) } else { delete("google-refresh") }
-        if token == nil, service == "kr.penlens.mac" { Task { @MainActor in AISharing.shared.disconnect() } }
+        if token == nil, service == TestMode.realService { Task { @MainActor in AISharing.shared.disconnect() } }
     }
 
     public func client() -> OAuthClient? { read("oauth-client").flatMap { try? JSONDecoder().decode(OAuthClient.self, from: $0) } }
@@ -45,7 +45,7 @@ public final class Keychain: KeyStore, CredentialStore, @unchecked Sendable {
 
     public func forgetAll() {
         for account in ["drive-key", "google-refresh", "oauth-client"] { delete(account) }
-        if service == "kr.penlens.mac" { Task { @MainActor in AISharing.shared.disconnect() } }
+        if service == TestMode.realService { Task { @MainActor in AISharing.shared.disconnect() } }
     }
 
     func read(_ account: String) -> Data? {
@@ -71,7 +71,7 @@ public final class Keychain: KeyStore, CredentialStore, @unchecked Sendable {
         if unsettled { legacyDelete(account) }
     }
 
-    func delete(_ account: String) { try? erase(account) }
+    func delete(_ account: String) { ErrorLog.attempt("keychain.delete") { try erase(account) } }
 
     func erase(_ account: String) throws {
         if let vault {
@@ -108,12 +108,11 @@ public final class Keychain: KeyStore, CredentialStore, @unchecked Sendable {
     @discardableResult private func legacyDelete(_ account: String) -> OSStatus { SecItemDelete(base(account) as CFDictionary) }
 }
 
-public struct KeychainError: Error, CustomStringConvertible {
+public struct KeychainError: Error, CustomStringConvertible, CodedError {
     public let status: OSStatus
-    public var description: String {
-        let why = SecCopyErrorMessageString(status, nil) as String? ?? "\(status)"
-        return "이 맥에 저장하지 못했어요. \(why)"
-    }
+    public var errorCode: ErrorCode { .key001 }
+    public var errorArguments: [String] { [SecCopyErrorMessageString(status, nil) as String? ?? "\(status)"] }
+    public var description: String { ErrorText.text(errorCode, errorArguments) }
 }
 
 extension Keychain {

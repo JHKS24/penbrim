@@ -25,8 +25,10 @@ internal object NotePdfWindow {
         return picked.sorted()
     }
 
+    @Synchronized
     fun prepare(order: List<Int>, slot: Int?, byteLimit: Long, pageLimit: Int, output: File,
-                continuing: Boolean = false, cache: Boolean = false, export: (List<Int>, File) -> Unit): Result {
+                continuing: Boolean = false, cache: Boolean = false, parts: (List<Int>) -> NotePdfParts,
+                export: (List<Int>, File) -> NotePdfParts?): Result {
         require(order.isNotEmpty() && byteLimit > 0 && pageLimit > 0)
         val metadata = File(output.path + ".range.json")
         val center = order.indexOf(slot).coerceAtLeast(0)
@@ -35,8 +37,11 @@ internal object NotePdfWindow {
             val cached = runCatching {
                 if (saved == null) return@runCatching null
                 val slots = saved.getJSONArray("slots")
+                val sent = NotePdfParts.decode(saved.getJSONObject("parts"))
                 if (slots.length() <= pageLimit && (saved.getString("kind") == "whole" ||
-                        (0 until slots.length()).any { slots.getInt(it) == order[center] })) {
+                        (0 until slots.length()).any { slots.getInt(it) == order[center] }) &&
+                    sent.slots == (0 until slots.length()).map(slots::getInt) &&
+                    sent.remainIn(parts(sent.slots.filter(order::contains)))) {
                     output.setLastModified(System.currentTimeMillis()); metadata.setLastModified(System.currentTimeMillis())
                     Result(output, NotePdfCoverage(saved.getString("kind"), saved.getInt("first"), saved.getInt("last"), saved.getInt("total")))
                 } else null
@@ -45,27 +50,30 @@ internal object NotePdfWindow {
         }
         val temp = File.createTempFile("note-window-", ".pdf", output.parentFile)
         try {
-            fun finish(chosen: List<Int>, kind: String): Result {
+            fun finish(chosen: List<Int>, kind: String, drawn: NotePdfParts?): Result {
+                val slots = chosen.map(order::get)
+                if (cache) metadata.delete()
                 if (!temp.renameTo(output)) temp.copyTo(output, overwrite = true)
                 val coverage = NotePdfCoverage(kind, chosen.first() + 1, chosen.last() + 1, order.size)
                 if (cache) metadata.writeText(JSONObject().put("kind", kind).put("first", coverage.firstPage)
-                    .put("last", coverage.lastPage).put("total", order.size).put("slots", JSONArray(chosen.map(order::get))).toString())
+                    .put("last", coverage.lastPage).put("total", order.size).put("slots", JSONArray(slots))
+                    .apply { if (drawn != null && drawn.slots == slots) put("parts", drawn.json()) }.toString())
                 return Result(output, coverage)
             }
             val target = byteLimit * 9 / 10
             var count = minOf(order.size, pageLimit)
             if (order.size <= pageLimit) {
-                export(order, temp)
+                val drawn = export(order, temp)
                 val fullSize = temp.length()
-                if (fullSize in 1..byteLimit) return finish(order.indices.toList(), "whole")
+                if (fullSize in 1..byteLimit) return finish(order.indices.toList(), "whole", drawn)
                 val average = ((fullSize + order.size - 1) / order.size).coerceAtLeast(1)
                 count = (target / average).coerceIn(1, count.toLong()).toInt()
             }
             for (attempt in 0..3) {
                 val chosen = indices(order.size, center, count)
-                export(chosen.map(order::get), temp)
+                val drawn = export(chosen.map(order::get), temp)
                 val size = temp.length()
-                if (size in 1..target) return finish(chosen, "part")
+                if (size in 1..target) return finish(chosen, "part", drawn)
                 if (count == 1) break
                 count = if (attempt == 2) 1 else minOf(count - 1, (count.toLong() * target / size.coerceAtLeast(1)).toInt()).coerceAtLeast(1)
             }

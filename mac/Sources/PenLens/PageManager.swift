@@ -20,101 +20,160 @@ import UniformTypeIdentifiers
     }
 }
 
-struct PageManager: View {
+struct PageOverview: View {
     let model: PageManagerModel
     let editable: Bool
     let deletable: Bool
+    var bookmarks: Set<Int> = []
+    let window: CGSize
     let go: (Int) -> Void
     let move: ([Int], Int) -> Void
     let duplicate: ([Int]) -> Void
     let remove: ([Int]) -> Void
     let add: () -> Void
+    let close: () -> Void
 
+    enum Size: Int, CaseIterable { case small = 8, medium = 6, large = 4 }
+
+    @State private var size = Size.medium
+    @State private var chosen: Int?
     @State private var picking = false
     @State private var picked: Set<Int> = []
     @State private var anchor: Int?
     @State private var insertion: Int?
     @State private var number = ""
-    @FocusState private var numberFocused: Bool
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
 
-    static let cell: CGFloat = 150
+    private var width: CGFloat { min(1120, window.width - 40) }
+    private var cellWidth: CGFloat {
+        let columns = CGFloat(size.rawValue)
+        return max(60, ((width - 40) - 14 * (columns - 1)) / columns)
+    }
 
     var body: some View {
         let _ = model.tick
         let order = model.content.order
         VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(uiText("한눈에 보기")).font(.system(size: 17, weight: .bold)).foregroundStyle(Pal.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                IconButton(icon: "ic_x", help: uiText("닫기 (Esc)"), box: 36, size: 20, action: close)
+            }
+            .padding(.leading, 20).padding(.trailing, 14)
+            .frame(height: 60)
             head(order)
                 .frame(height: 48)
                 .padding(.horizontal, 20)
-            Rectangle().fill(Pal.border).frame(height: 1)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.cell + 12, maximum: Self.cell + 12), spacing: 14)], spacing: 16) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(cellWidth), spacing: 14), count: size.rawValue),
+                              alignment: .leading, spacing: 18) {
                         ForEach(Array(order.enumerated()), id: \.element) { index, slot in
                             cell(index, slot, order).id(slot)
                         }
-                        if editable && !picking { addCell(order) }
                     }
-                    .padding(20)
+                    .padding(.horizontal, 20).padding(.vertical, 4)
                 }
                 .onAppear { if order.indices.contains(model.position) { proxy.scrollTo(order[model.position], anchor: .center) } }
             }
-            .frame(minHeight: 320, maxHeight: 560)
+            .frame(maxHeight: .infinity)
+            Rectangle().fill(Pal.border).frame(height: 1).padding(.horizontal, 20)
+            foot(order)
+                .frame(height: 64)
+                .padding(.horizontal, 20)
         }
+        .frame(width: width, height: max(320, window.height * 0.91))
+        .background(RoundedRectangle(cornerRadius: 16).fill(Pal.paper))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Pal.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.return) {
+            guard enabled, !picking else { return .ignored }
+            go(target(order) ?? model.position)
+            return .handled
+        }
+        .onAppear { chosen = model.position; focused = true }
+        .onChange(of: enabled) { _, on in if on { focused = true } }
         .onChange(of: model.tick) { _, _ in picked.formIntersection(model.content.order) }
+        .escCloses("overview", close)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
     }
 
     @ViewBuilder private func head(_ order: [Int]) -> some View {
         HStack(spacing: 8) {
             if picking {
-                IconButton(icon: "ic_x", help: uiText("선택 끝내기"), box: 36, size: 20) { stopPicking() }
+                IconButton(icon: "ic_x", help: uiText("선택 끝내기"), box: 34, size: 18) { stopPicking() }
                 Text(picked.isEmpty ? uiText("쪽 선택") : uiText("%@쪽 선택됨", "\(picked.count)"))
-                    .font(.pen(16, true)).foregroundStyle(Pal.ink)
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(Pal.ink)
                 Spacer(minLength: 0)
-                PenButton(label: uiText(picked.count == order.count ? "pm.none" : "pm.all"), height: 36) {
+                ActionButton(label: uiText(picked.count == order.count ? "pm.none" : "pm.all"), height: 30) {
                     picked = picked.count == order.count ? [] : Set(order)
                 }
                 if editable {
-                    PenButton(label: uiText("복제"), icon: "ic_copy_plus", style: .outline, height: 36) {
+                    ActionButton(label: uiText("복제"), icon: "ic_copy_plus", height: 30) {
                         let chosen = order.filter(picked.contains)
                         guard !chosen.isEmpty else { return }
                         duplicate(chosen)
                         stopPicking()
                     }
-                    .disabled(picked.isEmpty).opacity(picked.isEmpty ? 0.45 : 1)
+                    .disabled(picked.isEmpty)
                     if deletable {
-                        PenButton(label: uiText("pm.delete"), icon: "ic_trash_2", style: .danger, height: 36) {
+                        ActionButton(label: uiText("pm.delete"), icon: "ic_trash_2", kind: .danger, height: 30) {
                             let chosen = order.filter(picked.contains)
                             guard !chosen.isEmpty else { return }
                             remove(chosen)
                             stopPicking()
                         }
-                        .disabled(picked.isEmpty || picked.count >= order.count).opacity(picked.isEmpty || picked.count >= order.count ? 0.45 : 1)
+                        .disabled(picked.isEmpty)
                     }
                 }
             } else {
-                Text(uiText("%@ / %@쪽", "\(min(model.position + 1, order.count))", "\(order.count)"))
-                    .font(.pen(15, true)).foregroundStyle(Pal.muted).monospacedDigit()
+                Text(uiText("전체 %@쪽 / 현재 %@쪽", "\(order.count)", "\(min(model.position + 1, order.count))"))
+                    .font(.system(size: 13)).foregroundStyle(Pal.muted).monospacedDigit()
                 Spacer(minLength: 0)
-                TextField(uiText("쪽 번호"), text: $number)
-                    .textFieldStyle(.plain)
-                    .font(.pen(14))
-                    .multilineTextAlignment(.center)
-                    .frame(width: 72, height: 34)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Pal.neutral))
-                    .focused($numberFocused)
-                    .onSubmit { jump(order) }
-                PenButton(label: uiText("이동"), style: .outline, height: 34) { jump(order) }
-                PenButton(label: uiText("pm.select"), icon: "ic_square_check", height: 34) { picking = true }
+                Text(uiText("크기")).font(.system(size: 13)).foregroundStyle(Pal.muted)
+                SizeSegments(size: $size)
+                if editable { ActionButton(label: uiText("pm.select"), height: 30) { picking = true } }
             }
         }
     }
 
+    private func foot(_ order: [Int]) -> some View {
+        let n = (target(order) ?? model.position) + 1
+        return HStack(spacing: 10) {
+            if editable && !picking {
+                ActionButton(label: uiText("새 쪽 추가"), icon: "ic_plus", height: 40, action: add)
+                Text(uiText("끌어서 순서를 바꿔요.")).font(.system(size: 13)).foregroundStyle(Pal.muted).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            TextField(uiText("쪽 번호"), text: $number)
+                .textFieldStyle(.plain)
+                .font(.pen(14))
+                .multilineTextAlignment(.center)
+                .frame(width: 72, height: 40)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Pal.neutral))
+                .onSubmit { jump(order) }
+                .accessibilityLabel(uiText("쪽 번호"))
+            ActionButton(label: uiText("%@쪽으로 가기", "\(n)"), kind: .primary, height: 40) { jump(order) }
+        }
+    }
+
+    private func target(_ order: [Int]) -> Int? {
+        if let typed = Int(number.trimmingCharacters(in: .whitespaces)), (1...max(1, order.count)).contains(typed) { return typed - 1 }
+        return chosen.flatMap { order.indices.contains($0) ? $0 : nil }
+    }
+
     private func jump(_ order: [Int]) {
-        guard let n = Int(number.trimmingCharacters(in: .whitespaces)), (1...order.count).contains(n) else {
+        if !number.trimmingCharacters(in: .whitespaces).isEmpty, Int(number.trimmingCharacters(in: .whitespaces)).map({ (1...order.count).contains($0) }) != true {
             NSSound.beep(); return
         }
-        go(n - 1)
+        go(target(order) ?? model.position)
     }
 
     private func stopPicking() {
@@ -125,11 +184,13 @@ struct PageManager: View {
 
     @ViewBuilder private func cell(_ index: Int, _ slot: Int, _ order: [Int]) -> some View {
         let on = picked.contains(slot)
+        let current = index == model.position
         let thumb = PageThumb(content: model.content, slot: slot, number: index + 1,
-                              chosen: picking ? on : index == model.position,
-                              marked: model.content.note.bookmarks().contains(slot), width: Self.cell) {
+                              chosen: picking ? on : index == chosen && !current,
+                              marked: bookmarks.contains(slot), current: current, width: cellWidth - 12) {
             click(index, slot, order)
         }
+        .simultaneousGesture(TapGesture(count: 2).onEnded { if !picking { go(index) } })
         .overlay(alignment: .topLeading) {
             if picking {
                 Icon(name: on ? "ic_square_check" : "ic_square", size: 20, tint: on ? Pal.accent : Pal.quiet)
@@ -160,7 +221,7 @@ struct PageManager: View {
                     }
                     return item
                 }
-                .onDrop(of: [RailDrag.type], delegate: GridDrop(index: index, width: Self.cell + 12, insertion: $insertion) { drag, gap in
+                .onDrop(of: [RailDrag.type], delegate: GridDrop(index: index, width: cellWidth, insertion: $insertion) { drag, gap in
                     drop(drag, gap: gap, order: order)
                 })
         } else {
@@ -170,15 +231,17 @@ struct PageManager: View {
 
     private func click(_ index: Int, _ slot: Int, _ order: [Int]) {
         let flags = NSEvent.modifierFlags
-        if flags.contains(.shift), let anchor, let start = order.firstIndex(of: anchor) {
+        if editable, flags.contains(.shift), let anchor, let start = order.firstIndex(of: anchor) {
             picking = true
             picked = Set(order[min(index, start)...max(index, start)])
-        } else if picking || flags.contains(.command) {
+        } else if editable, picking || flags.contains(.command) {
             picking = true
             if !picked.insert(slot).inserted { picked.remove(slot) }
             anchor = slot
         } else {
-            go(index)
+            chosen = index
+            number = ""
+            anchor = slot
         }
     }
 
@@ -200,7 +263,7 @@ struct PageManager: View {
             Button(uiText("맨 뒤로")) { move(moving(slot, to: order.count, in: order), slot) }.disabled(index == order.count - 1)
             Divider()
             Button(uiText("복제")) { duplicate([slot]) }
-            if deletable { Button(uiText("pm.delete")) { remove([slot]) }.disabled(order.count <= 1) }
+            if deletable { Button(uiText("pm.delete")) { remove([slot]) } }
         }
     }
 
@@ -209,41 +272,49 @@ struct PageManager: View {
         next.insert(slot, at: min(max(0, gap), next.count))
         return next
     }
+}
 
-    private func addCell(_ order: [Int]) -> some View {
-        let aspect: CGFloat = max(0.05, model.content.aspect(slot: order.last ?? 0))
-        let height: CGFloat = (Self.cell / aspect).rounded() + 34
-        return AddPageCell(height: height, add: add)
+private struct SizeSegments: View {
+    @Binding var size: PageOverview.Size
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(uiText("작게"), .small)
+            segment(uiText("보통"), .medium)
+            segment(uiText("크게"), .large)
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Pal.neutral))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Pal.borderSoft, lineWidth: 1))
+        .help(uiText("쪽 크기"))
+    }
+
+    private func segment(_ label: String, _ value: PageOverview.Size) -> some View {
+        let on = size == value
+        return Button { size = value } label: {
+            Text(label).font(.pen(13, true)).foregroundStyle(on ? Pal.ink : Pal.muted).lineLimit(1)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 47, minHeight: 28, maxHeight: 28)
+                .background(RoundedRectangle(cornerRadius: 6).fill(on ? Pal.paper : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(uiText("쪽 크기")), \(label)")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
-private struct AddPageCell: View {
-    let height: CGFloat
-    let add: () -> Void
-
+struct LastPageLine: View {
+    let text: String
+    static func view(_ text: String) -> AnyView { AnyView(LastPageLine(text: text)) }
     var body: some View {
-        VStack(spacing: 0) {
-            sheet.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Color.clear.frame(height: 20)
+        HStack(spacing: 8) {
+            Icon(name: "ic_file_text", size: 16, tint: Pal.brim)
+            Text(text).font(.system(size: 13, weight: .medium)).foregroundStyle(Pal.ink).monospacedDigit()
         }
-        .padding(6)
-        .frame(height: height)
-        .contentShape(Rectangle())
-        .modifier(RowPlate(radius: 10))
-        .onTapGesture(perform: add)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(uiText("pm.add"))
-        .accessibilityAction { add() }
-        .help(uiText("pm.add"))
-    }
-
-    private var sheet: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 4).fill(Pal.paper)
-            RoundedRectangle(cornerRadius: 4).strokeBorder(Pal.border, lineWidth: 1)
-            Icon(name: "ic_plus", size: 26, tint: Pal.muted)
-        }
+        .padding(.horizontal, 12).frame(height: 36)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Pal.neutral))
+        .padding(.horizontal, 24).padding(.bottom, 8)
     }
 }
 

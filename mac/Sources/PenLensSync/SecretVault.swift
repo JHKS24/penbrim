@@ -109,7 +109,7 @@ final class SecretVault: @unchecked Sendable {
     private func setAside(_ url: URL) {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         let stamp = Int(Date().timeIntervalSince1970)
-        try? FileManager.default.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(stamp)"))
+        ErrorLog.attempt("vault.set.aside") { try FileManager.default.moveItem(at: url, to: url.appendingPathExtension("unreadable-\(stamp)")) }
     }
 
     private static func stamp(of url: URL) -> [FileAttributeKey: AnyHashable]? {
@@ -129,7 +129,7 @@ final class SecretVault: @unchecked Sendable {
             throw CocoaError(.fileWriteUnknown)
         }
         guard rename(temp.path, url.path) == 0 else {
-            try? FileManager.default.removeItem(at: temp)
+            ErrorLog.attempt("vault.write") { try FileManager.default.removeItem(at: temp) }
             throw CocoaError(.fileWriteUnknown)
         }
     }

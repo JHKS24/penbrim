@@ -17,7 +17,7 @@ indirect enum DeltaJSON: Sendable {
     subscript(_ key: String) -> DeltaJSON { get throws { guard let value = try fields[WireKey(key)] else { throw DeltaFormat.bad }; return value } }
     static func obj(_ pairs: [(String, DeltaJSON)]) -> DeltaJSON { .object(Dictionary(uniqueKeysWithValues: pairs.map { (WireKey($0.0), $0.1) })) }
     var bytes: Data {
-        func quote(_ s: String) -> String { String(data: try! JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed, .withoutEscapingSlashes]), encoding: .utf8)! }
+        func quote(_ s: String) -> String { String(decoding: (try? JSONSerialization.data(withJSONObject: s, options: [.fragmentsAllowed, .withoutEscapingSlashes])) ?? Data(#""""#.utf8), as: UTF8.self) }
         func text(_ value: Self) -> String {
             switch value {
             case .object(let o): return "{" + o.keys.sorted().map { quote($0.text) + ":" + text(o[$0]!) }.joined(separator: ",") + "}"
@@ -78,13 +78,14 @@ indirect enum DeltaJSON: Sendable {
 }
 typealias DeltaClock = [String: Int64]
 enum DeltaFormat {
-    static let bad = BackupFormatError.damagedNote("증분 백업의 형식 또는 파일 검증에 실패했어요.")
+    static let bad = BackupFormatError.damaged(.bak019)
     static let formatName = "penlens-format-v2.json"
     static let maxCounter: Int64 = 9_007_199_254_740_991
     static let maxManifest: Int64 = 8 << 20
     struct Ref: Sendable, Equatable {
         var name: String; let sha256: String; let size: Int64
-        var json: DeltaJSON { .obj([("name", .string(name)), ("sha256", .string(sha256)), ("size", .number(String(size)))]) }
+        var fields: [WireKey: DeltaJSON] { [WireKey("name"): .string(name), WireKey("sha256"): .string(sha256), WireKey("size"): .number(String(size))] }
+        var json: DeltaJSON { .object(fields) }
     }
     struct FileRef: Sendable { let path: WireKey; var ref: Ref }
     struct Slot: Sendable { let slot: Int; let birth: String; var v: DeltaClock }
@@ -95,7 +96,7 @@ enum DeltaFormat {
         var bytes: Data {
             DeltaJSON.obj([("version", .number("2")), ("id", .string(id)), ("clock", clockJSON(clock)),
                 ("files", .array(files.sorted { $0.path < $1.path }.map { file in
-                    var fields = try! file.ref.json.fields; fields[WireKey("path")] = .string(file.path.text); return .object(fields)
+                    var fields = file.ref.fields; fields[WireKey("path")] = .string(file.path.text); return .object(fields)
                 })), ("slots", .array(slots.map { .obj([("slot", .number(String($0.slot))), ("birth", .string($0.birth)), ("v", clockJSON($0.v))]) })),
                 ("revisions", .object(revisions.mapValues(clockJSON)))]).bytes
         }

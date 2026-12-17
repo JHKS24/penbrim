@@ -96,7 +96,7 @@ import Foundation
             discardReady()
             state = .failed(message: Self.failure(error))
         }
-        if let staging { try? FileManager.default.removeItem(at: staging) }
+        if let staging { ErrorLog.attempt("update.staging") { try FileManager.default.removeItem(at: staging) } }
     }
 
     public func installAndRelaunch() async {
@@ -116,7 +116,7 @@ import Foundation
     }
 
     private func discardReady() {
-        if let ready { try? FileManager.default.removeItem(at: ready.directory) }
+        if let ready { ErrorLog.attempt("update.staging") { try FileManager.default.removeItem(at: ready.directory) } }
         ready = nil
     }
     private static func failure(_ error: Error) -> String {

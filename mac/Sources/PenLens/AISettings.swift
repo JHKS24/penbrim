@@ -43,27 +43,63 @@ struct AIConnectionsPage: View {
     @State private var added: [String] = []
     @State private var open: String?
     @State private var adding = false
+    @State private var addingKind: String?
 
     var body: some View {
         let shown = ai.builtIns.filter { ai.ready($0) || added.contains($0) }
         let others = ai.otherAPIs
+        Group { if shown.isEmpty && others.isEmpty { empty } else { list(shown, others) } }
+            .modifier(AddSheet(adding: $adding, kind: addingKind, added: added, open: $open, addedList: $added))
+    }
+
+    private var empty: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 6) {
+                BrimMark(size: 24).padding(.bottom, 6)
+                Text(uiText("아직 연결된 서비스가 없어요")).font(.system(size: 14, weight: .medium)).foregroundStyle(Pal.ink)
+                Text(uiText("아래에서 하나를 연결하면 브림에게 물어볼 수 있어요.")).font(.system(size: 13)).foregroundStyle(Pal.muted)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Pal.neutral))
+            VStack(spacing: 8) {
+                StartRow(letters: "API", title: uiText("API 키"),
+                         about: uiText("OpenAI, Claude, Gemini 같은 서비스의 API 키로 연결해요.")) { addingKind = nil; adding = true }
+                if let chatGPT = ai.builtIns.first(where: { ai.isChatGPT($0) }) {
+                    StartRow(letters: ConnectionLetters.of(builtIn: chatGPT), title: uiText("ChatGPT 계정"),
+                             about: ConnectionLetters.about(builtIn: chatGPT)) {
+                        if !added.contains(chatGPT) { added.append(chatGPT) }
+                        open = chatGPT
+                    }
+                }
+                if let local = OtherAPIs.kinds.first(where: { $0.id == "local" }) {
+                    StartRow(letters: ConnectionLetters.of(kind: local.id), local: true, title: uiText(local.name), about: uiText(local.about)) {
+                        addingKind = local.id; adding = true
+                    }
+                }
+            }
+            HStack(alignment: .top, spacing: 12) {
+                Icon(name: "ic_lock", size: 20, tint: Pal.ok)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(uiText("보내는 것은 내가 정해요")).font(.system(size: 13, weight: .bold)).foregroundStyle(Pal.ink)
+                    Text(uiText("브림에게 물을 때 고른 화면과 노트만 연결한 서비스로 가요. 키와 ChatGPT 로그인은 암호화해 같은 Google 계정의 기기끼리 함께 쓰고, 다른 API의 주소와 키는 이 Mac에만 둬요."))
+                        .font(.system(size: 12)).foregroundStyle(Pal.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Pal.okBg))
+        }
+    }
+
+    private func list(_ shown: [String], _ others: [OtherAPI]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             SetHead(title: uiText("내가 추가한 AI 연결"),
                     sub: uiText("추가한 것만 여기와 AI 창의 모델 목록에 보여요. 키나 주소를 넣으면 모델 목록을 알아서 불러와요.")) {
-                SetButton(label: uiText("연결 추가"), icon: "ic_plus", style: .primary, spoken: uiText("AI 연결 추가")) { adding = true }
+                SetButton(label: uiText("연결 추가"), icon: "ic_plus", style: .primary, spoken: uiText("AI 연결 추가")) { addingKind = nil; adding = true }
             }
             SetGroup {
-                if shown.isEmpty && others.isEmpty {
-                    VStack(spacing: 6) {
-                        Text(uiText("연결한 AI가 아직 없어요")).font(.system(size: 14, weight: .semibold)).foregroundStyle(Pal.ink)
-                        Text(uiText("OpenAI나 Claude의 API 키, ChatGPT 계정, DeepSeek, OpenRouter, Wiro AI, 또는 맥미니의 MLX 같은 내 컴퓨터의 모델 서버를 추가해 보세요."))
-                            .font(.system(size: 12.5)).foregroundStyle(Pal.muted).multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                        SetButton(label: uiText("첫 AI 연결 추가"), style: .primary) { adding = true }.padding(.top, 8)
-                    }
-                    .padding(.horizontal, 24).padding(.vertical, 28)
-                    .frame(maxWidth: .infinity)
-                }
                 ForEach(Array(shown.enumerated()), id: \.element) { i, p in
                     if i > 0 { SetHairline() }
                     BuiltInConnection(provider: p, open: $open) { added.removeAll { $0 == p } }
@@ -76,11 +112,23 @@ struct AIConnectionsPage: View {
             SetFootnote(text: uiText("키와 ChatGPT 로그인은 암호화해 같은 Google 계정의 기기끼리 함께 써요. 다른 API의 주소와 키는 이 Mac에만 둬요. ")
                         + uiText("질문할 때만 보낼 맥락으로 고른 화면과 노트가 그 AI로 가요."))
         }
-        .sheet(isPresented: $adding) {
-            AddConnectionSheet(added: added) { result in
+    }
+}
+
+private struct AddSheet: ViewModifier {
+    @Binding var adding: Bool
+    let kind: String?
+    let added: [String]
+    @Binding var open: String?
+    @Binding var addedList: [String]
+    @Environment(AIModel.self) private var ai
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $adding) {
+            AddConnectionSheet(added: added, start: kind) { result in
                 adding = false
                 switch result {
-                case .chatGPT: if !added.contains(ChatProvider.chatGPT.rawValue) { added.append(ChatProvider.chatGPT.rawValue) }
+                case .chatGPT: if !addedList.contains(ChatProvider.chatGPT.rawValue) { addedList.append(ChatProvider.chatGPT.rawValue) }
                     open = ChatProvider.chatGPT.rawValue
                 case .provider(let p): open = p
                 case .other(let id): open = "other:" + id
@@ -89,6 +137,31 @@ struct AIConnectionsPage: View {
             }
             .environment(ai)
         }
+    }
+}
+
+private struct StartRow: View {
+    let letters: String
+    var local = false
+    let title: String
+    let about: String
+    let connect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProvBadge(letters: letters, local: local, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Pal.ink)
+                Text(about).font(.system(size: 12)).foregroundStyle(Pal.muted).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            ActionButton(label: uiText("연결"), kind: .primary, height: 30, size: 12, action: connect)
+                .accessibilityLabel(uiText("%@ 연결", title))
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 64)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Pal.paper))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.border, lineWidth: 1))
     }
 }
 
@@ -486,6 +559,7 @@ enum AddedConnection { case chatGPT, provider(String), other(String), none }
 
 struct AddConnectionSheet: View {
     let added: [String]
+    var start: String? = nil
     let done: (AddedConnection) -> Void
     @Environment(AIModel.self) private var ai
 
@@ -531,6 +605,10 @@ struct AddConnectionSheet: View {
         .frame(width: 540)
         .frame(height: step == .list ? 600 : nil)
         .background(Pal.bg)
+        .onAppear {
+            guard let start, let k = OtherAPIs.kinds.first(where: { $0.id == start }) else { return }
+            step = .other(k.id); name = uiText(k.name); url = k.baseURL; key = ""; note = uiText(k.about); noteTone = .neutral; savedOther = nil
+        }
     }
 
     private var title: String {

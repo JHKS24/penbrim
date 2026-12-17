@@ -13,7 +13,13 @@ struct InkSelection: Equatable {
 
 @MainActor
 final class EditBridge {
-    weak var stack: EditablePageStack?
+    weak var stack: EditablePageStack? {
+        didSet { stack?.notesLayer.openTurn = openTurn; stack?.notesLayer.findTurn = findTurn; stack?.dialog = dialog }
+    }
+    var openTurn: ((_ turnID: String) -> Void)? { didSet { stack?.notesLayer.openTurn = openTurn } }
+    var findTurn: ((_ noteID: String) -> String?)? { didSet { stack?.notesLayer.findTurn = findTurn } }
+    weak var pages: PageStack?
+    var dialog: ((DialogSpec) -> Void)? { didSet { stack?.dialog = dialog } }
     func perform(_ action: EditAction) { stack?.perform(action) }
 }
 
@@ -33,11 +39,12 @@ final class EditablePageStack: PageStack {
     private(set) var editor: NoteEditor
     let state: EditState
     var pagesChanged: () -> Void = {}
+    var dialog: ((DialogSpec) -> Void)?
 
     private enum Gesture {
         case none
         case pen(slot: Int, frame: CGRect, points: [InkPoint], highlighter: Bool)
-        case erase(before: [Int: [InkStroke]])
+        case erase(InkDraft)
         case lasso(slot: Int, path: [CGPoint])
         case move(slot: Int, picked: Set<Int>, images: Set<String>, start: CGPoint, offset: CGSize, lifted: Bool,
                   original: [InkStroke], carried: [InkStroke], rows: [PageImageRow], boxes: [TypedBlock])
@@ -48,10 +55,14 @@ final class EditablePageStack: PageStack {
     private var gesture = Gesture.none
     private let overlay = InkOverlay()
     private var textView: PageTextView?
+    private let typing = UnsavedInput()
     private var menuPoint: CGPoint?
     private(set) var selection: InkSelection? {
         didSet {
-            state.hasSelection = !(selection?.isEmpty ?? true)
+            let picked = !(selection?.isEmpty ?? true)
+            if state.hasSelection != picked { state.hasSelection = picked }
+            let slot = picked ? selection?.slot : nil
+            if state.selectedSlot != slot { state.selectedSlot = slot }
             overlay.needsDisplay = true
         }
     }
@@ -146,9 +157,29 @@ final class EditablePageStack: PageStack {
         notesLayer.add(slot: slot)
     }
 
-    func tuckPageNote(title: String, body: String) -> Int? {
-        guard let slot = currentSlot, notesLayer.tuck(slot: slot, title: title, body: body) != nil else { return nil }
+    func tuckPageNote(title: String, body: String, slot: Int? = nil) -> Int? {
+        guard let slot = slot ?? currentSlot, notesLayer.tuck(slot: slot, title: title, body: body) != nil else { return nil }
         return (content.order.firstIndex(of: slot) ?? 0) + 1
+    }
+
+    func insertAnswerNote(turnID: String, body: String, slot: Int?) -> Int? {
+        let id = BrimNoteID.make(turnID)
+        let there = notesLayer.notes.first { $0.id == id }
+        let target: Int
+        switch BrimNoteID.place(existing: there?.slot, shown: content.order, asked: slot, current: currentSlot) {
+        case .open(let at)?: notesLayer.open(id); target = at
+        case .move(let to)?: guard notesLayer.move(id, to: to) else { return nil }; target = to
+        case .add(let to)?:
+            guard notesLayer.insert(id: id, slot: to, title: uiText("브림 답변"), body: body, color: "#D3E5FF") != nil else { return nil }
+            target = to
+        case nil: return nil
+        }
+        return (content.order.firstIndex(of: target) ?? 0) + 1
+    }
+
+    var selectedPage: Int? {
+        guard let slot = state.selectedSlot, let at = content.order.firstIndex(of: slot) else { return nil }
+        return at + 1
     }
 
     func openPageNote(_ id: String) {
@@ -169,6 +200,7 @@ final class EditablePageStack: PageStack {
 
     @objc private func saveTyping() {
         if textView != nil { finishText() }
+        if case .erase(let draft) = gesture { saveErasing(draft) }
         notesLayer.flush()
     }
 
@@ -178,6 +210,7 @@ final class EditablePageStack: PageStack {
 
     func use(_ next: NoteEditor) {
         guard next !== editor else { return }
+        if case .erase(let draft) = gesture { gesture = .none; saveErasing(draft) }
         next.content.hiddenTexts = content.hiddenTexts
         next.content.hiddenImages = content.hiddenImages
         next.content.hiddenInk = content.hiddenInk
@@ -449,6 +482,13 @@ final class EditablePageStack: PageStack {
                 NSCursor.closedHand.push()
             }
         case .pen, .highlighter:
+            if state.penOnly, event.subtype != .tabletPoint {
+                if let clip = enclosingScrollView?.contentView {
+                    gesture = .pan(start: event.locationInWindow, origin: clip.bounds.origin)
+                    NSCursor.closedHand.push()
+                }
+                return
+            }
             selection = nil
             guard let i = index(at: p) else { return }
             gesture = .pen(slot: content.order[i], frame: frames[i], points: [point(p, frames[i], event)],
@@ -457,7 +497,7 @@ final class EditablePageStack: PageStack {
             overlay.setNeedsDisplay(frames[i])
         case .eraser:
             selection = nil
-            gesture = .erase(before: [:])
+            gesture = .erase(InkDraft(editor: editor))
             erase(at: p)
         case .lasso:
             if let (slot, row) = picture(at: p) {
@@ -560,11 +600,8 @@ final class EditablePageStack: PageStack {
                                    brush: highlighter ? .ballpoint : state.brush, gradient: state.inkGradient(highlighter: highlighter))
             let before = editor.strokes(slot: slot)
             change([slot: before + [stroke]], from: [slot: before], name: highlighter ? uiText("tool.highlighter") : uiText("edit.handwriting"))
-        case .erase(let before):
-            guard !before.isEmpty else { break }
-            var after: [Int: [InkStroke]] = [:]
-            for slot in before.keys { after[slot] = editor.strokes(slot: slot) }
-            recordUndo(after, from: before, name: uiText("chat.delete"))
+        case .erase(let draft):
+            saveErasing(draft)
         case .lasso(let slot, let path):
             overlay.needsDisplay = true
             select(slot: slot, path: path)
@@ -618,29 +655,39 @@ final class EditablePageStack: PageStack {
     }
 
     func refreshUndo() {
-        state.canUndo = undoManager?.canUndo ?? false
-        state.canRedo = undoManager?.canRedo ?? false
+        let undo = undoManager?.canUndo ?? false, redo = undoManager?.canRedo ?? false
+        if state.canUndo != undo { state.canUndo = undo }
+        if state.canRedo != redo { state.canRedo = redo }
     }
 
     private func erase(at p: CGPoint) {
-        guard case .erase(var before) = gesture, let i = index(at: p) else { return }
+        guard case .erase(let draft) = gesture, let i = index(at: p) else { return }
         let f = frames[i]
         let slot = content.order[i]
         let strokes = editor.strokes(slot: slot)
         let reach = CGFloat(state.eraserSize) / 2
         let target: (InkStroke) -> Bool = { [state] s in !state.eraseHighlighterOnly || s.tool == .highlighter }
         var keep: [InkStroke] = []
-        var changed = false
-        for stroke in strokes {
+        var touched: [Int] = []
+        for (index, stroke) in strokes.enumerated() {
             guard target(stroke), touches(stroke, p, reach, f) else { keep.append(stroke); continue }
-            changed = true
+            touched.append(index)
             if state.areaEraser { keep += cut(stroke, around: p, reach, f) }
         }
-        guard changed else { return }
-        if before[slot] == nil { before[slot] = strokes }
-        gesture = .erase(before: before)
-        try? editor.setStrokes(keep, slot: slot)
-        setNeedsDisplay(f)
+        guard !touched.isEmpty else { return }
+        let area = editor.content.inkArea(slot: slot, at: touched, in: f)
+        draft.replace(keep, slot: slot)
+        setNeedsDisplay(area)
+    }
+
+    private func saveErasing(_ draft: InkDraft) {
+        do {
+            guard let done = try draft.save() else { return }
+            recordUndo(done.after, from: done.before, name: uiText("chat.delete"))
+        } catch {
+            notify(uiError(error))
+            redraw(content.order)
+        }
     }
 
     private func cut(_ stroke: InkStroke, around p: CGPoint, _ reach: CGFloat, _ f: CGRect) -> [InkStroke] {
@@ -1036,6 +1083,7 @@ final class EditablePageStack: PageStack {
     }
 
     override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if MainWindows.shared.isCovered(window) { return false }
         switch item.action {
         case #selector(copy(_:)): return pdfPick != nil || !(selection?.isEmpty ?? true)
         case #selector(cut(_:)), #selector(delete(_:)): return !(selection?.isEmpty ?? true)
@@ -1050,7 +1098,7 @@ final class EditablePageStack: PageStack {
     }
 
     override func keyDown(with event: NSEvent) {
-        if state.reading { super.keyDown(with: event); return }
+        if state.reading || MainWindows.shared.isCovered(window) { super.keyDown(with: event); return }
         switch event.keyCode {
         case 51, 117: if selection != nil { delete(nil) } else { super.keyDown(with: event) }
         case 53: if selection != nil { selection = nil } else { super.keyDown(with: event) }
@@ -1178,7 +1226,7 @@ final class EditablePageStack: PageStack {
             add.submenu = choices
             menu.addItem(add)
             if content.note.kind == .note {
-                item(uiText("edit.delete_this_page"), enabled: content.order.count > 1) { [weak self] in self?.removePage(at: i) }
+                item(uiText("edit.delete_this_page")) { [weak self] in self?.removePage(at: i) }
             }
         }
         return menu
@@ -1265,18 +1313,45 @@ final class EditablePageStack: PageStack {
         notify(skipped > 0 ? uiText("edit.pages_added_unreadable_files_skipped", "\(added)", "\(skipped)") : uiText("edit.added_pages_through", "\(position + 2)", "\(added)"))
     }
 
-
     func removePage(at position: Int) {
         guard content.order.indices.contains(position) else { return }
-        let alert = NSAlert()
-        alert.messageText = uiText("edit.delete_page", "\(position + 1)")
-        alert.informativeText = uiText("edit.this_hides_the_page_on_all_devices_its_handwriting")
-        alert.addButton(withTitle: uiText("pm.delete"))
-        alert.addButton(withTitle: uiText("c.cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do { try editor.hidePage(slot: content.order[position]) } catch { notify(uiError(error)); return }
-        selection = nil
-        replaceContent()
+        guard content.order.count > 1 else { lastPage(); return }
+        let slot = content.order[position]
+        ask(uiText("edit.delete_page", "\(position + 1)"), uiText("edit.this_hides_the_page_on_all_devices_its_handwriting"),
+            action: uiText("pm.delete")) { [weak self] in
+            guard let self else { return }
+            do { try self.editor.hidePage(slot: slot) } catch { self.notify(uiError(error)); return }
+            self.selection = nil
+            self.replaceContent()
+        }
+    }
+
+    private func ask(_ title: String, _ message: String, action: String, run: @escaping () -> Void) {
+        guard let dialog else {
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = message
+            alert.addButton(withTitle: action)
+            alert.addButton(withTitle: uiText("c.cancel"))
+            alert.buttons.first?.hasDestructiveAction = true
+            if alert.runModal() == .alertFirstButtonReturn { run() }
+            return
+        }
+        dialog(DialogSpec(title: title, message: message, icon: "ic_trash_2", tone: .danger,
+                          buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {}, DialogButton(label: action, role: .danger, run: run)]))
+    }
+
+    func lastPage() {
+        let count = content.order.count
+        guard let dialog else { notify(uiText("쪽이 하나는 남아 있어야 해요.")); return }
+        let here = min(max(0, position(at: visibleRect)), max(0, count - 1)) + 1
+        dialog(DialogSpec(title: uiText("마지막 한 쪽은 지울 수 없어요"), message: uiText("노트에는 최소 한 쪽이 필요해요.\n이 쪽을 지우려면 먼저 새 쪽을 추가하세요."),
+                          icon: "ic_lock", content: LastPageLine.view(uiText("현재 %@ / %@쪽", "\(here)", "\(count)")),
+                          buttons: [DialogButton(label: uiText("닫기"), role: .cancel) {},
+                                    DialogButton(label: uiText("새 쪽 추가"), role: .primary, icon: "ic_plus") { [weak self] in
+                                        guard let self else { return }
+                                        self.addPage(after: max(0, self.content.order.count - 1))
+                                    }]))
     }
 
     func duplicatePages(_ slots: [Int]) {
@@ -1297,19 +1372,17 @@ final class EditablePageStack: PageStack {
     func removePages(_ slots: [Int]) {
         let chosen = content.order.filter(Set(slots).contains)
         guard !chosen.isEmpty else { return }
-        guard chosen.count < content.order.count else { notify(uiText("쪽이 하나는 남아 있어야 해요.")); return }
-        let alert = NSAlert()
-        alert.messageText = chosen.count == 1 ? uiText("edit.delete_page", "\((content.order.firstIndex(of: chosen[0]) ?? 0) + 1)")
+        guard chosen.count < content.order.count else { lastPage(); return }
+        let title = chosen.count == 1 ? uiText("edit.delete_page", "\((content.order.firstIndex(of: chosen[0]) ?? 0) + 1)")
             : uiText("페이지 %@개를 삭제할까요?", "\(chosen.count)")
-        alert.informativeText = uiText("edit.this_hides_the_page_on_all_devices_its_handwriting")
-        alert.addButton(withTitle: uiText("pm.delete"))
-        alert.addButton(withTitle: uiText("c.cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        for slot in chosen {
-            do { try editor.hidePage(slot: slot) } catch { notify(uiError(error)); break }
+        ask(title, uiText("edit.this_hides_the_page_on_all_devices_its_handwriting"), action: uiText("pm.delete")) { [weak self] in
+            guard let self else { return }
+            for slot in chosen {
+                do { try self.editor.hidePage(slot: slot) } catch { self.notify(uiError(error)); break }
+            }
+            self.selection = nil
+            self.replaceContent()
         }
-        selection = nil
-        replaceContent()
     }
 
     func applyStyle(_ style: NoteStyle, layout: NoteLayout) {
@@ -1501,7 +1574,7 @@ final class EditablePageStack: PageStack {
                                  images: picked.images, texts: picked.texts)
     }
 
-    private func selectionPicture() -> CGImage? {
+    func selectionPicture() -> CGImage? {
         guard let picked = selection, let box = selectionRect(), let f = frame(of: picked.slot), box.width > 0, box.height > 0 else { return nil }
         let scale = min(max(1600 / box.width, 2), 8)
         let w = Int(box.width * scale), h = Int(box.height * scale)
@@ -1611,20 +1684,52 @@ final class EditablePageStack: PageStack {
     }
 
     private func clearPage() {
-        guard let slot = currentSlot, let window else { return }
+        guard let slot = currentSlot else { return }
         let before = editor.strokes(slot: slot)
         guard !before.isEmpty else { notify(uiText("eraser.nothing")); return }
-        let alert = NSAlert()
-        alert.messageText = uiText("edit.clear_all_handwriting_on_page", "\((content.order.firstIndex(of: slot) ?? 0) + 1)")
-        alert.informativeText = uiText("eraser.clear_msg")
-        alert.addButton(withTitle: uiText("eraser.clear_ok"))
-        alert.addButton(withTitle: uiText("c.cancel"))
-        alert.buttons.first?.hasDestructiveAction = true
-        alert.beginSheetModal(for: window) { [weak self] answer in
-            guard answer == .alertFirstButtonReturn, let self else { return }
-            self.change([slot: []], from: [slot: before], name: uiText("eraser.clear_ok"))
+        ask(uiText("edit.clear_all_handwriting_on_page", "\((content.order.firstIndex(of: slot) ?? 0) + 1)"), uiText("eraser.clear_msg"),
+            action: uiText("eraser.clear_ok")) { [weak self] in
+            guard let self else { return }
+            self.change([slot: []], from: [slot: self.editor.strokes(slot: slot)], name: uiText("eraser.clear_ok"))
         }
     }
+
+    func layers(slot: Int) -> [PageLayers.Item] {
+        PageLayers.list(notes: notesLayer.notes.filter { $0.slot == slot }, strokes: editor.strokes(slot: slot).count,
+                        texts: editor.texts(slot: slot), images: editor.images(slot: slot))
+    }
+
+    func layerLocked(_ id: String) -> Bool { isLocked(id) }
+
+    func setLayerLocked(_ id: String, _ locked: Bool) { setLocked([id], locked) }
+
+    func selectLayer(_ item: PageLayers.Item, slot: Int) {
+        commitTyping()
+        guard let f = frame(of: slot) else { return }
+        var shown: CGRect?
+        switch item.kind {
+        case .note:
+            if let id = item.id { notesLayer.open(id) }
+            shown = notesLayer.notes.first { $0.id == item.id }.map { CGRect(x: f.minX, y: f.minY + $0.y * f.height - 40, width: f.width, height: 80) }
+        case .ink:
+            let strokes = editor.strokes(slot: slot)
+            selection = InkSelection(slot: slot, strokes: Set(strokes.indices), images: [])
+            shown = selectionRect()
+        case .text, .math:
+            guard let id = item.id else { return }
+            selection = InkSelection(slot: slot, strokes: [], images: [], texts: [id])
+            shown = selectionRect()
+        case .body:
+            shown = editor.texts(slot: slot).first { $0.id == item.id }.map { rect($0.bounds, in: f) }
+        case .picture:
+            guard let id = item.id else { return }
+            selection = InkSelection(slot: slot, strokes: [], images: [id])
+            shown = selectionRect()
+        }
+        if let shown { scrollToVisible(shown.insetBy(dx: -24, dy: -24)) }
+    }
+
+    func reorderLayerPicture(_ id: String, slot: Int, front: Bool) { reorderPictures([id], slot: slot, front: front) }
 
     var currentSlot: Int? {
         guard !frames.isEmpty else { return nil }
@@ -1743,6 +1848,7 @@ final class EditablePageStack: PageStack {
 
     private func textChanged() {
         guard let view = textView else { return }
+        typing.hold(editor.content.note)
         fit(view)
         textState.refresh()
     }
@@ -1762,9 +1868,20 @@ final class EditablePageStack: PageStack {
 
     func putMath(_ tex: String, display: Bool, here: MathHere?) {
         guard !state.reading else { return }
+        if let here { reopen(here) }
         let same = here != nil && textView?.block.id == here?.block
         if textView == nil { insertTextBox() }
         textView?.insertMath(tex, display: display, replacing: same ? here?.range : nil)
+    }
+
+    private func reopen(_ here: MathHere) {
+        guard textView?.block.id != here.block else { return }
+        for slot in content.order {
+            guard let block = editor.texts(slot: slot).first(where: { $0.id == here.block }) else { continue }
+            guard MathText.holds(block.text, tex: here.tex, at: here.range), !isLocked(block.id) else { return }
+            open(block, text: block.text, rich: block.rich, isNew: false, caret: nil)
+            return
+        }
     }
 
     func putText(_ value: String) {
@@ -1776,6 +1893,7 @@ final class EditablePageStack: PageStack {
     private func finishText() {
         guard let view = textView else { return }
         textView = nil
+        defer { if textView == nil { typing.release() } }
         textState.view = nil
         let (full, fullRich) = view.current()
         var text = full.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
@@ -1966,7 +2084,6 @@ final class MenuRun: NSObject {
     init(_ run: @escaping () -> Void) { self.run = run }
 }
 
-
 extension EditablePageStack: PageNotesHost {
     func noteRect(slot: Int) -> CGRect? {
         guard let f = content.order.firstIndex(of: slot).flatMap({ frames.indices.contains($0) ? frames[$0] : nil }) else { return nil }
@@ -1980,13 +2097,17 @@ extension EditablePageStack: PageNotesHost {
         return content.order[i]
     }
 
+    var savedNote: LocalNote { editor.content.note }
+
     func saveNotes(_ notes: [PageNote]) -> Bool {
         do { try editor.setPageNotes(notes); return true } catch { notify(error.localizedDescription); return false }
     }
 
-    func noteRemoved(_ note: PageNote, undo: @escaping () -> Void) {
-        undoManager?.registerUndo(withTarget: self) { _ in undo() }
-        undoManager?.setActionName(uiText("메모지 지우기"))
-        notify(uiText("메모지를 지웠어요. 되돌리려면 ⌘Z를 눌러요."))
+    func noteUndo(_ name: String, _ run: @escaping @MainActor @Sendable () -> UndoStep) {
+        guard let undoManager else { return }
+        UndoKeep.register(undoManager, target: self, name: name, later: { work in Task { @MainActor in work() } },
+                          changed: { [weak self] in self?.refreshUndo() }, run: run)
     }
+
+    func noteNotify(_ text: String) { notify(text) }
 }

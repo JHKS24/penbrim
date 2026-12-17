@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor final class AISharing {
-    static let shared = AISharing(store: Keychain(), defaults: .standard)
+    static let shared = AISharing(store: Keychain(service: TestMode.current.service), defaults: TestMode.defaults)
     private struct State: Codable {
         var fields: [String: AIShareFormat.Field] = [:]
         var owned: Set<String> = []
@@ -95,7 +95,7 @@ import Foundation
         try persist(); notify(state.sources)
         scheduled?.cancel()
         scheduled = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(100)); try await self?.synchronize() } catch {  }
+            do { try await Task.sleep(for: .milliseconds(100)); try await self?.synchronize() } catch { ErrorLog.swallowed(error, "ai.sharing.sync") }
         }
     }
     func refreshIfStale() async throws {
@@ -117,7 +117,7 @@ import Foundation
         defer { if self.epoch == epoch { task = nil } }
         do { try await job.value }
         catch is CancellationError { throw CancellationError() }
-        catch { throw ChatProblem("AI 연결을 동기화하지 못했어요. Drive 연결을 확인해 주세요.") }
+        catch { throw ChatProblem(.cht007) }
     }
     private func persist() throws { try store.write("ai-share-state", JSONEncoder().encode(accounts)) }
     private func accept(_ document: AIShareFormat.Document, secret: String, scope: String, epoch: UUID) throws {
@@ -223,7 +223,7 @@ import Foundation
             for duplicate in secrets.dropFirst() { try await remote.delete(duplicate.file) }
             return
         }
-        throw ChatProblem("다른 기기가 AI 연결을 바꾸고 있어요. 잠시 뒤 다시 시도해 주세요.")
+        throw ChatProblem(.cht008)
     }
 }
 

@@ -133,8 +133,8 @@ enum AttachmentCopies {
         let name = url.lastPathComponent
         let limit = switch kind { case .picture: 40; case .pdf: 30; case .text: 2 }
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        guard size > 0 else { throw ChatProblem("\(name): 파일을 읽지 못했어요.") }
-        guard size <= limit * 1024 * 1024 else { throw ChatProblem("\(name): \(limit)MB보다 커서 붙일 수 없어요.") }
+        guard size > 0 else { throw ChatProblem(.cht001, "\(name)") }
+        guard size <= limit * 1024 * 1024 else { throw ChatProblem(.cht002, "\(name)", "\(limit)") }
         sweep()
         let place = folder.appending(path: UUID().uuidString)
         do {
@@ -143,8 +143,8 @@ enum AttachmentCopies {
             try FileManager.default.copyItem(at: url, to: copy)
             return ChatAttachment(name: name, kind: kind, url: copy)
         } catch {
-            try? FileManager.default.removeItem(at: place)
-            throw ChatProblem("\(name): 파일을 읽지 못했어요.")
+            ErrorLog.attempt("chat.usage.temp") { try FileManager.default.removeItem(at: place) }
+            throw ChatProblem(.cht001, "\(name)")
         }
     }
 
@@ -152,7 +152,7 @@ enum AttachmentCopies {
         let dayAgo = Date().addingTimeInterval(-86_400)
         let items = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for item in items where ((try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) < dayAgo {
-            try? FileManager.default.removeItem(at: item)
+            ErrorLog.attempt("chat.usage.temp") { try FileManager.default.removeItem(at: item) }
         }
     }
 }

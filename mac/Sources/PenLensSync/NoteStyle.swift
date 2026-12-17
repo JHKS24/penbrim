@@ -10,6 +10,12 @@ public struct NoteStyle: Sendable, Equatable {
         self.template = template; self.size = size; self.color = color; self.layout = layout
     }
 
+    public static let attachmentNames: Set<String> = [
+        "penlens-note-paper-v1.txt", "penlens-note-size-v1.txt", "penlens-note-color-v1.txt", "penlens-note-layout-v1.txt",
+    ]
+
+    public static func onlyPaper(_ names: [String]) -> Bool { names.allSatisfy(attachmentNames.contains) }
+
     static func colorData(_ color: UInt32?) -> Data? {
         color.map { Data(String(format: "v1:#%06X\n", $0 & 0xFFFFFF).utf8) }
     }

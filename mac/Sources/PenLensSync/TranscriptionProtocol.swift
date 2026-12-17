@@ -1,19 +1,20 @@
 import CryptoKit
 import Foundation
 
-public enum TranscriptionError: Error, LocalizedError, Sendable {
+public enum TranscriptionError: Error, LocalizedError, Sendable, CodedError {
     case format, unavailable, modelMissing(String), noSpeech, readOnly, resultWaiting, missingRecording
-    public var errorDescription: String? {
+    public var errorCode: ErrorCode {
         switch self {
-        case .format: "녹음 전사 파일 형식이 올바르지 않아요."
-        case .unavailable: "Mac 전사는 macOS 26 이상과 SpeechTranscriber를 지원하는 Mac이 필요해요."
-        case .modelMissing(let language): "이 Mac에 \(language == "ko-KR" ? "한국어" : "영어") 음성 모델이 없어요. 시스템에서 모델을 준비한 뒤 다시 시도해 주세요."
-        case .noSpeech: "녹음에서 알아들을 수 있는 말을 찾지 못했어요."
-        case .readOnly: "이 연결에는 전사 결과를 올릴 수 없어요. Google Drive를 연결해 주세요."
-        case .resultWaiting: "태블릿이 이전 전사 결과를 받기를 기다리고 있어요. 태블릿에서 동기화한 뒤 다시 시도해 주세요."
-        case .missingRecording: "녹음 파일이 없어요. 노트를 이 Mac으로 받은 뒤 다시 시도해 주세요."
+        case .format: .trn001
+        case .unavailable: .trn002
+        case .modelMissing(let language): language == "ko-KR" ? .trn003 : .trn004
+        case .noSpeech: .trn005
+        case .readOnly: .trn006
+        case .resultWaiting: .trn007
+        case .missingRecording: .trn008
         }
     }
+    public var errorDescription: String? { errorText() }
 }
 
 public struct FileTranscript: Sendable {

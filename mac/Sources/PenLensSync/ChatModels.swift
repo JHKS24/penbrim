@@ -9,7 +9,7 @@ import Observation
     private var catalogs: [ChatProvider: Catalog] = [:]
     private var choices: [ChatProvider: String] = [:]
     private var effortRevision = 0
-    public init(credentials: ChatCredentials, defaults: UserDefaults = .standard) {
+    public init(credentials: ChatCredentials, defaults: UserDefaults = TestMode.defaults) {
         self.credentials = credentials; self.defaults = defaults; self.http = .shared
         load()
     }
@@ -35,24 +35,24 @@ import Observation
                 let path = provider == .claude ? "/models?limit=100" + (cursor.map { "&after_id=" + Self.encode($0) } ?? "") : "/models"
                 let reply = try await http.json(ChatHTTP.request(provider: provider, path: path, key: key))
                 guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: provider, requestId: reply.requestId) }
-                guard let rows = reply.body[provider == .chatGPT ? "models" : "data"] as? [[String: Any]] else { throw ChatProblem("모델 목록 형식을 확인하지 못했어요.") }
+                guard let rows = reply.body[provider == .chatGPT ? "models" : "data"] as? [[String: Any]] else { throw ChatProblem(.cht041) }
                 for row in rows {
                     if let model = Self.parse(provider, row), seen.insert(model.id).inserted { models.append(model) }
                 }
                 if provider != .claude || reply.body["has_more"] as? Bool != true {
-                    guard revision == credentials.revision(for: provider) else { throw ChatProblem("연결이 바뀌었어요. 목록을 다시 불러와 주세요.") }
+                    guard revision == credentials.revision(for: provider) else { throw ChatProblem(.cht042) }
                     let catalog = Catalog(at: Date(), revision: revision, models: models)
                     catalogs[provider] = catalog
                     defaults.set(try JSONEncoder().encode(catalog), forKey: "ai-catalog-\(provider.rawValue)")
                     return models
                 }
-                guard let next = reply.body["last_id"] as? String, ChatCapabilities.validID(next), cursors.insert(next).inserted else { throw ChatProblem("모델 목록의 다음 페이지를 확인하지 못했어요.") }
+                guard let next = reply.body["last_id"] as? String, ChatCapabilities.validID(next), cursors.insert(next).inserted else { throw ChatProblem(.cht043) }
                 cursor = next
             }
-            throw ChatProblem("모델 목록을 모두 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+            throw ChatProblem(.cht044)
         } catch is CancellationError { throw CancellationError() }
         catch let error as ChatProblem { throw error }
-        catch { throw ChatProblem("모델 목록을 불러오지 못했어요.") }
+        catch { throw ChatProblem(.cht045) }
     }
     private func otherModels(revision: String) async throws -> [ChatModel] {
         var models: [ChatModel] = [], failure: Error?, reached = false
@@ -60,7 +60,7 @@ import Observation
             do { models += try await otherModels(api); reached = true } catch { failure = failure ?? error }
         }
         if !reached, let failure { throw failure }
-        guard revision == credentials.revision(for: .compatible) else { throw ChatProblem("연결이 바뀌었어요. 목록을 다시 불러와 주세요.") }
+        guard revision == credentials.revision(for: .compatible) else { throw ChatProblem(.cht042) }
         let catalog = Catalog(at: Date(), revision: revision, models: models)
         catalogs[.compatible] = catalog
         defaults.set(try JSONEncoder().encode(catalog), forKey: "ai-catalog-\(ChatProvider.compatible.rawValue)")
@@ -71,7 +71,7 @@ import Observation
             let reply = try await http.json(ChatHTTP.other(base: api.baseURL, path: "/models", key: credentials.otherKey(api.id)))
             guard (200...299).contains(reply.status) else { throw ChatFailures.api(reply.status, body: reply.body, provider: .compatible, requestId: reply.requestId) }
             guard let rows = (reply.body["data"] ?? reply.body["models"]) as? [[String: Any]] else {
-                throw ChatProblem("모델 목록 형식을 확인하지 못했어요. 주소가 /v1까지 들어갔는지 확인해 주세요.")
+                throw ChatProblem(.cht046)
             }
             var seen = Set<String>()
             return rows.compactMap { row -> ChatModel? in
@@ -84,15 +84,15 @@ import Observation
             }.sorted { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
         } catch is CancellationError { throw CancellationError() }
         catch let error as ChatProblem { throw error }
-        catch let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection { throw ChatProblem("이 주소는 https로 넣어 주세요.") }
-        catch { throw ChatProblem("\(api.name)에 연결하지 못했어요. 주소와 서버가 켜져 있는지 확인해 주세요.") }
+        catch let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection { throw ChatProblem(.cht047) }
+        catch { throw ChatProblem(.cht048, "\(api.name)") }
     }
     public func defaultModel(for provider: ChatProvider) -> String {
         _ = credentials.settingsRevision
         return defaults.string(forKey: "ai-model-\(provider.rawValue)") ?? ""
     }
     public func chooseModel(_ model: String, for provider: ChatProvider) throws {
-        guard model.isEmpty || ChatCapabilities.validChoice(provider, model) else { throw ChatProblem("모델 ID 형식을 확인해 주세요.") }
+        guard model.isEmpty || ChatCapabilities.validChoice(provider, model) else { throw ChatProblem(.cht049) }
         choices[provider] = model; defaults.set(model, forKey: "ai-model-\(provider.rawValue)")
         try credentials.sharedChanged("models." + provider.sharedName)
     }
@@ -105,7 +105,7 @@ import Observation
     }
     public func chooseEffort(_ effort: String, for provider: ChatProvider) throws {
         let model = defaultModel(for: provider)
-        guard effort == "auto" || efforts(for: provider, model: model).contains(effort) else { throw ChatProblem("추론 강도를 확인해 주세요.") }
+        guard effort == "auto" || efforts(for: provider, model: model).contains(effort) else { throw ChatProblem(.cht050) }
         defaults.set(effort, forKey: "ai-effort-\(provider.rawValue)-\(model)")
         effortRevision += 1
         try credentials.sharedChanged("models." + provider.sharedName)

@@ -1,4 +1,5 @@
 import AppKit
+import PenLensSync
 import SwiftUI
 
 extension Color {
@@ -31,6 +32,7 @@ enum Pal {
     static let quiet = Color(light: 0xFF62_6B79, dark: 0xFF8E_97A6)
     static let bg = Color(light: 0xFFF8_F9FB, dark: 0xFF15_171B)
     static let paper = Color(light: 0xFFFF_FFFF, dark: 0xFF1F_2228)
+    static let paperNS = NSColor.pen(0xFFFF_FFFF, 0xFF1F_2228)
     static let rail = Color(light: 0xFFFF_FFFF, dark: 0xFF1C_1F26)
     static let canvas = Color(light: 0xFFED_EFF3, dark: 0xFF10_1215)
     static let canvasNS = NSColor.pen(0xFFED_EFF3, 0xFF10_1215)
@@ -56,6 +58,32 @@ enum Pal {
     static let borderSoft = Color(light: 0xFFE7_EBF1, dark: 0xFF2C_3039)
     static let sideRail = Color(light: 0xFFF0_F1F4, dark: 0xFF1A_1D22)
     static let folders: [UInt32] = [0xFFA3_ABB8, 0xFF5B_8DEF, 0xFFF5_C451, 0xFFF3_9A4A, 0xFFE8_6A6A, 0xFF5D_B884, 0xFF9A_7BE3, 0xFFE8_83B5]
+
+    static let action = Color(light: 0xFF38_63CB, dark: 0xFF38_63CB)
+    static let brim = Color(light: 0xFF36_4D9B, dark: 0xFFA8_B9FF)
+    static let review = Color(light: 0xFF8A_5A14, dark: 0xFFF2_CA78)
+    static let dangerFill = Color(light: 0xFFD8_3A4A, dark: 0xFFE5_484D)
+    static let askFill = Color(light: 0xFFEE_F2FE, dark: 0xFF23_2C43)
+    static let failFill = Color(light: 0xFFFD_F1F2, dark: 0xFF23_1E24)
+    static let failEdge = Color(light: 0xFFF0_C9CE, dark: 0xFF50_323B)
+    static let scrim = Color(light: 0x5212_151C, dark: 0x9E05_070B)
+
+    private static let tagDots: [(UInt32, UInt32)] = [(0xFF8A_5A14, 0xFFD9_A95B), (0xFF36_4D9B, 0xFF7F_9BFF), (0xFF6B_4FA0, 0xFFA7_8BD0),
+                                                      (0xFF21_6645, 0xFF6F_BF9A), (0xFFA3_2F3B, 0xFFE5_8B8B)]
+    private static let tagInks: [(UInt32, UInt32)] = [(0xFF8A_5A14, 0xFFF2_CA78), (0xFF36_4D9B, 0xFFA8_B9FF), (0xFF6B_4FA0, 0xFFC1_B7FC),
+                                                      (0xFF21_6645, 0xFF9B_D6B8), (0xFFA3_2F3B, 0xFFF3_A9A9)]
+    static let tagColorCount = 5
+    static func tagDot(_ name: String, _ table: [String: Int]) -> Color {
+        let pair = tagDots[tagIndex(name, table)]
+        return Color(light: pair.0, dark: pair.1)
+    }
+    static func tagInk(_ name: String, _ table: [String: Int]) -> Color {
+        let pair = tagInks[tagIndex(name, table)]
+        return Color(light: pair.0, dark: pair.1)
+    }
+    private static func tagIndex(_ name: String, _ table: [String: Int]) -> Int {
+        table[NoteTags.key(name)].map { min(max($0, 0), tagColorCount - 1) } ?? NoteTags.colorIndex(name, count: tagColorCount)
+    }
 }
 
 enum NoteDark {
@@ -92,7 +120,7 @@ struct NoteColorsCommand: View {
     var body: some View {
         Toggle(uiText("menu.note_invert"), isOn: Binding(get: { noteDark }, set: { NoteDark.set($0) }))
             .keyboardShortcut("i", modifiers: [.command, .shift])
-            .disabled(!screen.on)
+            .disabled(!screen.on || MainWindows.shared.frontCovered)
     }
 }
 
@@ -177,7 +205,7 @@ struct Icon: View {
 
     var body: some View {
         Canvas { context, canvas in
-            guard let data = IconData.all[name] else { return }
+            guard let data = IconData.named(name) else { return }
             let scale = canvas.width / data.viewport
             for shape in data.shapes {
                 let path = IconData.path(shape.d).applying(CGAffineTransform(scaleX: scale, y: scale))
@@ -204,10 +232,12 @@ struct IconButton: View {
     var spoken: String? = nil
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
             Icon(name: icon, size: size, tint: selected ? Pal.accent : tint)
+                .opacity(enabled ? 1 : 0.35)
                 .frame(width: box, height: box)
                 .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Pal.active : hovering ? Pal.hover : .clear))
                 .contentShape(Rectangle())
@@ -300,6 +330,147 @@ struct PenButton: View {
         }
         .buttonStyle(PressStyle(radius: 10, gives: true))
         .onHover { hovering = $0 }
+    }
+}
+
+struct ActionButton: View {
+    enum Kind { case primary, normal, selected, danger, dangerFill }
+    let label: String
+    var icon: String? = nil
+    var kind: Kind = .normal
+    var height: CGFloat = 34
+    var size: CGFloat = 13
+    var help: String? = nil
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    private var colors: (fg: Color, bg: Color) {
+        switch kind {
+        case .primary: (.white, Pal.action)
+        case .normal: (Pal.ink, Pal.neutral)
+        case .selected: (Pal.brim, Pal.active)
+        case .danger: (Pal.danger, Pal.dangerBg)
+        case .dangerFill: (.white, Pal.dangerFill)
+        }
+    }
+
+    var body: some View {
+        let (fg, bg) = colors
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon { Icon(name: icon, size: size + 3, tint: fg) }
+                Text(label).font(.system(size: size, weight: height <= 30 ? .semibold : .medium)).foregroundStyle(fg)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .padding(.horizontal, height <= 30 ? 11 : 14)
+            .frame(height: height)
+            .background(RoundedRectangle(cornerRadius: 8).fill(bg))
+            .overlay(RoundedRectangle(cornerRadius: 8).fill(hovering && enabled ? Pal.hover : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(PressStyle(radius: 8, gives: true))
+        .opacity(enabled ? 1 : 0.4)
+        .onHover { hovering = $0 }
+        .help(help ?? "")
+        .accessibilityLabel(label)
+        .accessibilityHint(help ?? "")
+    }
+}
+
+struct PopCard<Content: View>: View {
+    let title: String
+    var width: CGFloat? = nil
+    var done: (() -> Void)? = nil
+    @ViewBuilder let content: () -> Content
+    @Environment(\.inPopover) private var inPopover
+
+    var body: some View {
+        let card = VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 8) {
+                Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Pal.ink).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if let done { ActionButton(label: uiText("완료"), kind: .selected, height: 32, action: done) }
+            }
+            content()
+        }
+        .padding(20)
+        .frame(width: width, alignment: .leading)
+        if inPopover {
+            card
+        } else {
+            card
+                .background(RoundedRectangle(cornerRadius: 16).fill(Pal.paper))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Pal.border, lineWidth: 1))
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var inPopover = false
+}
+
+extension View {
+    func popoverPaper() -> some View {
+        environment(\.inPopover, true).background(PopoverPaint())
+    }
+}
+
+private struct PopoverPaint: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let content = window?.contentView, let frame = content.superview,
+                  !frame.subviews.contains(where: { $0 is Plate }) else { return }
+            let plate = Plate(frame: frame.bounds)
+            plate.autoresizingMask = [.width, .height]
+            frame.addSubview(plate, positioned: .below, relativeTo: content)
+        }
+    }
+
+    final class Plate: NSView {
+        override func draw(_ dirtyRect: NSRect) {
+            Pal.paperNS.setFill()
+            dirtyRect.fill()
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+struct EmptyState<Actions: View>: View {
+    let icon: String
+    let title: String
+    let message: String
+    var failure = false
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Icon(name: icon, size: 24, tint: failure ? Pal.danger : Pal.brim)
+                .frame(width: 48, height: 48)
+                .background(RoundedRectangle(cornerRadius: 10).fill(failure ? Pal.dangerBg : Pal.active))
+            Text(title).font(.system(size: 22, weight: .bold)).foregroundStyle(Pal.ink)
+                .multilineTextAlignment(.center).padding(.top, 12)
+                .accessibilityAddTraits(.isHeader)
+            Text(message).font(.pen(14)).foregroundStyle(Pal.muted).lineSpacing(3)
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 12)
+            HStack(spacing: 8) { actions() }.padding(.top, 12)
+        }
+        .frame(maxWidth: 440)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+extension EmptyState where Actions == EmptyView {
+    init(icon: String, title: String, message: String, failure: Bool = false) {
+        self.init(icon: icon, title: title, message: message, failure: failure) { EmptyView() }
     }
 }
 

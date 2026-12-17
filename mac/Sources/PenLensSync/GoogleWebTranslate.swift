@@ -1,12 +1,13 @@
 import Foundation
 
 public enum GoogleWebTranslate {
-    private static let network = "온라인 번역에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."
-    private static let busy = "온라인 번역이 잠시 막혔어요. 조금 뒤에 다시 해 주세요."
-    private static let invalid = "온라인 번역 결과를 읽지 못했어요."
-    private struct Failure: LocalizedError {
-        let errorDescription: String?
-        init(_ message: String) { errorDescription = message }
+    private static let network = ErrorCode.wrd004
+    private static let busy = ErrorCode.wrd005
+    private static let invalid = ErrorCode.wrd006
+    private struct Failure: LocalizedError, CodedError {
+        let errorCode: ErrorCode
+        init(_ code: ErrorCode) { errorCode = code }
+        var errorDescription: String? { errorText() }
     }
     typealias Transport = (URLRequest) async throws -> (Data, HTTPURLResponse)
     private static let session: URLSession = {
@@ -16,6 +17,7 @@ public enum GoogleWebTranslate {
         return URLSession(configuration: config)
     }()
     private static func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if TestMode.current.refuses(request.url) { throw Failure(network) }
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw Failure(network) }
         return (data, response)

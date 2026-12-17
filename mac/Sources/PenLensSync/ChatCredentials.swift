@@ -11,7 +11,7 @@ protocol ChatSecretStore: Sendable {
 }
 extension Keychain: ChatSecretStore {
     func remove(_ account: String) throws {
-        do { try erase(account) } catch { throw ChatProblem("이 맥에서 연결을 지우지 못했어요.") }
+        do { try erase(account) } catch { throw ChatProblem(.cht020) }
     }
 }
 
@@ -37,10 +37,10 @@ extension Keychain: ChatSecretStore {
     nonisolated public var description: String { "ChatCredentials" }
     nonisolated public var debugDescription: String { description }
 
-    public init(service: String = "kr.penlens.mac", defaults: UserDefaults = .standard) {
+    public init(service: String = TestMode.current.service, defaults: UserDefaults = TestMode.defaults) {
         self.keychain = Keychain(service: service); self.defaults = defaults; self.oauth = ChatOAuth(http: .shared)
         load()
-        if service == "kr.penlens.mac" { AISharing.shared.register(self) }
+        if service == TestMode.realService { AISharing.shared.register(self) }
     }
     init(store: any ChatSecretStore, defaults: UserDefaults, http: ChatHTTP) {
         self.keychain = store; self.defaults = defaults; self.oauth = ChatOAuth(http: http); load()
@@ -56,16 +56,16 @@ extension Keychain: ChatSecretStore {
         }
     }
     public func setKey(_ key: String, for provider: ChatProvider) throws {
-        guard provider != .chatGPT else { throw ChatProblem("ChatGPT는 브라우저에서 로그인해 주세요.") }
-        guard provider != .compatible else { throw ChatProblem("다른 API는 연결마다 키를 넣어 주세요.") }
+        guard provider != .chatGPT else { throw ChatProblem(.cht021) }
+        guard provider != .compatible else { throw ChatProblem(.cht022) }
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (8...600).contains(trimmed.utf16.count), trimmed.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }) else {
-            throw ChatProblem("유효한 API 키를 입력해 주세요.")
+            throw ChatProblem(.cht023)
         }
         let account = account(provider)
         let data = Data(trimmed.utf8)
         guard keychain.read(account) != data else { return }
-        do { try keychain.write(account, data) } catch { throw ChatProblem("이 맥에 저장하지 못했어요.") }
+        do { try keychain.write(account, data) } catch { throw ChatProblem(.cht024) }
         changed(provider)
         try sharedChanged(provider.sharedField)
     }
@@ -86,7 +86,7 @@ extension Keychain: ChatSecretStore {
         let old = tokens
         let previous = switching ? nil : old
         let host = previous?.host ?? defaults.string(forKey: "ai-chatgpt-host") ?? "urn:uuid:" + UUID().uuidString.lowercased()
-        guard host.chatMatches("urn:uuid:[a-fA-F0-9-]{36}") else { throw ChatProblem("ChatGPT 연결의 기기 식별자가 올바르지 않아요.") }
+        guard host.chatMatches("urn:uuid:[a-fA-F0-9-]{36}") else { throw ChatProblem(.cht025) }
         defaults.set(host, forKey: "ai-chatgpt-host")
         let task = Task { [oauth] in
             let state = try ChatOAuth.random(), nonce = try ChatOAuth.random(), verifier = try ChatOAuth.random()
@@ -95,7 +95,8 @@ extension Keychain: ChatSecretStore {
             let attempt = ChatOAuth.Attempt(host: host, previous: previous, state: state, nonce: nonce, verifier: verifier,
                                             redirect: "http://127.0.0.1:\(receiver.port)/auth/callback")
             try Task.checkCancellation()
-            guard NSWorkspace.shared.open(attempt.authorizationURL) else { throw ChatProblem("로그인할 브라우저를 열지 못했어요.") }
+            try oauth.http.allow(attempt.authorizationURL)
+            guard NSWorkspace.shared.open(attempt.authorizationURL) else { throw ChatProblem(.cht026) }
             let callback = try await receiver.wait()
             try Task.checkCancellation()
             return try await oauth.complete(attempt, callback: callback)
@@ -113,7 +114,7 @@ extension Keychain: ChatSecretStore {
             }
         } catch is CancellationError { throw CancellationError() }
         catch let error as ChatProblem { throw error }
-        catch { throw ChatProblem("ChatGPT 로그인에 실패했어요.") }
+        catch { throw ChatProblem(.cht027) }
     }
     public func cancelSignIn() { signing?.cancel(); signing = nil; isSigningIn = false; signingID = UUID() }
     public func signOut() {
@@ -134,22 +135,22 @@ extension Keychain: ChatSecretStore {
         try await refreshSharedForQuestion(provider: provider)
         if provider == .compatible { return "" }
         if provider != .chatGPT {
-            guard let data = keychain.read(account(provider)), let key = String(data: data, encoding: .utf8), !key.isEmpty else { throw ChatProblem("먼저 API 키를 저장해 주세요.") }
+            guard let data = keychain.read(account(provider)), let key = String(data: data, encoding: .utf8), !key.isEmpty else { throw ChatProblem(.cht028) }
             return key
         }
-        guard let current = tokens else { throw ChatProblem("먼저 ChatGPT에 로그인해 주세요.") }
+        guard let current = tokens else { throw ChatProblem(.cht029) }
         if current.expires.timeIntervalSinceNow > 60 { return current.access }
         let id = generation
         if refreshing == nil {
             refreshing = Task { [oauth] in
                 do { return try await oauth.refresh(current) }
-                catch let error as ChatProblem where ["invalid_grant", "chatgpt.unauthorized"].contains(error.code ?? "") {
+                catch let error as ChatProblem where error.errorCode == .cht096 {
                     try await sharing?.synchronize()
                     guard let latest = tokens, latest.refresh != current.refresh, latest.subject == current.subject else {
-                        throw ChatProblem(Self.signInAgain)
+                        throw ChatProblem(.cht097)
                     }
                     do { return try await oauth.refresh(latest) }
-                    catch { throw ChatProblem(Self.signInAgain) }
+                    catch { throw ChatProblem(.cht097) }
                 }
             }
         }
@@ -165,7 +166,7 @@ extension Keychain: ChatSecretStore {
         } catch {
             if generation == id { refreshing = nil }
             if generation == id, current.expires > Date(), !(error is CancellationError) { return current.access }
-            if generation == id, (error as? ChatProblem)?.message == Self.signInAgain { markSignInAgain(true) }
+            if generation == id, (error as? ChatProblem)?.errorCode == .cht097 { markSignInAgain(true) }
             throw error
         }
     }
@@ -174,25 +175,25 @@ extension Keychain: ChatSecretStore {
     public var otherAPIs: [OtherAPI] { _ = revisions[.compatible]; return OtherAPIs.all(defaults) }
     public func hasOtherKey(_ id: String) -> Bool { _ = revisions[.compatible]; return keychain.read("other-key-" + id).map { !$0.isEmpty } ?? false }
     public func saveOther(_ api: OtherAPI, key: String?) throws {
-        guard OtherAPIs.validID(api.id) else { throw ChatProblem("연결을 다시 만들어 주세요.") }
+        guard OtherAPIs.validID(api.id) else { throw ChatProblem(.cht030) }
         let name = api.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw ChatProblem("연결 이름을 적어 주세요.") }
+        guard !name.isEmpty else { throw ChatProblem(.cht031) }
         var saved = api; saved.name = String(name.prefix(40)); saved.baseURL = try OtherAPIs.address(api.baseURL)
         if let key {
             let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 guard (8...600).contains(trimmed.utf16.count), trimmed.unicodeScalars.allSatisfy({ !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }) else {
-                    throw ChatProblem("API 키를 공백 없이 넣어 주세요.")
+                    throw ChatProblem(.cht032)
                 }
-                do { try keychain.write("other-key-" + api.id, Data(trimmed.utf8)) } catch { throw ChatProblem("이 맥에 저장하지 못했어요.") }
+                do { try keychain.write("other-key-" + api.id, Data(trimmed.utf8)) } catch { throw ChatProblem(.cht024) }
             }
-        } else { try? keychain.remove("other-key-" + api.id) }
+        } else { ErrorLog.attempt("chat.key.remove") { try keychain.remove("other-key-" + api.id) } }
         let list = OtherAPIs.all(defaults)
         OtherAPIs.store(list.contains { $0.id == api.id } ? list.map { $0.id == api.id ? saved : $0 } : list + [saved], defaults)
         changed(.compatible)
     }
     public func removeOther(_ id: String) throws {
-        try? keychain.remove("other-key-" + id)
+        ErrorLog.attempt("chat.key.remove") { try keychain.remove("other-key-" + id) }
         OtherAPIs.store(OtherAPIs.all(defaults).filter { $0.id != id }, defaults)
         changed(.compatible)
     }
@@ -200,11 +201,10 @@ extension Keychain: ChatSecretStore {
     private func account(_ provider: ChatProvider) -> String { provider == .openAI ? "openai-key" : "claude-key" }
     private func save(_ value: ChatGPTTokens) throws {
         do { try keychain.write("chatgpt-tokens", JSONEncoder().encode(value)) }
-        catch { throw ChatProblem("이 맥에 ChatGPT 연결을 저장하지 못했어요.") }
+        catch { throw ChatProblem(.cht033) }
         tokens = value; chatGPTAccount = value.email ?? "ChatGPT 플랜"; signOutNotice = nil; markSignInAgain(false)
         try sharedChanged("chatgpt")
     }
-    static let signInAgain = "ChatGPT에 다시 로그인해 주세요."
     private static let signInAgainKey = "ai-chatgpt-sign-in-again"
     private func markSignInAgain(_ value: Bool) {
         guard needsSignInAgain != value else { return }

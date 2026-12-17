@@ -118,7 +118,7 @@ enum ConflictCopies {
 extension NoteLibrary {
     func archiveForRecovery(_ note: LocalNote, parent: String) throws {
         try NoteFiles.lock.withLock {
-            guard let current = self.note(id: note.id), current.sha == note.sha, !current.edited else { throw NoteEditError("편집 중인 사본은 다음 동기화에서 다시 확인해요.") }
+            guard let current = self.note(id: note.id), current.sha == note.sha, !current.edited else { throw NoteEditError(.edt002) }
             let fm = FileManager.default
             let dir = root.deletingLastPathComponent().appending(path: "ConflictRecovery/\(parent)/\(note.id)")
             let target = dir.appending(path: note.sha, directoryHint: .isDirectory)

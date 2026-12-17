@@ -28,3 +28,11 @@ public struct DriveOnlyMarks: Sendable, Equatable, Codable {
         return next
     }
 }
+
+public enum DriveBatch {
+    public static func ready(_ notes: [LocalNote], brought: [String: LocalNote], cancelled: Bool) -> (ready: [LocalNote], missed: Int)? {
+        guard !cancelled else { return nil }
+        let ready = notes.compactMap { $0.driveOnly ? brought[$0.id] : $0 }
+        return (ready, notes.count - ready.count)
+    }
+}

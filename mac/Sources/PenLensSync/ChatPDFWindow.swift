@@ -23,6 +23,7 @@ extension ChatPDF {
     private struct Kept: Codable {
         let selection: ChatPDFSelection
         let slots: [Int]?
+        let parts: NotePDFParts?
     }
     static func indices(total: Int, center: Int, count: Int) -> [Int] {
         guard total > 0 else { return [] }
@@ -40,14 +41,18 @@ extension ChatPDF {
     }
     public static func reusableURL(provider: ChatProvider, page: Int = 0, order: [Int]? = nil, window: Int? = nil,
                                    cacheKey: String?, continuing: Bool, folder: URL = ChatKeptPDF.folder,
-                                   byteLimit: Int? = nil, pageLimit: Int? = nil) -> URL? {
+                                   byteLimit: Int? = nil, pageLimit: Int? = nil, content: NoteContent) -> URL? {
         guard continuing, let cacheKey else { return nil }
         let url = folder.appending(path: "chat-\(cacheKey).pdf")
-        return cachedSelection(url, page: page, order: order, byteLimit: byteLimit ?? limit(provider),
+        guard let value = kept(url), value.parts?.remain(in: content) == true else { return nil }
+        return cachedSelection(url, value, page: page, order: order, byteLimit: byteLimit ?? limit(provider),
                                pageLimit: pageLimit ?? pages(provider, window: window)) == nil ? nil : url
     }
-    private static func cachedSelection(_ url: URL, page: Int, order: [Int]?, byteLimit: Int, pageLimit: Int) -> ChatPDFSelection? {
-        guard let value = try? JSONDecoder().decode(Kept.self, from: Data(contentsOf: url.appendingPathExtension("range.json"))),
+    private static func kept(_ url: URL) -> Kept? {
+        try? JSONDecoder().decode(Kept.self, from: Data(contentsOf: url.appendingPathExtension("range.json")))
+    }
+    private static func cachedSelection(_ url: URL, _ value: Kept?, page: Int, order: [Int]?, byteLimit: Int, pageLimit: Int) -> ChatPDFSelection? {
+        guard let value,
               value.selection.kind != .none, value.selection.firstPage > 0,
               value.selection.lastPage >= value.selection.firstPage,
               value.selection.lastPage - value.selection.firstPage + 1 <= pageLimit,
@@ -59,10 +64,10 @@ extension ChatPDF {
         return (selection.firstPage...selection.lastPage).contains(page + 1) ? selection : nil
     }
     static func prepare(_ url: URL, provider: ChatProvider, page: Int = 0, order: [Int]? = nil, byteLimit: Int? = nil, pageLimit: Int? = nil,
-                        window: Int? = nil, cacheKey: String? = nil, continuing: Bool = false,
+                        window: Int? = nil, cacheKey: String? = nil, parts: NotePDFParts? = nil,
                         folder: URL = ChatKeptPDF.folder,
                         render: ((PDFDocument, [Int]) throws -> Data)? = nil) throws -> Preparation {
-        guard url.isFileURL else { throw ChatProblem("노트 PDF 파일을 확인해 주세요.") }
+        guard url.isFileURL else { throw ChatProblem(.cht064) }
         let limit = byteLimit ?? limit(provider), pageLimit = pageLimit ?? pages(provider, window: window)
         precondition(limit > 0 && pageLimit > 0)
         let files = FileManager.default
@@ -71,11 +76,11 @@ extension ChatPDF {
         func pdf(_ data: Data, _ selection: ChatPDFSelection) -> ChatPDF {
             ChatPDF(data: data, digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), selection: selection)
         }
-        if continuing, let kept, let metadata,
-           let selection = cachedSelection(kept, page: page, order: order, byteLimit: limit, pageLimit: pageLimit),
+        if let kept, let metadata, url.standardizedFileURL == kept.standardizedFileURL,
+           let selection = cachedSelection(kept, Self.kept(kept), page: page, order: order, byteLimit: limit, pageLimit: pageLimit),
            let data = try? Data(contentsOf: kept) {
-            try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.path)
-            try? files.setAttributes([.modificationDate: Date()], ofItemAtPath: metadata.path)
+            ErrorLog.attempt("chat.pdf.window") { try files.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.path) }
+            ErrorLog.attempt("chat.pdf.window") { try files.setAttributes([.modificationDate: Date()], ofItemAtPath: metadata.path) }
             return Preparation(pdf: pdf(data, selection), selection: selection, notice: nil)
         }
         guard let document = PDFDocument(url: url), document.pageCount > 0 else {
@@ -90,11 +95,11 @@ extension ChatPDF {
                 try files.createDirectory(at: folder, withIntermediateDirectories: true)
                 for old in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
                     if let date = try? old.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                       Date().timeIntervalSince(date) > 7 * 86400 { try? files.removeItem(at: old) }
+                       Date().timeIntervalSince(date) > 7 * 86400 { ErrorLog.attempt("chat.pdf.window") { try files.removeItem(at: old) } }
                 }
                 try data.write(to: kept, options: .atomic)
                 let slots = order.map { Array($0.dropFirst(selection.firstPage - 1).prefix(chosen.count)) }
-                try JSONEncoder().encode(Kept(selection: selection, slots: slots)).write(to: metadata, options: .atomic)
+                try JSONEncoder().encode(Kept(selection: selection, slots: slots, parts: slots.map { parts?.only($0) } ?? parts)).write(to: metadata, options: .atomic)
             }
             return Preparation(pdf: pdf(data, selection), selection: selection, notice: nil)
         }
@@ -111,10 +116,10 @@ extension ChatPDF {
                 let part = PDFDocument()
                 for index in chosen {
                     try Task.checkCancellation()
-                    guard let page = document.page(at: index), let copy = page.copy() as? PDFPage else { throw ChatProblem("노트 PDF를 읽지 못했어요.") }
+                    guard let page = document.page(at: index), let copy = page.copy() as? PDFPage else { throw ChatProblem(.cht065) }
                     part.insert(copy, at: part.pageCount)
                 }
-                guard let bytes = part.dataRepresentation() else { throw ChatProblem("노트 PDF를 읽지 못했어요.") }
+                guard let bytes = part.dataRepresentation() else { throw ChatProblem(.cht065) }
                 data = bytes
             }
             if !data.isEmpty && data.count <= target { return try finish(data, chosen, .part) }

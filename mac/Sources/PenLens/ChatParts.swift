@@ -132,13 +132,40 @@ final class QuestionTextView: NSTextView {
     }
 }
 
-@MainActor
+@MainActor @Observable
 final class PageCapture {
-    weak var scroll: NSScrollView?
+    @ObservationIgnored weak var scroll: NSScrollView?
+    @ObservationIgnored var selection: (() -> CGImage?)?
+    @ObservationIgnored var selectedPage: () -> Int? = { nil }
+    @ObservationIgnored private var watching: [NSObjectProtocol] = []
+    private(set) var shown: [Int] = []
 
-    func attach(_ scroll: NSScrollView) { self.scroll = scroll }
+    func attach(_ scroll: NSScrollView) {
+        guard self.scroll !== scroll else { return }
+        self.scroll = scroll
+        for token in watching { NotificationCenter.default.removeObserver(token) }
+        scroll.contentView.postsBoundsChangedNotifications = true
+        let seen: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
+        watching = [
+            NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main, using: seen),
+            NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main, using: seen),
+        ]
+        look()
+    }
+
+    private func look() {
+        let now = positions()
+        if now != shown { shown = now }
+    }
+
+    var editor: NoteEditor? { (scroll?.documentView as? EditablePageStack)?.editor }
 
     func visiblePositions() -> [Int] {
+        let now = positions()
+        return now == shown ? shown : now
+    }
+
+    private func positions() -> [Int] {
         guard let scroll, let stack = scroll.documentView as? PageStack else { return [] }
         let visible = scroll.contentView.documentVisibleRect
         return stack.frames.indices.filter { stack.frames[$0].intersects(visible) }
@@ -169,6 +196,25 @@ final class PageCapture {
             context.fill(frame)
             stack.content.draw(slot: stack.content.order[position], in: context, rect: frame, visible: area)
         }
+        return context.makeImage()
+    }
+
+    func page(_ position: Int, longest: CGFloat = 2048) -> CGImage? {
+        guard let scroll, let stack = scroll.documentView as? PageStack, stack.frames.indices.contains(position),
+              stack.content.order.indices.contains(position) else { return nil }
+        let frame = stack.frames[position]
+        guard frame.width >= 24, frame.height >= 24 else { return nil }
+        let scale = min(scroll.window?.backingScaleFactor ?? 2, longest / max(frame.width, frame.height))
+        let w = max(1, Int((frame.width * scale).rounded())), h = max(1, Int((frame.height * scale).rounded()))
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(.white)
+        context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        context.translateBy(x: 0, y: CGFloat(h))
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -frame.minX, y: -frame.minY)
+        stack.content.draw(slot: stack.content.order[position], in: context, rect: frame, visible: frame)
         return context.makeImage()
     }
 }

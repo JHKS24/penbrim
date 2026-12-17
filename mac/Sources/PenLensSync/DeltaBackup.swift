@@ -241,7 +241,7 @@ extension BackupReader {
         for file in try FileManager.default.contentsOfDirectory(at: deltaCache(folder), includingPropertiesForKeys: nil) {
             let name = file.lastPathComponent
             if name.isLowerHex(count: 64) && !keep.contains(name) || name.hasPrefix("row-") && !listed.contains(name) {
-                try? FileManager.default.removeItem(at: file)
+                ErrorLog.attempt("sync.cache.remove") { try FileManager.default.removeItem(at: file) }
             }
         }
     }

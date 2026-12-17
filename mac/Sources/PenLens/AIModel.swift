@@ -25,6 +25,8 @@ struct AIRequest {
     let replyTo: String?
     let revision: ChatTurn?
     var attachments: [ChatAttachment] = []
+    var basis: BrimBasis? = nil
+    var consented = false
 }
 
 struct AICatalog {
@@ -40,10 +42,16 @@ final class AIModel {
     let conversations: ChatConversations
     @ObservationIgnored let service: ChatService
     private var catalogs: [String: [ChatModel]] = [:]
-    @ObservationIgnored private var panels: [String: ChatPanelModel] = [:]
+    @ObservationIgnored private let panels = WindowStates<ChatPanelModel>()
+    @ObservationIgnored private var runs: [String: ChatRunModel] = [:]
+    @ObservationIgnored private let libraryRoot: URL
+    var sentBasis: [String: BrimBasis] = [:]
+    struct HeldAsk { let request: AIRequest; let quote: String? }
+    @ObservationIgnored var held: [String: HeldAsk] = [:]
     private var tick = 0
 
     init(libraryRoot: URL) {
+        self.libraryRoot = libraryRoot
         credentials = ChatCredentials()
         models = ChatModels(credentials: credentials)
         conversations = ChatConversations.forLibrary(libraryRoot)
@@ -65,7 +73,7 @@ final class AIModel {
         return credentials.hasKey(for: provider(p))
     }
 
-    func label(_ p: String) -> String { provider(p).label }
+    func label(_ p: String) -> String { provider(p).brand ?? uiText("다른 API") }
 
     func shortName(_ p: String) -> String {
         switch provider(p) { case .openAI: "OpenAI"; case .chatGPT: "ChatGPT"; case .claude: "Claude"; case .compatible: uiText("다른 API") }
@@ -178,8 +186,8 @@ final class AIModel {
     func consentParts(_ r: AIRequest) -> [String] {
         let space = conversations.read(r.space)
         let prior = space.history(for: r.thread, replyTo: r.replyTo, revisionOf: r.revision?.id)
-        let parts = ChatConsent.parts(for: ask(r, pdf: r.pdf ? URL(fileURLWithPath: "/dev/null") : nil),
-                                      hasReferences: !prior.isEmpty || !space.memos.isEmpty)
+        let parts = ChatConsent.items(for: ask(r, pdf: nil), pdf: r.pdf, history: !prior.isEmpty,
+                                      memos: r.includeHistory && !space.memos.isEmpty).map(BrimWords.consent)
         guard !r.attachments.isEmpty else { return parts }
         return parts + [uiText("첨부: %@", r.attachments.map(\.name).joined(separator: ", "))]
     }
@@ -197,7 +205,7 @@ final class AIModel {
     func addMemo(_ space: String, _ text: String) throws { try conversations.addMemory(text, in: space) }
     func editMemo(_ space: String, _ id: String, _ text: String) throws { try conversations.editMemory(id, in: space, text: text) }
     func includeMemo(_ space: String, _ id: String, _ on: Bool) { try? conversations.includeMemory(id, in: space, included: on) }
-    func removeMemo(_ space: String, _ id: String) { try? conversations.removeMemory(id, in: space) }
+    func removeMemo(_ space: String, _ id: String) { ErrorLog.attempt("chat.memory.remove") { try conversations.removeMemory(id, in: space) } }
 
     private func ask(_ r: AIRequest, pdf: URL?) -> ChatAsk {
         let p = provider(r.provider)
@@ -212,6 +220,7 @@ final class AIModel {
         request.recordedContext = r.revision == nil ? nil : r.noteText
         request.attachments = r.attachments
         request.contextWindow = contextWindow(r.provider)
+        request.consented = r.consented
         return request
     }
 
@@ -224,11 +233,12 @@ final class AIModel {
         return models.metadata(chosen, models.defaultModel(for: chosen))?.contextWindow
     }
 
-    func compact(_ p: String, space: String, thread: String) async throws -> String {
+    func compact(_ p: String, space: String, thread: String, consented: Bool) async throws -> String {
         let chosen = provider(p)
         let effort = effort(p)
         return try await service.compact(space: space, thread: thread, provider: chosen, model: models.defaultModel(for: chosen),
-                                         effort: effort == "auto" ? nil : effort, by: answerer(p), contextWindow: contextWindow(p))
+                                         effort: effort == "auto" ? nil : effort, by: answerer(p), contextWindow: contextWindow(p),
+                                         consented: consented)
     }
 
     var suggestOn: Bool {
@@ -265,17 +275,21 @@ final class AIModel {
 
     func nameLabel(_ choice: ChatSuggestChoice) -> String { suggestLabel(choice) }
 
+    func suggestReceiver(panelProvider: String?) -> BrimSuggest.Receiver {
+        BrimSuggest.receiver(chosen: suggestChoice?.provider, panel: panelProvider, ready: ready, hasModel: { !self.model($0).isEmpty },
+                             agreed: agreed)
+    }
+
     func suggest(panelProvider: String?, picture: CGImage?, text: String?, quote: String?, recent: [String]) async throws -> [String] {
-        let p: String, model: String, effort: String?
-        if let choice = suggestChoice, ready(choice.provider) {
-            p = choice.provider; model = choice.model
+        guard case .ready(let p) = suggestReceiver(panelProvider: panelProvider) else { throw ChatProblem(.cht138) }
+        let model: String, effort: String?
+        if let choice = suggestChoice, choice.provider == p {
+            model = choice.model
             effort = choice.effort.flatMap { $0 == "auto" ? nil : $0 }
-        } else if let chat = panelProvider, ready(chat), !self.model(chat).isEmpty {
-            p = chat; model = self.model(chat)
-            let level = self.effort(chat)
-            effort = level == "auto" ? nil : level
         } else {
-            throw ChatProblem(uiText("질문 추천에 쓸 AI와 모델을 먼저 골라 주세요."))
+            model = self.model(p)
+            let level = self.effort(p)
+            effort = level == "auto" ? nil : level
         }
         let code = InterfaceLanguage.shared.locale.language.languageCode?.identifier ?? "ko"
         let language = Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "Korean"
@@ -307,18 +321,71 @@ final class AIModel {
         try Task.checkCancellation()
     }
 
-    func panel(_ noteID: String) -> ChatPanelModel {
-        let session = conversations.session(for: noteID)
-        let key = session.owner + "\0" + session.thread
-        if let made = panels[key] { return made }
-        let made = ChatPanelModel(space: session.owner, thread: session.thread)
-        panels[key] = made
-        return made
+    private func searchTurns<T>(_ note: LocalNote, _ look: (String) -> T?) -> T? {
+        BrimNoteID.search(note: note.id, panel: conversations.session(for: note.id).owner, perNote: conversations.perNote,
+                          loaded: { self.conversations.loaded }, look: look)
     }
+
+    func answerTurn(for brimNote: String, note: LocalNote) -> String? {
+        searchTurns(note) { space in BrimNoteID.turn(for: brimNote, in: self.conversations.records(in: space).flatMap { $0.turns.compactMap(\.id) }) }
+    }
+
+    func showTurn(_ turnID: String, note: LocalNote, in window: UUID) {
+        let found = searchTurns(note) { space in
+            self.conversations.records(in: space).first { $0.turns.contains { $0.id == turnID } }.map { (space, $0.id) }
+        }
+        if let found {
+            let (space, thread) = found
+            do {
+                try conversations.activate(thread, in: space)
+            } catch {
+                let shown = panel(note.id, in: window)
+                shown.notice = Self.message(error)
+                shown.open = true
+                return
+            }
+            let shown = panel(note.id, in: window)
+            shown.focusTurn = turnID
+            shown.open = true
+            return
+        }
+        let shown = panel(note.id, in: window)
+        shown.notice = uiText("그 대화를 찾을 수 없어요.")
+        shown.open = true
+    }
+
+    func suggestReceiverName(panelProvider: String?) -> String? {
+        switch suggestReceiver(panelProvider: panelProvider) {
+        case .none: nil
+        case .waiting(let p), .ready(let p): label(p)
+        }
+    }
+
+    func panel(_ noteID: String, in window: UUID) -> ChatPanelModel { panel(conversations.session(for: noteID), in: window) }
+
+    private func panel(_ session: ChatSessionSelection, in window: UUID) -> ChatPanelModel {
+        let key = Self.key(session)
+        return panels.state(key, in: window) {
+            let run = runs[key] ?? ChatRunModel()
+            runs[key] = run
+            return ChatPanelModel(space: session.owner, thread: session.thread, run: run)
+        }
+    }
+
+    private static func key(_ session: ChatSessionSelection) -> String { session.owner + "\0" + session.thread }
+
+    func follow(_ old: ChatSessionSelection, to new: ChatSessionSelection, in window: UUID) {
+        if panels.existing(Self.key(old), in: window)?.open == true { panel(new, in: window).open = true }
+    }
+
+    func windowOpened(_ window: UUID) { panels.open(window) }
+    func windowClosed(_ window: UUID) { panels.close(window) { $0.unsent } }
 
     func deleteSession(_ thread: String, in noteID: String) throws {
         try conversations.delete(thread, in: noteID)
-        panels.removeValue(forKey: noteID + "\0" + thread)?.task?.cancel()
+        let key = noteID + "\0" + thread
+        runs.removeValue(forKey: key)?.task?.cancel()
+        for (window, old) in panels.remove(key) where old.open { panel(noteID, in: window).open = true }
     }
 
     func metadata(_ p: String, model id: String? = nil) -> AIModelRow? {
@@ -345,17 +412,18 @@ final class AIModel {
     }
 
     static func message(_ error: Error, fallback: String = uiText("ai.cannot_finish_the_request")) -> String {
-        if let problem = error as? ChatProblem { return uiMessage(problem.message) }
+        if error is CodedError { return uiError(error) }
         if let local = error as? LocalizedError, let text = local.errorDescription, !text.isEmpty { return uiMessage(text) }
         return fallback
     }
 
-    static func notePDF(note: LocalNote, content: NoteContent, requestID: String) async throws -> URL {
+    static func notePDF(note: LocalNote, content: NoteContent, requestID: String, for requested: String) async throws -> (url: URL, parts: NotePDFParts) {
+        try BrimPDFSource.check(requested: requested, note: note.id, content: content.note.id)
         let folder = FileManager.default.temporaryDirectory.appending(path: "PenLens-ai-\(note.id)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: requestID + ".pdf")
         let export = Task.detached(priority: .userInitiated) { try content.exportPDF(to: url) }
-        try await withTaskCancellationHandler { try await export.value } onCancel: { export.cancel() }
-        return url
+        let parts = try await withTaskCancellationHandler { try await export.value } onCancel: { export.cancel() }
+        return (url, parts)
     }
 }

@@ -56,9 +56,55 @@ struct DriveOnlyFlow {
                 overlays.notify(DriveOnlyText.failure(error, received: shown.done))
             }
         }
-        spec.buttons = [DialogButton(label: uiText("c.cancel")) { task.cancel() }]
+        spec.buttons = [DialogButton(label: uiText("c.cancel"), role: .cancel) { task.cancel() }]
         overlays.show(spec)
     }
+
+    func withContents(_ notes: [LocalNote], then: @escaping (_ ready: [LocalNote], _ missed: Int) -> Void) {
+        let away = notes.filter(\.driveOnly)
+        guard !away.isEmpty else { return then(notes, 0) }
+        let here = notes.filter { !$0.driveOnly }
+        let reachable: Bool = {
+            guard case .connected = model.link else { return false }
+            return model.testFolder != nil || model.online
+        }()
+        guard reachable else { return then(here, away.count) }
+        let shown = BringProgress(), current = BringName(away[0].name)
+        let model = self.model, overlays = self.overlays
+        var spec = DialogSpec(title: uiText("drive.downloading_from_drive"),
+                              content: AnyView(BringManyView(current: current, progress: shown)), dismissable: false)
+        let dialog = spec.id
+        let task = Task { @MainActor in
+            var back: [String: LocalNote] = [:]
+            for (index, note) in away.enumerated() {
+                if Task.isCancelled { break }
+                current.name = away.count > 1 ? "\(note.name) (\(index + 1)/\(away.count))" : note.name
+                shown.done = 0; shown.total = 0
+                if let fresh = try? await model.bringBack(note, progress: { done, total in
+                    Task { @MainActor in shown.update(done, total) }
+                }) { back[note.id] = fresh }
+            }
+            if overlays.dialog?.id == dialog { overlays.dialog = nil }
+            guard let result = DriveBatch.ready(notes, brought: back, cancelled: Task.isCancelled) else {
+                return overlays.notify(DriveOnlyText.cancelled)
+            }
+            then(result.ready, result.missed)
+        }
+        spec.buttons = [DialogButton(label: uiText("c.cancel"), role: .cancel) { task.cancel() }]
+        overlays.show(spec)
+    }
+}
+
+@MainActor @Observable
+final class BringName {
+    var name: String
+    init(_ name: String) { self.name = name }
+}
+
+private struct BringManyView: View {
+    let current: BringName
+    let progress: BringProgress
+    var body: some View { BringProgressView(name: current.name, progress: progress) }
 }
 
 @MainActor @Observable

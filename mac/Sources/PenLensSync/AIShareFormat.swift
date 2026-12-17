@@ -37,7 +37,7 @@ enum AIShareFormat {
     static let names = Set([secretName, connectionsName])
     static let limit = 262144
     static let fields = Set(["openai", "claude", "chatgpt", "models.OPENAI", "models.CHATGPT", "models.CLAUDE", "openaiStore", "openaiKeepLength"])
-    static var bad: ChatProblem { ChatProblem("AI 연결 정보를 읽지 못했어요.") }
+    static var bad: ChatProblem { ChatProblem(.cht005) }
     static func bytes<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(value)
@@ -136,7 +136,7 @@ enum AIShareFormat {
             let key = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: Data(secret.utf8)), salt: Data("penlens-ai-share-v1".utf8), info: Data("connections".utf8), outputByteCount: 32)
             let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce), ciphertext: encrypted.dropLast(16), tag: encrypted.suffix(16))
             return try AES.GCM.open(box, using: key, authenticating: Data("penlens-ai-connections-v1".utf8))
-        } catch { throw ChatProblem("공유 AI 연결의 암호화를 확인하지 못했어요.") }
+        } catch { throw ChatProblem(.cht006) }
     }
 }
 

@@ -23,7 +23,7 @@ public struct RemoteFile: Sendable, Equatable, Codable {
     }
 }
 
-public enum RemoteError: Error, Equatable, CustomStringConvertible {
+public enum RemoteError: Error, Equatable, CustomStringConvertible, CodedError {
     case notFound
     case tooLarge
     case signedOut
@@ -32,16 +32,25 @@ public enum RemoteError: Error, Equatable, CustomStringConvertible {
     case retryAfter(String, TimeInterval)
     case blocked(String)
 
-    public var description: String {
+    public var errorCode: ErrorCode {
         switch self {
-        case .notFound: "백업 파일이 없어졌어요. 다시 받아 보세요."
-        case .tooLarge: "백업 파일이 너무 커요."
-        case .signedOut: "Google 계정 연결이 끊겼어요. 다시 연결해 주세요."
-        case .http(let code, let message): "Google Drive가 요청을 받지 않았어요(\(code)). \(message)"
-        case .offline(let message): "Google Drive에 닿지 못했어요. \(message)"
-        case .retryAfter(let message, _), .blocked(let message): message
+        case .notFound: .drv001
+        case .tooLarge: .drv002
+        case .signedOut: .drv003
+        case .http: .drv004
+        case .offline: .drv005
+        case .retryAfter: .drv006
+        case .blocked: .drv007
         }
     }
+    public var errorArguments: [String] {
+        switch self {
+        case .notFound, .tooLarge, .signedOut: []
+        case .http(let code, let message): ["\(code)", message]
+        case .offline(let message), .retryAfter(let message, _), .blocked(let message): [message]
+        }
+    }
+    public var description: String { errorText() }
 }
 
 extension RemoteError {
@@ -77,7 +86,7 @@ public struct CatalogEntry: Sendable, Equatable {
     public let sha: String
 }
 
-public enum BackupFormatError: Error, Equatable, CustomStringConvertible {
+public enum BackupFormatError: Error, Equatable, CustomStringConvertible, CodedError {
     case damagedCatalog
     case unsupportedCatalog
     case tooManyEntries
@@ -85,15 +94,24 @@ public enum BackupFormatError: Error, Equatable, CustomStringConvertible {
     case damagedNote(String)
     case hashMismatch
 
-    public var description: String {
+    public var errorCode: ErrorCode {
         switch self {
-        case .damagedCatalog: "태블릿 백업의 목록 파일이 손상됐어요."
-        case .unsupportedCatalog: "새 동기화 형식이에요. Penbrim을 업데이트해 주세요."
-        case .tooManyEntries: "백업 목록이 너무 길어요."
-        case .damagedDeletions: "태블릿 백업의 삭제 기록이 손상됐어요."
-        case .damagedNote(let why): "노트 백업을 읽지 못했어요. \(why)"
-        case .hashMismatch: "받은 노트가 목록에 적힌 것과 달라요. 다시 받아 보세요."
+        case .damagedCatalog: .bak001
+        case .unsupportedCatalog: .bak002
+        case .tooManyEntries: .bak003
+        case .damagedDeletions: .bak004
+        case .damagedNote: .bak005
+        case .hashMismatch: .bak006
         }
+    }
+    public var errorArguments: [String] {
+        if case .damagedNote(let why) = self { return [why] }
+        return []
+    }
+    public var description: String { errorText() }
+
+    static func damaged(_ reason: ErrorCode, _ arguments: String...) -> BackupFormatError {
+        .damagedNote(ErrorText.text(reason, arguments))
     }
 }
 
@@ -219,7 +237,7 @@ public actor BackupReader {
     private var reconciledAt = Date.distantPast
 
     public func poll(force: Bool = false, progress: Progress? = nil, leave policy: LeavePolicy? = nil) async throws -> SyncReport? {
-        if force { lastInventory = nil }
+        if UnsavedInput.takePostponed(in: library.root) || force { lastInventory = nil }
         let files = try await source.list()
         let date = Date()
         if let lastInventory, files.count == lastInventory.count, date.timeIntervalSince(reconciledAt) < 3600,
@@ -312,7 +330,7 @@ public actor BackupReader {
         if let sentinel = try? DeltaJSON.parse(data, limit: Catalog.maxBytes),
            (try? sentinel["version"].integer) == 2, (try? sentinel["minReader"].integer) == 2,
            (try? sentinel["format"].text) == DeltaFormat.formatName {
-            throw RemoteError.retryAfter("새 동기화 형식으로 바꾸고 있어요. 잠시 뒤 다시 확인해요.", 1)
+            throw RemoteError.retryAfter(ErrorCode.drv033.korean, 1)
         }
         var read = folder
         read.newest = Catalog.latest(try Catalog.parse(data))
@@ -533,18 +551,19 @@ public func describe(_ error: Error) -> String {
     }
 }
 
-public enum DriveOnlyError: Error, Equatable, CustomStringConvertible {
+public enum DriveOnlyError: Error, Equatable, CustomStringConvertible, CodedError {
     case missing
     case erased
     case locked
     case encryptionRemoved
 
-    public var description: String {
+    public var errorCode: ErrorCode {
         switch self {
-        case .missing: "Drive에서 이 노트를 찾지 못했어요."
-        case .erased: "태블릿에서 이 노트를 영구 삭제했어요."
-        case .locked: "태블릿 백업이 암호화돼 있어요. 동기화 암호를 넣은 뒤 다시 열어 주세요."
-        case .encryptionRemoved: "태블릿에서 백업 암호화를 껐어요. 계속 받기를 누른 뒤 다시 열어 주세요."
+        case .missing: .drv020
+        case .erased: .drv021
+        case .locked: .drv022
+        case .encryptionRemoved: .drv023
         }
     }
+    public var description: String { errorText() }
 }

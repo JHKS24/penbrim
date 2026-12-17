@@ -559,6 +559,9 @@ extension IconData {
             .init(d: "M 5 3 L 19 3 C 20.105 3 21 3.895 21 5 L 21 19 C 21 20.105 20.105 21 19 21 L 5 21 C 3.895 21 3 20.105 3 19 L 3 5 C 3 3.895 3.895 3 5 3 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 3 9 L 21 9", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 3 15 L 21 15", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true)]),
+        "ic_tag": .init(viewport: 24, shapes: [
+            .init(d: "M 12.586 2.586 C 12.211 2.211 11.702 2 11.172 2 L 4 2 C 2.895 2 2 2.895 2 4 L 2 11.172 C 2 11.702 2.211 12.211 2.586 12.586 L 11.29 21.29 C 12.236 22.23 13.764 22.23 14.71 21.29 L 21.29 14.71 C 22.23 13.764 22.23 12.236 21.29 11.29 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
+            .init(d: "M 6.5 7.5 C 6.5 8.052 6.948 8.5 7.5 8.5 C 8.052 8.5 8.5 8.052 8.5 7.5 C 8.5 6.948 8.052 6.5 7.5 6.5 C 6.948 6.5 6.5 6.948 6.5 7.5 Z", fill: 0xFF4D5361, stroke: nil, width: 0, roundCap: false, roundJoin: false)]),
         "ic_text_bg": .init(viewport: 24, shapes: [
             .init(d: "M 6 3 L 18 3 C 19.105 3 20 3.895 20 5 L 20 14 C 20 15.105 19.105 16 18 16 L 6 16 C 4.895 16 4 15.105 4 14 L 4 5 C 4 3.895 4.895 3 6 3 Z", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),
             .init(d: "M 8.5 6.5 L 15.5 6.5", fill: nil, stroke: 0xFF4D5361, width: 1.8, roundCap: true, roundJoin: true),

@@ -40,6 +40,9 @@ public struct LocalNote: Sendable, Identifiable, Equatable, Hashable {
     public func bookmarks() -> Set<Int> { PageBookmarks.decode(attachment(PageBookmarks.name)).filter { $0 < pages } }
     public func locks() -> Set<String> { ObjectLocks.decode(attachment(ObjectLocks.name)) }
     public func pageNotes() -> [PageNote] { PageNotes.decode(attachment(PageNotes.name)).filter { $0.slot < pages } }
+    public func pageNotesReadable() -> Bool {
+        attachmentURL(PageNotes.name) == nil || PageNotes.readable(attachment(PageNotes.name) ?? Data())
+    }
 
     public func recordings() -> [URL] {
         let folder = directory.appending(path: "audio")
@@ -50,6 +53,14 @@ public struct LocalNote: Sendable, Identifiable, Equatable, Hashable {
     }
 
     func manifest() -> [(name: String, file: String)] { Self.manifest(in: directory) }
+
+    public func attachmentsOnlyPaper() -> Bool {
+        let list = directory.appending(path: "attach.json")
+        guard FileManager.default.fileExists(atPath: list.path) else { return true }
+        guard let data = try? Data(contentsOf: list), let rows = try? JSONSerialization.jsonObject(with: data) as? [Any] else { return false }
+        let names = manifest().map(\.name)
+        return names.count == rows.count && NoteStyle.onlyPaper(names)
+    }
 
     static func manifest(in directory: URL) -> [(name: String, file: String)] {
         guard let data = try? Data(contentsOf: directory.appending(path: "attach.json")),
@@ -126,9 +137,9 @@ public struct NoteLibrary: Sendable {
     public func leave(id: String, cover: Data) throws {
         NoteFiles.lock.lock(); defer { NoteFiles.lock.unlock() }
         guard !LocalEdits.exists(in: root.appending(path: id)) else {
-            throw NoteEditError("편집한 노트는 이 맥에 보관해요.")
+            throw NoteEditError(.edt007)
         }
-        guard var meta = meta(id: id) else { throw BackupFormatError.damagedNote("노트 정보가 없어요.") }
+        guard var meta = meta(id: id) else { throw BackupFormatError.damaged(.bak010) }
         let fm = FileManager.default
         let folder = root.appending(path: id, directoryHint: .isDirectory)
         let stage = root.appending(path: ".incoming-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -144,23 +155,25 @@ public struct NoteLibrary: Sendable {
         try cover.write(to: stage.appending(path: "cover.png"))
         meta["driveOnly"] = true
         meta["left"] = Self.millis(Date())
+        let tags = note(id: id)?.tags() ?? []
+        meta["tags"] = tags.isEmpty ? nil : tags
         try JSONSerialization.data(withJSONObject: meta, options: [.sortedKeys]).write(to: stage.appending(path: "meta.json"))
         _ = try fm.replaceItemAt(folder, withItemAt: stage)
         staged = false
     }
 
     public func install(id: String, sha: String, zip data: Data, uploaded: Date?) throws {
-        guard Catalog.isNoteId(id) else { throw BackupFormatError.damagedNote("노트 ID가 올바르지 않아요.") }
+        guard Catalog.isNoteId(id) else { throw BackupFormatError.damaged(.bak011) }
         if try protectEdits(id: id, remote: sha) { return }
         let zip = try StoredZip(data)
-        guard zip.entries.count <= Self.maxItems else { throw BackupFormatError.damagedNote("항목이 너무 많아요.") }
+        guard zip.entries.count <= Self.maxItems else { throw BackupFormatError.damaged(.bak012) }
 
         guard let bookEntry = zip.entry("notebook.json"), bookEntry.size <= 64 * 1024 else {
-            throw BackupFormatError.damagedNote("노트 정보가 없어요.")
+            throw BackupFormatError.damaged(.bak010)
         }
         let book = try NotebookInfo(try zip.read(bookEntry), id: id)
         let pdf = zip.entry("source.pdf")
-        guard (book.kind == .pdf) == (pdf != nil) else { throw BackupFormatError.damagedNote("PDF 원본이 맞지 않아요.") }
+        guard (book.kind == .pdf) == (pdf != nil) else { throw BackupFormatError.damaged(.bak013) }
 
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -180,7 +193,7 @@ public struct NoteLibrary: Sendable {
                 target = name
             case Self.isInkPath(name):
                 guard entry.size <= Self.maxInk, let page = Int(name.dropFirst(4).dropLast(5)), page < book.pages else {
-                    throw BackupFormatError.damagedNote("필기 쪽 번호가 올바르지 않아요.")
+                    throw BackupFormatError.damaged(.bak014)
                 }
                 target = name
             case name.hasPrefix("attach/") && Self.isAttachmentName(String(name.dropFirst(7))):
@@ -189,18 +202,18 @@ public struct NoteLibrary: Sendable {
             case name.hasPrefix("audio/") && Self.isRecording(String(name.dropFirst(6))):
                 target = name
             default:
-                throw BackupFormatError.damagedNote("모르는 항목이 있어요: \(name)")
+                throw BackupFormatError.damaged(.bak015, name)
             }
             let body = try zip.read(entry)
             if name == "source.pdf" {
                 let head = body.prefix(1024)
                 guard head.count >= 5, head.range(of: Data("%PDF-".utf8)) != nil else {
-                    throw BackupFormatError.damagedNote("PDF 원본을 확인하지 못했어요.")
+                    throw BackupFormatError.damaged(.bak016)
                 }
             }
             if Self.isInkPath(name) {
                 guard (try? JSONSerialization.jsonObject(with: body)) is [Any] else {
-                    throw BackupFormatError.damagedNote("필기를 읽지 못했어요.")
+                    throw BackupFormatError.damaged(.bak017)
                 }
             }
             let url = stage.appending(path: target)
@@ -235,13 +248,15 @@ public struct NoteLibrary: Sendable {
         guard !LocalEdits.exists(in: folder) else { return }
         do { try OpenAIConversationDeletions.library(root).enqueueAttachment(note(id: id)?.attachment(ConversationWire.name)) } catch { return }
         let gone = root.appending(path: ".removed-\(UUID().uuidString)", directoryHint: .isDirectory)
-        if (try? fm.moveItem(at: folder, to: gone)) != nil { try? fm.removeItem(at: gone) }
+        if ErrorLog.attempt("library.note.remove", { try fm.moveItem(at: folder, to: gone) }) { ErrorLog.attempt("library.note.remove") { try fm.removeItem(at: gone) } }
     }
 
     func protectEdits(id: String, remote: String? = nil, deleted: Bool = false) throws -> Bool {
         NoteFiles.lock.lock(); defer { NoteFiles.lock.unlock() }
         let directory = root.appending(path: id)
-        guard var record = try LocalEdits.read(in: directory) else { return false }
+        guard var record = try LocalEdits.read(in: directory) else {
+            return (deleted || remote != note(id: id)?.sha) && UnsavedInput.postpones(directory)
+        }
         if deleted {
             if record.remoteDeleted == true { return true }
             record.remoteDeleted = true
@@ -267,7 +282,7 @@ public struct NoteLibrary: Sendable {
     public func sweep() {
         let fm = FileManager.default
         for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(".incoming-") || name.hasPrefix(".removed-") {
-            try? fm.removeItem(at: root.appending(path: name))
+            ErrorLog.attempt("library.leftover.remove") { try fm.removeItem(at: root.appending(path: name)) }
         }
     }
 
@@ -308,7 +323,7 @@ struct NotebookInfo {
               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.utf16.count <= 512,
               folder.isEmpty || !folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, folder.utf16.count <= 256,
               !(name + folder).unicodeScalars.contains(where: { $0.value < 0x20 || (0x7F...0x9F).contains($0.value) })
-        else { throw BackupFormatError.damagedNote("노트 정보가 올바르지 않아요.") }
+        else { throw BackupFormatError.damaged(.bak018) }
         self.name = name; self.kind = kind; self.folder = folder; self.pages = pages
     }
 }

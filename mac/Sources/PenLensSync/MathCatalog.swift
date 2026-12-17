@@ -47,7 +47,12 @@ public enum MathCatalog {
 
     private static let bundled: Catalog = {
         let url = Bundle.module.url(forResource: "catalog", withExtension: "json", subdirectory: "math")!
-        return try! parse(Data(contentsOf: url))
+        do {
+            return try parse(Data(contentsOf: url))
+        } catch {
+            ErrorLog.swallowed(error, "math.catalog")
+            return Catalog(version: 1, symbols: [], templates: [], formulas: [])
+        }
     }()
 
     public static func load() -> Catalog { bundled }

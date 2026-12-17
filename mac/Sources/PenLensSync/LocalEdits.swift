@@ -3,16 +3,16 @@ import Foundation
 
 enum NoteFiles {
     static let lock = NSRecursiveLock()
-    nonisolated(unsafe) private static var attachmentEdits: [URL: ClosedRange<Int64>] = [:]
-    static func attachmentChanged(in folder: URL, from: Int64, to: Int64) {
+    nonisolated(unsafe) private static var safeEdits: [URL: ClosedRange<Int64>] = [:]
+    static func editorSafeChange(in folder: URL, from: Int64, to: Int64) {
         lock.withLock {
-            let prior = attachmentEdits[folder]
-            attachmentEdits[folder] = (prior?.upperBound == from ? prior!.lowerBound : from)...to
+            let prior = safeEdits[folder]
+            safeEdits[folder] = (prior?.upperBound == from ? prior!.lowerBound : from)...to
         }
     }
-    static func changedOnlyAttachments(in folder: URL, from: Int64, to: Int64) -> Bool {
+    static func changedSafely(in folder: URL, from: Int64, to: Int64) -> Bool {
         lock.withLock {
-            guard let range = attachmentEdits[folder] else { return false }
+            guard let range = safeEdits[folder] else { return false }
             return range.contains(from) && range.upperBound == to
         }
     }
@@ -58,7 +58,7 @@ struct LocalEdits: Codable {
         guard let record = try? JSONDecoder().decode(Self.self, from: raw), record.version == 1,
               record.base.isLowerHex(count: 64), record.since > 0, record.generation > 0,
               record.remote == nil || record.remote!.isLowerHex(count: 64) else {
-            throw NoteEditError("로컬 편집 기록을 읽지 못했어요.")
+            throw NoteEditError(.edt019)
         }
         return record
     }
@@ -70,15 +70,17 @@ struct LocalEdits: Codable {
     }
 }
 
-public struct NoteEditError: Error, LocalizedError, CustomStringConvertible, Sendable {
-    public let description: String
+public struct NoteEditError: Error, LocalizedError, CustomStringConvertible, Sendable, CodedError {
+    public let errorCode: ErrorCode
+    public let errorArguments: [String]
+    public var description: String { ErrorText.text(errorCode, errorArguments) }
     public var errorDescription: String? { description }
-    init(_ description: String) { self.description = description }
+    init(_ errorCode: ErrorCode, _ arguments: String...) { self.errorCode = errorCode; errorArguments = arguments }
 }
 
 enum TabletJSON {
     static func quote(_ text: String) -> String {
-        String(decoding: try! JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed), as: UTF8.self)
+        String(decoding: (try? JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed)) ?? Data(#""""#.utf8), as: UTF8.self)
     }
 
     static func number(_ value: Float, compact: Bool = false) -> String {
@@ -132,14 +134,14 @@ struct NoteAttachments {
         if !FileManager.default.fileExists(atPath: url.path) { rows = []; return }
         guard let raw = try? Data(contentsOf: url),
               let values = try? JSONSerialization.jsonObject(with: raw) as? [[String: String]] else {
-            throw NoteEditError("첨부 목록을 읽지 못했어요.")
+            throw NoteEditError(.edt020)
         }
         var names = Set<Data>(), files = Set<String>()
         rows = try values.map { value in
             guard let name = value["name"], NoteLibrary.isAttachmentName(name),
                   let file = value["file"], let number = Int(file), number >= 0, String(number) == file,
                   names.insert(Data(name.utf8)).inserted, files.insert(file).inserted else {
-                throw NoteEditError("첨부 목록을 읽지 못했어요.")
+                throw NoteEditError(.edt020)
             }
             return (name, file)
         }
@@ -150,13 +152,13 @@ struct NoteAttachments {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let used = (try fm.contentsOfDirectory(atPath: folder.path)).compactMap(Int.init)
         let largest = max(used.max() ?? -1, rows.compactMap { Int($0.file) }.max() ?? -1)
-        guard largest < Int.max - changes.count else { throw NoteEditError("첨부 파일이 너무 많아요.") }
+        guard largest < Int.max - changes.count else { throw NoteEditError(.edt021) }
         var updated = rows, made: [URL] = [], obsolete: [URL] = []
         var published = false
         defer { if !published { for url in made { try? fm.removeItem(at: url) } } }
         for (index, change) in changes.enumerated() {
             let (name, source) = change
-            guard NoteLibrary.isAttachmentName(name) else { throw NoteEditError("첨부 이름을 확인해 주세요.") }
+            guard NoteLibrary.isAttachmentName(name) else { throw NoteEditError(.edt022) }
             if let old = updated.firstIndex(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
                 obsolete.append(folder.appending(path: updated.remove(at: old).file))
             }
@@ -168,7 +170,7 @@ struct NoteAttachments {
         try NoteFiles.atomic(JSONSerialization.data(withJSONObject: updated.map { ["name": $0.name, "file": $0.file] }, options: .sortedKeys),
                              to: directory.appending(path: "attach.json"))
         published = true
-        for url in obsolete { try? fm.removeItem(at: url) }
+        for url in obsolete { ErrorLog.attempt("edit.obsolete.remove") { try fm.removeItem(at: url) } }
     }
 
     func publish(_ changes: [(String, Data?)]) throws {
@@ -177,14 +179,14 @@ struct NoteAttachments {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let used = (try fm.contentsOfDirectory(atPath: folder.path)).compactMap(Int.init)
         let largest = max(used.max() ?? -1, rows.compactMap { Int($0.file) }.max() ?? -1)
-        guard largest < Int.max - changes.count else { throw NoteEditError("첨부 파일이 너무 많아요.") }
+        guard largest < Int.max - changes.count else { throw NoteEditError(.edt021) }
         var next = largest + 1
         var updated = rows
         var made: [URL] = [], obsolete: [URL] = []
         var published = false
         defer { if !published { for url in made { try? fm.removeItem(at: url) } } }
         for (name, data) in changes {
-            guard NoteLibrary.isAttachmentName(name) else { throw NoteEditError("첨부 이름을 확인해 주세요.") }
+            guard NoteLibrary.isAttachmentName(name) else { throw NoteEditError(.edt022) }
             if let index = updated.firstIndex(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
                 obsolete.append(folder.appending(path: updated.remove(at: index).file))
             }
@@ -201,6 +203,6 @@ struct NoteAttachments {
         try NoteFiles.atomic(JSONSerialization.data(withJSONObject: map, options: .sortedKeys),
                              to: directory.appending(path: "attach.json"))
         published = true
-        for url in obsolete { try? fm.removeItem(at: url) }
+        for url in obsolete { ErrorLog.attempt("edit.obsolete.remove") { try fm.removeItem(at: url) } }
     }
 }

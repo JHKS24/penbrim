@@ -168,14 +168,17 @@ extension NotePublisher {
     }
 }
 
-public struct LegacyOversized: Error, Equatable, CustomStringConvertible {
+public struct LegacyOversized: Error, Equatable, CustomStringConvertible, CodedError {
     public let names: [String]
-    public var description: String {
-        let list = names.prefix(3).map { "'\($0)'" }.joined(separator: ", ") + (names.count > 3 ? " 외 \(names.count - 3)개" : "")
-        return "\(list)은(는) 192MB가 넘어 지금 백업 방식으로는 올릴 수 없어요. 다른 노트는 올렸어요."
+    public var errorCode: ErrorCode { names.count > 3 ? .bak024 : .bak023 }
+    public var errorArguments: [String] {
+        let list = names.prefix(3).map { "'\($0)'" }.joined(separator: ", ")
+        return names.count > 3 ? [list, String(names.count - 3)] : [list]
     }
+    public var description: String { errorText() }
 }
 
-public struct SyncContention: Error, Equatable, CustomStringConvertible {
-    public var description: String { "다른 기기가 동기화하는 동안 기다렸다가 다시 올려요." }
+public struct SyncContention: Error, Equatable, CustomStringConvertible, CodedError {
+    public var errorCode: ErrorCode { .bak025 }
+    public var description: String { errorText() }
 }

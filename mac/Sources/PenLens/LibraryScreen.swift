@@ -10,14 +10,20 @@ enum Shelf {
     static let folders = "/"
     static let reserved: Set<String> = [all, recent, favorites, trash, folders]
     static let reservedNames = reserved
+    static let tagPrefix = "\u{1}tag:"
 
-    static func inFolders(_ shelf: String) -> Bool { shelf == folders || !reserved.contains(shelf) }
+    static func tag(_ name: String) -> String { tagPrefix + name }
 
-    static func here(_ shelf: String) -> String { reserved.contains(shelf) ? "" : shelf }
+    static func tagName(_ shelf: String) -> String? {
+        shelf.hasPrefix(tagPrefix) ? String(shelf.dropFirst(tagPrefix.count)) : nil
+    }
+
+    static func isFolder(_ shelf: String) -> Bool { !reserved.contains(shelf) && !shelf.hasPrefix(tagPrefix) }
+
+    static func here(_ shelf: String) -> String { isFolder(shelf) ? shelf : "" }
 
     static func up(_ shelf: String) -> String {
-        if reserved.contains(shelf) { return all }
-        return shelf.contains("/") ? FolderPath.parent(shelf) : folders
+        isFolder(shelf) && shelf.contains("/") ? FolderPath.parent(shelf) : all
     }
 }
 
@@ -42,6 +48,22 @@ enum LibrarySort: String, CaseIterable {
         case .title: uiText("library.sort_title")
         case .titleDesc: uiText("library.sort_title_desc")
         case .pages: uiText("library.sort_pages")
+        }
+    }
+    var short: String {
+        switch self {
+        case .recent: uiText("최근 수정순")
+        case .oldest: uiText("오래된 순")
+        case .title: uiText("이름순")
+        case .titleDesc: uiText("이름 역순")
+        case .pages: uiText("library.sort_pages")
+        }
+    }
+    var heading: String {
+        switch self {
+        case .recent: uiText("최근 수정한 노트")
+        case .oldest: uiText("오래전에 수정한 노트")
+        default: short
         }
     }
     var byDate: Bool { self == .recent || self == .oldest }
@@ -125,27 +147,42 @@ extension LocalNote {
 }
 
 enum LibraryQuery {
-    static func normalized(_ s: String) -> String { s.precomposedStringWithCanonicalMapping.lowercased() }
-
-    static func apply(_ notes: [LocalNote], shelf: String, query: String, favorites: Set<String>, pinTop: Bool,
+    static func apply(_ notes: [LocalNote], shelf: String, search: LibrarySearch, tags: [String: [String]],
+                      textHits: [String: Int], favorites: Set<String>, pinTop: Bool,
                       sort: LibrarySort) -> (notes: [LocalNote], pinned: Set<String>) {
-        let terms = normalized(query).split(whereSeparator: \.isWhitespace).map(String.init)
-        let here = Shelf.here(shelf)
-        let inFolders = Shelf.inFolders(shelf)
-        let searching = !terms.isEmpty
+        let picked = pool(notes, shelf: shelf, searching: !search.isEmpty, tags: tags, favorites: favorites, sort: sort).filter { note in
+            if search.isEmpty { return true }
+            let noteTags = tags[note.id] ?? []
+            if search.namesMatch(title: note.name, folder: note.folder, kind: note.kind == .pdf ? "PDF" : uiText("common.note"), tags: noteTags) { return true }
+            return textHits[note.id] != nil && search.tagsMatch(noteTags)
+        }
         let pinned: Set<String> = pinTop && shelf != Shelf.favorites ? favorites : []
+        return (sorted(picked, sort: sort, pinned: pinned), pinned)
+    }
+
+    static func pool(_ notes: [LocalNote], shelf: String, searching: Bool, tags: [String: [String]], favorites: Set<String>,
+                     sort: LibrarySort) -> [LocalNote] {
+        switch shelf {
+        case Shelf.all, Shelf.trash: return notes
+        case Shelf.recent: return Array(notes.sorted { $0.changed > $1.changed }.prefix(40))
+        case Shelf.favorites: return notes.filter { favorites.contains($0.id) }
+        case Shelf.folders: return notes.filter { $0.folder.isEmpty }
+        default:
+            if let tag = Shelf.tagName(shelf) {
+                let key = NoteTags.key(tag)
+                return notes.filter { (tags[$0.id] ?? []).contains { NoteTags.key($0) == key } }
+            }
+            return notes.filter { searching ? FolderPath.within($0.folder, shelf) : $0.folder == shelf }
+        }
+    }
+
+    static func sorted(_ notes: [LocalNote], sort: LibrarySort, pinned: Set<String>) -> [LocalNote] {
         let locale = InterfaceLanguage.shared.locale
         func titleOrder(_ a: LocalNote, _ b: LocalNote) -> ComparisonResult {
-            normalized(a.name).compare(normalized(b.name), options: [.caseInsensitive, .numeric, .widthInsensitive], locale: locale)
+            a.name.precomposedStringWithCanonicalMapping.compare(b.name.precomposedStringWithCanonicalMapping,
+                                                                options: [.caseInsensitive, .numeric, .widthInsensitive], locale: locale)
         }
-        let picked = notes.filter { note in
-            (!inFolders || (searching ? FolderPath.within(note.folder, here) : note.folder == here)) && (shelf != Shelf.favorites || favorites.contains(note.id)) && {
-                if !searching { return true }
-                let hay = normalized([note.name, note.folder, note.kind == .pdf ? "PDF" : uiText("common.note")].joined(separator: " "))
-                return terms.allSatisfy(hay.contains)
-            }()
-        }
-        let sorted = picked.sorted { a, b in
+        return notes.sorted { a, b in
             let pa = pinned.contains(a.id), pb = pinned.contains(b.id)
             if pa != pb { return pa }
             let order: ComparisonResult = switch sort {
@@ -157,16 +194,15 @@ enum LibraryQuery {
             }
             return order == .orderedSame ? a.id < b.id : order == .orderedAscending
         }
-        return (shelf == Shelf.recent ? Array(sorted.prefix(40)) : sorted, pinned)
     }
 
-    static func sections(_ notes: [LocalNote], pinned: Set<String>, byDate: Bool, now: Date = Date()) -> [(title: String?, notes: [LocalNote])] {
+    static func sections(_ notes: [LocalNote], pinned: Set<String>, byDate: Bool, heading: String?, now: Date = Date()) -> [(title: String?, notes: [LocalNote])] {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: now)
         let year = calendar.component(.year, from: now)
         func label(_ note: LocalNote) -> String? {
             if pinned.contains(note.id) { return uiText("library.favorites") }
-            guard byDate else { return nil }
+            guard byDate else { return heading }
             let date = note.changed
             if date >= today { return uiText("library.sec_today") }
             if date >= today.addingTimeInterval(-6 * 86_400) { return uiText("library.sec_week") }
@@ -193,6 +229,72 @@ enum LibraryQuery {
         return date.formatted(.dateTime.month().day().locale(locale))
     }
 
+    static func ago(_ date: Date, now: Date = Date()) -> String {
+        let seconds = now.timeIntervalSince(date)
+        if seconds < 60 { return uiText("방금") }
+        if seconds >= 7 * 86_400 { return timeLabel(date, now: now) }
+        return RelativeTime.formatter(locale: InterfaceLanguage.shared.locale, style: .full, numeric: true)
+            .localizedString(for: date, relativeTo: now)
+    }
+
+    static func detail(_ note: LocalNote, hit: Int?) -> String {
+        if let hit { return uiText("%@쪽에서 찾음", "\(hit + 1)") }
+        return ago(note.changed) + " / " + uiText("library.page_count", Int64(note.pages))
+    }
+}
+
+@MainActor @Observable
+final class LibraryTextSearch {
+    private(set) var hits: [String: Int] = [:]
+    private(set) var busy = false
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var run = 0
+    @ObservationIgnored private var asked: (LibrarySearch, [String])?
+
+    func update(_ search: LibrarySearch, notes: [LocalNote], library: NoteLibrary, force: Bool = false) {
+        let ids = notes.map(\.searchStamp)
+        if !force, let asked, asked.0 == search, asked.1 == ids { return }
+        if asked?.0 != search { hits = [:] }
+        asked = (search, ids)
+        task?.cancel()
+        run += 1
+        guard search.searchesText else { busy = false; hits = [:]; return }
+        busy = true
+        let mine = run
+        let owner = Owner(self)
+        task = Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            let found = await LibraryTextIndex.shared.search(search, in: notes, library: library) { partial in
+                Task { @MainActor in owner.take(partial, run: mine, done: false) }
+            }
+            if let found { owner.take(found, run: mine, done: true) }
+        }
+    }
+
+    private func take(_ found: [TextHit], run: Int, done: Bool) {
+        guard self.run == run else { return }
+        hits = Self.map(found)
+        if done { busy = false }
+    }
+
+    private final class Owner: @unchecked Sendable {
+        weak var search: LibraryTextSearch?
+        init(_ search: LibraryTextSearch) { self.search = search }
+        @MainActor func take(_ found: [TextHit], run: Int, done: Bool) { search?.take(found, run: run, done: done) }
+    }
+
+    func clear() {
+        task?.cancel()
+        run += 1
+        asked = nil
+        hits = [:]
+        busy = false
+    }
+
+    private static func map(_ hits: [TextHit]) -> [String: Int] {
+        Dictionary(hits.map { ($0.id, $0.position) }, uniquingKeysWith: { first, _ in first })
+    }
 }
 
 struct LibraryScreen: View {
@@ -203,34 +305,56 @@ struct LibraryScreen: View {
     @Environment(Favorites.self) private var favorites
     @Environment(\.titleInset) private var titleInset
     @Binding var shelf: String
-    let open: (LocalNote) -> Void
+    let open: (LocalNote, Int?) -> Void
+    var importer: PDFImporter? = nil
 
     @AppStorage("view") private var layoutRaw = LibraryLayout.large.rawValue
     @AppStorage("sort") private var sortRaw = LibrarySort.recent.rawValue
     @AppStorage("group-by-date") private var grouped = true
     @AppStorage("favorites-top") private var favoritesTop = false
     @AppStorage("library-rail") private var railShown = true
-    @State private var searching = false
     @State private var query = ""
-    @State private var scrolled = false
+    @State private var text = LibraryTextSearch()
     @State private var selection = LibrarySelection()
     @FocusState private var searchFocused: Bool
     @State private var frames: [String: CGRect] = [:]
     @State private var box: CGRect?
     @State private var boxBase: Set<String>?
     @State private var dropping = false
+    @State private var sortFrame: CGRect = .zero
+    @State private var shownMemo = Memo<ShownKey, Shown>()
 
-    private var flows: LibraryFlows { LibraryFlows(model: model, overlays: overlays, shelf: $shelf, open: open) }
+    private struct ShownKey: Equatable {
+        let notes: [LocalNote]
+        let shelf: String
+        let search: LibrarySearch
+        let tags: [String: [String]]
+        let hits: [String: Int]
+        let favorites: Set<String>
+        let pinTop: Bool
+        let sort: LibrarySort
+        let language: String
+    }
+
+    private struct Shown {
+        let notes: [LocalNote]
+        let pinned: Set<String>
+        let listCount: Int
+    }
+
+    private var flows: LibraryFlows {
+        LibraryFlows(model: model, overlays: overlays, shelf: $shelf, open: { open($0, nil) }, importer: importer)
+    }
     private var trash: Bool { shelf == Shelf.trash }
-
+    private var search: LibrarySearch { LibrarySearch(query) }
     private var layout: LibraryLayout { LibraryLayout(rawValue: layoutRaw) ?? .large }
     private var sort: LibrarySort { LibrarySort(rawValue: sortRaw) ?? .recent }
 
     var body: some View {
         HStack(spacing: 0) {
             if railShown {
-                Rail(shelf: $shelf, onPick: { searching = false; query = ""; selection.end() }, hide: { toggleRail() })
-                    .frame(width: 240)
+                LibrarySidebar(shelf: $shelf, onPick: { selection.end() }, openNote: { open($0, nil) })
+                    .frame(width: SidebarRow.sidebar)
                     .transition(.move(edge: .leading))
                 Rectangle().fill(Pal.border).frame(width: 1)
             }
@@ -239,15 +363,22 @@ struct LibraryScreen: View {
         .background(Pal.bg)
         .environment(\.libraryFlows, flows)
         .environment(selection)
-        .onChange(of: shelf) { selection.end() }
-        .onChange(of: selection.on) { _, on in overlays.noticeLift = on ? 92 : 0 }
-        .onDisappear { overlays.noticeLift = 0 }
+        .onChange(of: shelf) { selection.end(); refreshText() }
+        .onChange(of: query) { refreshText() }
+        .onChange(of: model.notes) { refreshText() }
+        .onChange(of: model.trashed) { refreshText() }
+        .onChange(of: model.noteTags) { refreshText() }
+        .onDisappear { overlays.noticeLift = 0; text.clear() }
         .onAppear { backRouter?.set("library") { stepBack() } }
         .onDisappear { backRouter?.remove("library") }
         .background {
             Group {
                 Button("") { stepBack() }.keyboardShortcut("[")
                 Button("") { toggleRail() }.keyboardShortcut("s", modifiers: [.control, .command])
+                Button("") { searchFocused = true }.keyboardShortcut("f")
+                Button("") { selectAll() }.keyboardShortcut("a").disabled(searchFocused || overlays.dialog != nil)
+                Button("") { deletePicked() }.keyboardShortcut(.delete, modifiers: [])
+                    .disabled(searchFocused || overlays.dialog != nil || !selection.on || selection.ids.isEmpty)
             }
             .opacity(0).allowsHitTesting(false)
         }
@@ -259,15 +390,43 @@ struct LibraryScreen: View {
     @discardableResult
     private func stepBack() -> Bool {
         if selection.on { selection.end(); return true }
-        if searching { closeSearch(); return true }
+        if !query.isEmpty || searchFocused { clearSearch(); return true }
         guard shelf != Shelf.all else { return false }
         shelf = Shelf.up(shelf)
         return true
     }
 
+    private func clearSearch() {
+        query = ""
+        searchFocused = false
+    }
+
+    private func refreshText() {
+        let source = trash ? model.trashed : model.notes
+        let notes = LibraryQuery.sorted(LibraryQuery.pool(source, shelf: shelf, searching: true, tags: model.noteTags,
+                                                          favorites: favorites.ids, sort: sort), sort: sort, pinned: [])
+        text.update(search, notes: notes, library: model.library)
+    }
+
     private var visible: (notes: [LocalNote], pinned: Set<String>) {
-        if trash { return LibraryQuery.apply(model.trashed, shelf: shelf, query: query, favorites: [], pinTop: false, sort: .recent) }
-        return LibraryQuery.apply(model.notes, shelf: shelf, query: query, favorites: favorites.ids, pinTop: favoritesTop, sort: sort)
+        let shown = memoShown
+        return (shown.notes, shown.pinned)
+    }
+
+    private var memoShown: Shown {
+        let key = trash
+            ? ShownKey(notes: model.trashed, shelf: shelf, search: search, tags: model.noteTags, hits: text.hits,
+                       favorites: [], pinTop: false, sort: .recent, language: InterfaceLanguage.shared.locale.identifier)
+            : ShownKey(notes: model.notes, shelf: shelf, search: search, tags: model.noteTags, hits: text.hits,
+                       favorites: favorites.ids, pinTop: favoritesTop, sort: sort, language: InterfaceLanguage.shared.locale.identifier)
+        let trash = self.trash
+        return shownMemo.value(key) {
+            let found = LibraryQuery.apply(key.notes, shelf: key.shelf, search: key.search, tags: key.tags, textHits: key.hits,
+                                           favorites: key.favorites, pinTop: key.pinTop, sort: key.sort)
+            let count = trash ? key.notes.count
+                : LibraryQuery.pool(key.notes, shelf: key.shelf, searching: false, tags: key.tags, favorites: key.favorites, sort: key.sort).count
+            return Shown(notes: found.notes, pinned: found.pinned, listCount: count)
+        }
     }
 
     private func press(_ note: LocalNote) {
@@ -279,7 +438,21 @@ struct LibraryScreen: View {
         }
         if selection.on { selection.toggle(note.id); return }
         if trash { selection.start(note.id); return }
-        open(note)
+        open(note, search.isEmpty ? nil : text.hits[note.id])
+    }
+
+    private func selectAll() {
+        let ids = visible.notes.map(\.id)
+        guard !ids.isEmpty else { return }
+        selection.set(Set(ids))
+    }
+
+    private func deletePicked() {
+        let pool = trash ? model.trashed : model.notes
+        let picked = pool.filter { selection.ids.contains($0.id) }
+        guard !picked.isEmpty else { return }
+        let end = { selection.end() }
+        if trash { flows.purge(picked, done: end) } else { flows.trash(picked, done: end) }
     }
 
     private static var keys: NSEvent.ModifierFlags {
@@ -306,47 +479,45 @@ struct LibraryScreen: View {
     }
 
     private var title: String {
+        if let tag = Shelf.tagName(shelf) { return "#" + tag }
         switch shelf {
-        case Shelf.all: uiText("library.all")
-        case Shelf.folders: uiText("library.folder_heading")
-        case Shelf.recent: uiText("library.recent")
-        case Shelf.favorites: uiText("library.favorites")
-        case Shelf.trash: uiText("library.trash")
-        default: FolderPath.name(shelf)
+        case Shelf.all: return uiText("library.all")
+        case Shelf.folders: return uiText("폴더 없는 노트")
+        case Shelf.recent: return uiText("library.recent")
+        case Shelf.favorites: return uiText("library.favorites")
+        case Shelf.trash: return uiText("library.trash")
+        default: return FolderPath.name(shelf)
         }
     }
 
-    private var tiles: [String] {
-        guard Shelf.inFolders(shelf), query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        return FolderPath.children(Shelf.here(shelf), in: model.folders)
-    }
-
-    private func subtitle(_ count: Int) -> String {
-        if trash && query.trimmingCharacters(in: .whitespaces).isEmpty { return count == 0 ? uiText("library.trash_empty") : uiText("library.notes", Int64(count)) }
-        let counts: String
-        if !query.trimmingCharacters(in: .whitespaces).isEmpty { counts = uiText("library.results", Int64(count)) }
-        else if !tiles.isEmpty { counts = uiText("library.folders_notes", Int64(tiles.count), Int64(count)) }
-        else { counts = uiText("library.notes", Int64(count)) }
-        let parent = Shelf.reserved.contains(shelf) ? "" : FolderPath.parent(shelf)
-        return parent.isEmpty ? counts : uiText("library.2_in_1", "\(FolderPath.label(parent))", "\(counts)")
+    private var subfolders: [String] {
+        guard Shelf.isFolder(shelf), search.isEmpty else { return [] }
+        return FolderPath.children(shelf, in: model.folders)
     }
 
     private var main: some View {
-        let shown = visible
+        let memo = memoShown
+        let shown = (notes: memo.notes, pinned: memo.pinned)
+        let listCount = memo.listCount
         return VStack(spacing: 0) {
-            bar.frame(height: 60).padding(.leading, 20).padding(.trailing, 14).padding(.top, titleInset)
-            Rectangle().fill(Pal.border).frame(height: 1)
-                .opacity(scrolled || searching ? 1 : 0)
-                .animation(Motion.easeOut, value: scrolled || searching)
+            Group {
+                if selection.on {
+                    SelectionHeader(notes: shown.notes, trash: trash)
+                } else {
+                    header(count: listCount, any: !shown.notes.isEmpty)
+                }
+            }
+            .frame(height: 66)
+            .padding(.top, titleInset)
+            .background(selection.on ? Pal.active : Pal.bg)
             GeometryReader { geometry in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        titleRow(count: shown.notes.count)
-                        content(shown, width: geometry.size.width - 56)
+                        content(shown, width: geometry.size.width - 44, height: geometry.size.height)
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 132)
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 40)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .topLeading)
                     .coordinateSpace(name: "notes")
                     .onPreferenceChange(NoteFrames.self) { frames = $0 }
@@ -364,7 +535,6 @@ struct LibraryScreen: View {
                         }
                     }
                 }
-                .coordinateSpace(name: "library")
                 .scrollIndicators(.automatic)
                 .dropDestination(for: URL.self) { urls, _ in
                     let files = urls.filter(\.isFileURL)
@@ -382,381 +552,304 @@ struct LibraryScreen: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) {
-            if selection.on {
-                SelectionBar(notes: shown.notes, trash: trash)
-                    .padding(.bottom, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if !trash && !selection.on {
-                Button { flows.newNote() } label: {
-                    Icon(name: "ic_plus", size: 28, tint: .white)
-                        .frame(width: 64, height: 64)
-                        .background(Circle().fill(Pal.accent))
-                        .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(PressStyle(radius: 32))
-                .keyboardShortcut("n")
-                .help(uiText("library.new_note_n") + "\n" + uiText("오른쪽 클릭이나 ⇧⌘N으로 용지와 넘기는 방향을 골라 만들어요."))
-                .accessibilityLabel(uiText("library.new_note"))
-                .accessibilityAction(named: uiText("새 노트 스타일")) { flows.newNoteStyled() }
-                .contextMenu {
-                    Button(uiText("library.new_note")) { flows.newNote() }
-                    Button(uiText("새 노트 스타일")) { flows.newNoteStyled() }
-                }
-                .background {
-                    Button("") { flows.newNoteStyled() }.keyboardShortcut("n", modifiers: [.command, .shift]).hidden()
-                }
-                .padding(.trailing, 28).padding(.bottom, 28)
-            }
-        }
         .animation(.easeOut(duration: 0.18), value: selection.on)
     }
 
-    @ViewBuilder private var bar: some View {
-        if searching {
-            HStack(spacing: 4) {
-                IconButton(icon: "ic_arrow_left", help: uiText("library.close_search"), box: 48) { closeSearch() }
-                TextField("", text: $query, prompt: Text(uiText("library.search_ph")).foregroundStyle(Pal.quiet))
-                    .textFieldStyle(.plain)
-                    .font(.pen(16))
-                    .foregroundStyle(Pal.ink)
-                    .focused($searchFocused)
-                    .padding(.horizontal, 16)
-                    .frame(height: 44)
-                    .background(RoundedRectangle(cornerRadius: 22).fill(Pal.neutral))
-                    .padding(.trailing, 10)
-                    .onExitCommand { closeSearch() }
-            }
-            .onAppear { searchFocused = true }
-        } else {
-            HStack(spacing: 0) {
-                if !railShown {
-                    IconButton(icon: "ic_panel_left", help: uiText("library.show_sidebar_s"), box: 48) { toggleRail() }
-                        .padding(.leading, -12).padding(.trailing, 4)
-                }
-                if !Shelf.reserved.contains(shelf) {
+    private func header(count: Int, any: Bool) -> some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            HStack(spacing: 8) {
+                IconButton(icon: "ic_panel_left", help: uiText(railShown ? "library.hide_sidebar_s" : "library.show_sidebar_s"), box: 36, size: 20) { toggleRail() }
+                if Shelf.isFolder(shelf) {
                     let up = Shelf.up(shelf)
-                    IconButton(icon: "ic_arrow_left", help: up == Shelf.folders ? uiText("library.back_to_folders_esc") : uiText("library.back_to_esc", "\(FolderPath.name(up))"), box: 48) {
+                    IconButton(icon: "ic_arrow_left", help: up == Shelf.all ? uiText("%@(으)로 (Esc)", uiText("library.all")) : uiText("library.back_to_esc", "\(FolderPath.name(up))"), box: 36, size: 20) {
                         shelf = up
                     }
-                    .padding(.leading, -12)
                 }
-                Text(title).font(.pen(19, true)).foregroundStyle(Pal.ink).lineLimit(1)
-                    .opacity(scrolled ? 1 : 0)
-                    .animation(Motion.easeOut, value: scrolled)
-                    .padding(.leading, 8)
+                VStack(alignment: .leading, spacing: 0) {
+                    if Shelf.isFolder(shelf) {
+                        let parent = FolderPath.parent(shelf)
+                        Text(parent.isEmpty ? uiText("library.folder_heading") : FolderPath.label(parent))
+                            .font(.system(size: 11)).foregroundStyle(Pal.muted).lineLimit(1).truncationMode(.head)
+                    }
+                    HStack(spacing: 8) {
+                        Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.middle)
+                            .layoutPriority(1)
+                        Text("\(count)").font(.system(size: 11, weight: .bold)).foregroundStyle(Pal.muted)
+                            .padding(.horizontal, 6).frame(minWidth: 26, minHeight: 18)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(Pal.neutral))
+                            .accessibilityLabel(uiText("library.notes", Int64(count)))
+                    }
+                }
+                .padding(.leading, 4)
                 Spacer(minLength: 8)
+                searchField(width: min(220, max(140, width * 0.2)))
                 if trash {
-                    if !model.trashed.isEmpty { PenButton(label: uiText("library.empty"), size: 15, height: 44) { flows.emptyTrash() } }
+                    sortButton(compact: width < 760, viewOnly: true)
+                    if !model.trashed.isEmpty {
+                        BarButton(label: uiText("library.empty"), icon: "ic_trash_2", kind: .danger, help: uiText("library.empty_trash.library")) { flows.emptyTrash() }
+                    }
                 } else {
-                    PenButton(label: uiText("library.import_pdf"), icon: "ic_file_input", size: 15, height: 44) { flows.importPDFs() }.padding(.trailing, 2)
+                    sortButton(compact: width < 760, viewOnly: false)
+                    BarButton(label: uiText("library.import"), icon: "ic_file_input", compact: width < 760,
+                              help: uiText("library.import_pdf") + "\n" + uiText("PDF 파일이나 폴더를 고르세요. 폴더를 고르면 그 안의 PDF를 모두 가져와요.")) { flows.importPDFs() }
+                    newNoteButton(compact: width < 680)
                 }
-                if !trash { MenuButton(icon: "ic_sort", help: uiText("library.sort"), box: 48) { frame in sortMenu(frame) } }
-                MenuButton(icon: "ic_layout_grid", help: uiText("library.view"), box: 48) { frame in layoutMenu(frame) }
-                IconButton(icon: "ic_search", help: uiText("search.ph"), box: 48) { searching = true }
-                MenuButton(icon: "ic_ellipsis_vertical", help: uiText("library.sel_more"), box: 48) { frame in moreMenu(frame) }
+                IconButton(icon: "ic_square_check", help: uiText("고르기 (⌘A로 모두)"), box: 36, size: 20) { selection.start() }
+                    .disabled(!any)
+            }
+            .padding(.horizontal, 20)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func searchField(width: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            Icon(name: "ic_search", size: 16, tint: Pal.quiet)
+            TextField("", text: $query, prompt: Text(uiText("제목, 태그, 글 찾기")).foregroundStyle(Pal.quiet))
+                .textFieldStyle(.plain)
+                .font(.pen(13))
+                .foregroundStyle(Pal.ink)
+                .focused($searchFocused)
+                .onExitCommand { clearSearch() }
+            if !query.isEmpty {
+                Button { clearSearch() } label: {
+                    Icon(name: "ic_x", size: 14, tint: Pal.quiet).frame(width: 20, height: 20).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(uiText("검색 지우기 (Esc)"))
+                .accessibilityLabel(uiText("검색 지우기"))
             }
         }
+        .padding(.leading, 10).padding(.trailing, 8)
+        .frame(width: width, height: 36)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Pal.neutral))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(searchFocused ? Pal.accent : .clear, lineWidth: 1))
+        .help(uiText("제목, 폴더, 태그(#시험), 노트 안의 글을 찾아요. (⌘F)"))
     }
 
-    private func closeSearch() {
-        searching = false
-        query = ""
-    }
-
-    private func moreMenu(_ frame: CGRect) -> MenuSpec {
-        let here = Shelf.inFolders(shelf) ? Shelf.here(shelf) : ""
-        var groups: [[MenuEntry]] = [
-            [MenuEntry(label: uiText("pm.select"), icon: "ic_square_check", enabled: !visible.notes.isEmpty) { selection.start() },
-             MenuEntry(label: uiText("library.view"), icon: "ic_layout_grid", more: true) { overlays.show(layoutMenu(frame)) },
-             MenuEntry(label: uiText("library.sort"), icon: "ic_sort", enabled: !trash, more: true) { overlays.show(sortMenu(frame)) }],
-        ]
-        if trash {
-            groups.append([MenuEntry(label: uiText("library.empty_trash.library"), icon: "ic_trash_2", enabled: !model.trashed.isEmpty, danger: true) { flows.emptyTrash() }])
-        } else {
-            groups.append([MenuEntry(label: uiText("library.ai_chats"), icon: "ic_history") {
-                ConversationSheet.show(space: nil, ai: ai, overlays: overlays, openNote: open)
-            }])
-            groups.append([MenuEntry(label: here.isEmpty ? uiText("library.add_folder") : uiText("library.add_a_folder_here"), icon: "ic_folder_plus") { flows.addFolder(in: here) },
-                           MenuEntry(label: uiText("library.manage_folders"), icon: "ic_folder", enabled: !model.folderTree.isEmpty) { manageFolders() }])
+    private func sortButton(compact: Bool, viewOnly: Bool) -> some View {
+        BarButton(label: viewOnly ? uiText("library.view") : sort.short, icon: viewOnly ? "ic_layout_grid" : "ic_sort", compact: compact, chevron: true,
+                  help: viewOnly ? uiText("library.view") : uiText("정렬과 보기")) {
+            overlays.show(sortMenu(sortFrame, viewOnly: viewOnly))
         }
-        groups.append([MenuEntry(label: uiText("library.refresh"), icon: "ic_refresh_cw", enabled: !model.syncing) { Task { await model.refresh() } }])
-        return MenuSpec(anchor: frame, groups: groups, width: 268)
+        .anchor($sortFrame)
     }
 
-    private func manageFolders() {
-        let folders = model.folderTree
-        let flows = self.flows, overlays = self.overlays
-        overlays.show(DialogSpec(title: uiText("library.manage_folders"), content: AnyView(ItemRows(items: folders.map(FolderPath.label)) { index in
-            let name = folders[index]
-            overlays.show(DialogSpec(title: FolderPath.label(name), content: AnyView(ItemRows(items: [uiText("library.add_a_folder_here"), uiText("c.rename"), uiText("library.delete_folder.library")]) { pick in
-                overlays.dialog = nil
-                switch pick {
-                case 0: flows.addFolder(in: name)
-                case 1: flows.renameFolder(name)
-                default: flows.removeFolder(name)
-                }
-            }), buttons: [DialogButton(label: uiText("range.close")) {}]))
-        }), buttons: [DialogButton(label: uiText("range.close")) {}]))
+    private func newNoteButton(compact: Bool) -> some View {
+        BarButton(label: uiText("library.new_note"), icon: "ic_plus", kind: .primary, compact: compact,
+                  help: uiText("library.new_note_n") + "\n" + uiText("오른쪽 클릭이나 ⇧⌘N으로 용지와 넘기는 방향을 골라 만들어요.")) { flows.newNote() }
+            .keyboardShortcut("n")
+            .accessibilityAction(named: uiText("새 노트 스타일")) { flows.newNoteStyled() }
+            .contextMenu {
+                Button(uiText("library.new_note")) { flows.newNote() }
+                Button(uiText("새 노트 스타일")) { flows.newNoteStyled() }
+            }
+            .background {
+                Button("") { flows.newNoteStyled() }.keyboardShortcut("n", modifiers: [.command, .shift]).hidden()
+            }
     }
 
-    private func layoutMenu(_ frame: CGRect) -> MenuSpec {
-        MenuSpec(anchor: frame, groups: [LibraryLayout.allCases.map { option in
+    private func sortMenu(_ frame: CGRect, viewOnly: Bool) -> MenuSpec {
+        let views = LibraryLayout.allCases.map { option in
             MenuEntry(label: option.title, chosen: option == layout) { layoutRaw = option.rawValue }
-        }], width: 220)
-    }
-
-    private func sortMenu(_ frame: CGRect) -> MenuSpec {
-        MenuSpec(anchor: frame, groups: [
+        }
+        if viewOnly { return MenuSpec(anchor: frame, groups: [views], width: 240) }
+        return MenuSpec(anchor: frame, groups: [
             LibrarySort.allCases.map { option in MenuEntry(label: option.title, chosen: option == sort) { sortRaw = option.rawValue } },
+            views,
             [MenuEntry(label: uiText("library.group_by_date"), enabled: sort.byDate, checked: grouped) { grouped.toggle() },
              MenuEntry(label: uiText("library.fav_top"), checked: favoritesTop) { favoritesTop.toggle() }],
         ], width: 268)
     }
 
-    private func titleRow(count: Int) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.pen(30, true)).foregroundStyle(Pal.ink).lineLimit(1)
-            Text(subtitle(count)).font(.pen(14)).foregroundStyle(Pal.muted)
-        }
-        .padding(.horizontal, 2)
-        .padding(.top, 2)
-        .padding(.bottom, 8)
-        .frame(height: 92, alignment: .leading)
-        .background(GeometryReader { g in
-            Color.clear
-                .onChange(of: g.frame(in: .named("library")).maxY) { _, maxY in
-                    let next = maxY < 46
-                    if next != scrolled { scrolled = next }
-                }
-        })
-    }
-
     @ViewBuilder
-    private func content(_ shown: (notes: [LocalNote], pinned: Set<String>), width: CGFloat) -> some View {
-        let folders = tiles
-        let showFolders = !folders.isEmpty
-        if showFolders { FolderTiles(folders: folders, counts: folderCounts, width: width) { shelf = $0 } }
-        if shown.notes.isEmpty && !showFolders {
-            Text(emptyText)
-                .font(.pen(15)).foregroundStyle(Pal.muted).multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 56).padding(.bottom, 24).padding(.horizontal, 12)
-        } else {
-            let sections = LibraryQuery.sections(shown.notes, pinned: shown.pinned, byDate: grouped && sort.byDate)
-            let keyed = sections.enumerated().map { (key: "section:" + $0.element.notes[0].id, index: $0.offset, section: $0.element) }
+    private func content(_ shown: (notes: [LocalNote], pinned: Set<String>), width: CGFloat, height: CGFloat) -> some View {
+        let folders = subfolders
+        if !search.isEmpty {
+            resultRow(count: shown.notes.count)
+        }
+        if !folders.isEmpty {
+            FolderRows(folders: folders, counts: FolderPath.counts(model.notes.map(\.folder)), width: width) { shelf = $0 }
+                .padding(.top, 16)
+        }
+        if shown.notes.isEmpty && folders.isEmpty {
+            empty.frame(maxWidth: .infinity).frame(minHeight: max(0, height - (search.isEmpty ? 80 : 140)))
+        } else if !shown.notes.isEmpty {
+            let heading: String? = search.isEmpty ? (folders.isEmpty ? sort.heading : uiText("common.note")) : nil
+            let sections = search.isEmpty
+                ? LibraryQuery.sections(shown.notes, pinned: shown.pinned, byDate: grouped && sort.byDate && !trash, heading: trash ? nil : heading)
+                : [(title: nil, notes: shown.notes)]
+            let tags = model.noteTags
+            let keyed = sections.enumerated().map { (key: "section:" + $0.element.notes[0].id, section: $0.element) }
             ForEach(keyed, id: \.key) { item in
-                let index = item.index, section = item.section
-                if let heading = section.title ?? (index == 0 && showFolders ? uiText("common.note") : nil) {
-                    Text(heading).font(.pen(17, true)).foregroundStyle(Pal.ink)
-                        .padding(.horizontal, 2).padding(.top, 22).padding(.bottom, 12)
+                let section = item.section
+                if let heading = section.title {
+                    Text(heading).font(.system(size: 13, weight: .medium)).foregroundStyle(Pal.muted)
+                        .padding(.top, 16).padding(.bottom, 16)
+                        .accessibilityAddTraits(.isHeader)
+                } else {
+                    Color.clear.frame(height: 16)
                 }
+                let hits = search.isEmpty ? [:] : text.hits
                 switch layout {
-                case .large, .small: NoteGrid(notes: section.notes, small: layout == .small, width: width, trash: trash, open: press)
+                case .large, .small:
+                    NoteGrid(notes: section.notes, small: layout == .small, width: width, trash: trash, tags: tags, hits: hits, open: press)
                 case .list, .simple:
                     ForEach(section.notes, id: \.id) { note in
-                        NoteItemRow(note: note, simple: layout == .simple, trash: trash,
-                                    showFolder: !Shelf.inFolders(shelf) || !query.trimmingCharacters(in: .whitespaces).isEmpty) { press(note) }
+                        NoteItemRow(note: note, simple: layout == .simple, trash: trash, tags: tags[note.id] ?? [], hit: hits[note.id],
+                                    showFolder: !Shelf.isFolder(shelf) || !search.isEmpty) { press(note) }
                     }
                 }
             }
         }
     }
 
-    private var emptyText: String {
-        if !query.isEmpty { return uiText("library.empty_search") }
-        if trash { return uiText("library.trash_is_empty") }
-        if shelf == Shelf.favorites { return uiText("library.no_favorite_notes_nright_click_a_note_and_choose") }
-        if !Shelf.reserved.contains(shelf) { return uiText("library.no_notes_in_this_folder_nuse_the_button_at") }
-        return uiText("library.no_notes_yet_nuse_the_button_at_the_bottom")
+    private func resultRow(count: Int) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(uiText("“%@” 검색 결과", query.trimmingCharacters(in: .whitespaces)))
+                    .font(.system(size: 14, weight: .medium)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.middle)
+                Text(uiText("%@개", "\(count)")).font(.system(size: 13, weight: .medium)).foregroundStyle(Pal.quiet)
+                if text.busy {
+                    ProgressView().controlSize(.mini)
+                    Text(uiText("글에서 찾는 중")).font(.system(size: 12)).foregroundStyle(Pal.quiet)
+                }
+            }
+            Rectangle().fill(Pal.border).frame(height: 1)
+        }
+        .padding(.top, 15)
+        .accessibilityElement(children: .combine)
     }
 
-    private var folderCounts: [String: Int] { FolderPath.counts(model.notes.map(\.folder)) }
+    @ViewBuilder private var empty: some View {
+        if !search.isEmpty {
+            if !text.busy {
+                EmptyState(icon: "ic_search", title: uiText("검색 결과가 없어요"),
+                           message: uiText("다른 검색어를 입력하거나 검색어를 지워\n모든 노트를 다시 확인하세요.")) {
+                    ActionButton(label: uiText("검색 지우기"), icon: "ic_x") { clearSearch() }
+                }
+            }
+        } else if trash {
+            EmptyState(icon: "ic_trash_2", title: uiText("휴지통이 비었어요"), message: uiText("지운 노트는 여기에 모였다가 복원하거나 영구 삭제할 수 있어요."))
+        } else if shelf == Shelf.favorites {
+            EmptyState(icon: "ic_star", title: uiText("즐겨찾기한 노트가 없어요"), message: uiText("노트를 오른쪽 클릭해 즐겨찾기를 누르세요."))
+        } else if Shelf.isFolder(shelf) {
+            EmptyState(icon: "ic_folder", title: uiText("이 폴더에 노트가 없어요"), message: uiText("새 노트를 만들거나 PDF를 가져오면 이 폴더에 들어가요.")) {
+                ActionButton(label: uiText("library.new_note"), icon: "ic_plus", kind: .primary) { flows.newNote() }
+                ActionButton(label: uiText("library.import")) { flows.importPDFs() }
+            }
+        } else if shelf == Shelf.folders {
+            EmptyState(icon: "ic_files", title: uiText("폴더 없는 노트가 없어요"), message: uiText("모든 노트가 폴더에 들어 있어요."))
+        } else if let tag = Shelf.tagName(shelf) {
+            EmptyState(icon: "ic_notebook_text", title: uiText("#%@ 태그가 붙은 노트가 없어요", tag), message: uiText("노트를 오른쪽 클릭해 태그를 붙이세요."))
+        } else {
+            EmptyState(icon: "ic_notebook_pen", title: uiText("아직 노트가 없어요"), message: uiText("첫 노트를 만들거나 PDF를 가져와 시작하세요.")) {
+                ActionButton(label: uiText("library.new_note"), icon: "ic_plus", kind: .primary) { flows.newNote() }
+                ActionButton(label: uiText("library.import")) { flows.importPDFs() }
+            }
+        }
+    }
 }
 
-struct Rail: View {
-    @Environment(AppModel.self) private var model
+struct BarButton: View {
+    enum Kind { case normal, primary, danger, dangerFill }
+    let label: String
+    var icon: String? = nil
+    var kind: Kind = .normal
+    var compact = false
+    var chevron = false
+    var help: String? = nil
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+
+    private var colors: (fg: Color, bg: Color) {
+        switch kind {
+        case .normal: (Pal.ink, Pal.neutral)
+        case .primary: (.white, Pal.action)
+        case .danger: (Pal.danger, Pal.dangerBg)
+        case .dangerFill: (.white, Pal.dangerFill)
+        }
+    }
+
+    var body: some View {
+        let (fg, bg) = colors
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if let icon { Icon(name: icon, size: 18, tint: fg) }
+                if !compact || icon == nil {
+                    Text(label).font(.system(size: 12, weight: .semibold)).foregroundStyle(fg).lineLimit(1).fixedSize()
+                }
+                if chevron && !compact { Icon(name: "ic_chevron_down", size: 16, tint: Pal.muted) }
+            }
+            .padding(.horizontal, compact ? 6 : 11)
+            .frame(minWidth: compact ? 30 : nil, minHeight: 30, maxHeight: 30)
+            .background(RoundedRectangle(cornerRadius: 8).fill(bg))
+            .overlay(RoundedRectangle(cornerRadius: 8).fill(hovering && enabled ? Pal.hover : .clear))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(PressStyle(radius: 8, gives: true))
+        .opacity(enabled ? 1 : 0.4)
+        .onHover { hovering = $0 }
+        .help(help ?? label)
+        .accessibilityLabel(label)
+        .accessibilityHint(help ?? "")
+    }
+}
+
+struct SelectionHeader: View {
+    let notes: [LocalNote]
+    let trash: Bool
+    @Environment(LibrarySelection.self) private var selection
     @Environment(Favorites.self) private var favorites
     @Environment(\.libraryFlows) private var flows
-    @Environment(\.openSettings) private var openSettings
-    @Environment(\.titleInset) private var titleInset
-    @Binding var shelf: String
-    let onPick: () -> Void
-    let hide: () -> Void
-    @State private var open = Set(UserDefaults.standard.stringArray(forKey: "library-folders-open") ?? [])
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Icon(name: "penlens", size: 32, tint: nil).padding(.leading, 6)
-                Text(verbatim: "Penbrim").font(.pen(19, true)).foregroundStyle(Pal.ink).lineLimit(1).padding(.leading, 10)
-                Spacer(minLength: 0)
-                IconButton(icon: "ic_panel_left", help: uiText("library.hide_sidebar_s")) { hide() }
-                IconButton(icon: "ic_settings", help: uiText("set.title")) { openSettings() }
-            }
-            .frame(height: 48)
-            .padding(.bottom, 12)
-            ScrollView {
-                VStack(spacing: 2) {
-                    entry(Shelf.all, icon: "ic_library_big", title: uiText("library.all"), count: model.notes.count)
-                    entry(Shelf.folders, icon: "ic_folder", title: uiText("library.folder_heading"), count: nil).dropNotes(into: "")
-                    entry(Shelf.recent, icon: "ic_history", title: uiText("library.recent"), count: nil)
-                    entry(Shelf.favorites, icon: "ic_star", title: uiText("library.favorites"), count: model.notes.filter { favorites.contains($0.id) }.count)
-                    entry(Shelf.trash, icon: "ic_trash_2", title: uiText("library.trash"), count: model.trashed.count)
-                    Rectangle().fill(Pal.border).frame(height: 1).padding(.horizontal, 6).padding(.vertical, 10)
-                    HStack(spacing: 0) {
-                        Text(uiText("library.folder_heading")).font(.pen(13, true)).foregroundStyle(Pal.muted).padding(.leading, 12)
-                        Spacer()
-                        IconButton(icon: "ic_folder_plus", help: uiText("library.add_folder"), box: 40, size: 20) { flows?.addFolder(in: "") }
-                    }
-                    .frame(height: 40)
-                    let counts = FolderPath.counts(model.notes.map(\.folder))
-                    let tree = model.folderTree
-                    let parents = Set(tree.map(FolderPath.parent).filter { !$0.isEmpty })
-                    ForEach(tree.filter(shown), id: \.self) { folder in
-                        entry(folder, icon: "ic_folder", title: FolderPath.name(folder), count: counts[folder] ?? 0,
-                              tint: Color(argb: Pal.folders[0]), indent: min(FolderPath.depth(folder), 4),
-                              cloud: model.driveMarks.folders.contains(folder),
-                              fold: parents.isEmpty ? nil : .some(parents.contains(folder) ? open.contains(folder) : nil))
-                            .contextMenu { FolderMenu(path: folder) }
-                            .dropNotes(into: folder)
-                    }
-                    if model.folderTree.isEmpty {
-                        Text(uiText("library.add_folders_to_organize_your_notes")).font(.pen(12)).foregroundStyle(Pal.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.leading, 12).padding(.top, 2).padding(.bottom, 6)
-                    }
-                }
-            }
-            .scrollIndicators(.automatic)
-            SyncButton().padding(.top, 8)
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 16 + titleInset)
-        .padding(.bottom, 12)
-        .background(Pal.rail)
-        .onAppear { reveal(shelf) }
-        .onChange(of: shelf) { _, now in reveal(now) }
-    }
-
-    private func shown(_ folder: String) -> Bool {
-        var above = FolderPath.parent(folder)
-        while !above.isEmpty {
-            if !open.contains(above) { return false }
-            above = FolderPath.parent(above)
-        }
-        return true
-    }
-
-    private func reveal(_ folder: String) {
-        guard !Shelf.reserved.contains(folder) else { return }
-        var above = FolderPath.parent(folder), more = open
-        while !above.isEmpty { more.insert(above); above = FolderPath.parent(above) }
-        if more != open { open = more; save() }
-    }
-
-    private func toggle(_ folder: String) {
-        let opening = !open.contains(folder)
-        var next = open
-        let inside = NSEvent.modifierFlags.contains(.option) ? model.folderTree.filter { $0.hasPrefix(folder + "/") } : []
-        for f in [folder] + inside { if opening { next.insert(f) } else { next.remove(f) } }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { open = next }
-        save()
-    }
-
-    private func save() {
-        let tree = Set(model.folderTree)
-        UserDefaults.standard.set(open.filter(tree.contains).sorted(), forKey: "library-folders-open")
-    }
-
-    private func entry(_ label: String, icon: String, title: String, count: Int?, tint: Color? = nil, indent: Int = 0,
-                       cloud: Bool = false, fold: Bool?? = nil) -> some View {
-        let active = shelf == label
-        let lead: CGFloat = (fold == nil ? 14 : 26) + 16 * CGFloat(indent)
-        return Button {
-            shelf = label
-            onPick()
-        } label: {
-            HStack(spacing: 0) {
-                Icon(name: icon, size: 20, tint: tint ?? (active ? Pal.accent : Pal.muted)).padding(.trailing, 12)
-                Text(title).font(.pen(14, active)).foregroundStyle(active ? Pal.ink : Pal.muted).lineLimit(1)
+        let picked = notes.filter { selection.ids.contains($0.id) }
+        let any = !picked.isEmpty, one = picked.count == 1
+        GeometryReader { geometry in
+            let compact = geometry.size.width < 760
+            HStack(spacing: 8) {
+                Text(any ? uiText("library.selected.library", "\(picked.count)") : uiText("library.select_notes"))
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(Pal.ink).lineLimit(1).fixedSize()
                 Spacer(minLength: 8)
-                if cloud { Icon(name: "ic_cloud", size: 16, tint: Pal.quiet).padding(.trailing, 6) }
-                if let count { Text("\(count)").font(.pen(13)).foregroundStyle(Pal.quiet) }
-            }
-            .padding(.leading, lead).padding(.trailing, 12)
-            .frame(height: 36)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RowStyle(radius: 6, selected: active, marked: true))
-        .accessibilityLabel(title + (count.map { ", \($0)" } ?? "") + (cloud ? ", " + uiText("drive.mark") : ""))
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .overlay(alignment: .leading) {
-            if case .some(.some(let isOpen)) = fold {
-                Button { toggle(label) } label: {
-                    Icon(name: "ic_chevron_right", size: 14, tint: Pal.quiet)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .frame(width: 22, height: 36)
-                        .contentShape(Rectangle())
+                let all = picked.count == notes.count && !notes.isEmpty
+                BarButton(label: all ? uiText("pm.none") : uiText("모두 선택"), help: uiText("모두 선택 (⌘A)")) {
+                    if all { selection.ids = [] } else { selection.set(Set(notes.map(\.id))) }
                 }
-                .buttonStyle(.plain)
-                .padding(.leading, lead - 24)
-                .help(isOpen ? uiText("접기 (Option: 안쪽 폴더까지)") : uiText("펼치기 (Option: 안쪽 폴더까지)"))
-                .accessibilityLabel(uiText(isOpen ? "%@ 접기" : "%@ 펼치기", title))
-            }
-        }
-    }
-}
-
-struct SyncButton: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
-
-    var body: some View {
-        Button {
-            if case .connected = model.link { Task { await model.refresh() } } else { openSettings() }
-        } label: {
-            HStack(spacing: 6) {
-                if model.syncing {
-                    ProgressView().controlSize(.small).frame(width: 19, height: 19)
+                if trash {
+                    BarButton(label: uiText("library.sel_restore"), icon: "ic_rotate_ccw", compact: compact) { flows?.restore(picked) { selection.end() } }
+                        .disabled(!any)
+                    BarButton(label: uiText("library.sel_purge"), icon: "ic_trash_2", kind: .dangerFill) { flows?.purge(picked) { selection.end() } }
+                        .disabled(!any)
                 } else {
-                    Icon(name: "ic_refresh_cw", size: 19, tint: Pal.muted)
+                    BarButton(label: uiText("library.sel_move"), icon: "ic_folder_input", compact: compact) { flows?.move(picked) { selection.end() } }
+                        .disabled(!any)
+                    let allFavorite = any && picked.allSatisfy { favorites.contains($0.id) }
+                    BarButton(label: allFavorite ? uiText("library.sel_unfav") : uiText("library.sel_fav"), icon: "ic_star", compact: compact) {
+                        for n in picked where favorites.contains(n.id) == allFavorite { favorites.toggle(n.id) }
+                        selection.end()
+                    }
+                    .disabled(!any)
+                    BarButton(label: uiText("PDF로 저장"), icon: "ic_file_down", compact: compact) { flows?.savePDFs(picked) { selection.end() } }
+                        .disabled(!any)
+                    if one {
+                        BarButton(label: uiText("c.rename"), icon: "ic_pen_line", compact: compact) {
+                            if let n = picked.first { flows?.rename(n) }
+                            selection.end()
+                        }
+                    }
+                    BarButton(label: uiText("pm.delete"), icon: "ic_trash_2", kind: .dangerFill, help: uiText("pm.delete") + " (Delete)") {
+                        flows?.trash(picked) { selection.end() }
+                    }
+                    .disabled(!any)
                 }
-                Text(label).font(.pen(13, true)).foregroundStyle(Pal.muted).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 0)
+                BarButton(label: uiText("c.done"), kind: .primary, help: uiText("c.done") + " (Esc)") { selection.end() }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 42)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Pal.paper))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Pal.border, lineWidth: 1))
-            .contentShape(Rectangle())
+            .padding(.horizontal, 20)
+            .frame(maxHeight: .infinity)
         }
-        .buttonStyle(PressStyle(radius: 10))
-        .help(detail)
-    }
-
-    private var label: String {
-        if let progress = model.progress { return uiText("library.receiving", "\(progress.done)", "\(progress.total)") }
-        if model.syncing { return uiText("library.checking_backup") }
-        switch model.link {
-        case .connected(let account): return account.isEmpty ? "Google Drive" : account
-        case .connecting: return uiText("library.connecting")
-        case .signedOut, .needsClient: return uiText("sync.connect")
-        }
-    }
-
-    private var detail: String {
-        guard case .connected = model.link else { return uiText("library.connect_to_google_drive_to_sync_tablet_notes") }
-        guard let last = model.lastSync else { return uiText("library.no_sync_yet") }
-        if last.timeIntervalSinceNow > -60 { return uiText("library.just_synced_click_to_sync_again") }
-        let format = RelativeDateTimeFormatter()
-        format.locale = InterfaceLanguage.shared.locale
-        return uiText("library.downloaded_at", format.localizedString(for: last, relativeTo: Date()))
     }
 }
 
@@ -765,21 +858,91 @@ struct NoteGrid: View {
     let small: Bool
     let width: CGFloat
     var trash = false
+    var tags: [String: [String]] = [:]
+    var hits: [String: Int] = [:]
     let open: (LocalNote) -> Void
 
     var body: some View {
-        let gap: CGFloat = small ? 12 : 16
-        let minimum: CGFloat = small ? 128 : 180
-        let columns = max(2, Int((width + gap) / (minimum + gap)))
+        let gap: CGFloat = small ? 16 : 20
+        let minimum: CGFloat = small ? 132 : 188
+        let columns = max(1, Int((width + gap) / (minimum + gap)))
         let cell = floor((width - gap * CGFloat(columns - 1)) / CGFloat(columns))
         let rows = stride(from: 0, to: notes.count, by: columns).map { Array(notes[$0..<min($0 + columns, notes.count)]) }
         ForEach(rows.map { (key: "row:" + $0[0].id, notes: $0) }, id: \.key) { item in
-            let row = item.notes
             HStack(alignment: .top, spacing: gap) {
-                ForEach(row, id: \.id) { note in NoteCell(note: note, cell: cell, small: small, trash: trash) { open(note) } }
+                ForEach(item.notes, id: \.id) { note in
+                    NoteCell(note: note, cell: cell, small: small, trash: trash, tags: tags[note.id] ?? [], hit: hits[note.id]) { open(note) }
+                }
                 Spacer(minLength: 0)
             }
-            .padding(.bottom, 20)
+            .padding(.bottom, gap)
+        }
+    }
+}
+
+struct TagLabel: View {
+    let tags: [String]
+    var size: CGFloat = 12
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if let first = tags.first {
+            HStack(spacing: 3) {
+                Text("#" + first).foregroundStyle(Pal.tagInk(first, model.tagColors)).lineLimit(1).truncationMode(.tail)
+                if tags.count > 1 { Text("+\(tags.count - 1)").foregroundStyle(Pal.quiet).fixedSize() }
+            }
+            .font(.system(size: size, weight: .medium))
+            .accessibilityLabel(tags.map { "#" + $0 }.joined(separator: " "))
+        }
+    }
+}
+
+struct FavoriteStar: View {
+    var size: CGFloat = 12
+    var body: some View {
+        StarShape().fill(Color(argb: 0xFFF2_B53A)).frame(width: size, height: size)
+            .accessibilityLabel(uiText("library.favorites"))
+    }
+}
+
+private struct StarShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY + rect.height * 0.04)
+        let outer = min(rect.width, rect.height) / 2, inner = outer * 0.45
+        var path = Path()
+        for i in 0..<10 {
+            let r = i.isMultiple(of: 2) ? outer : inner
+            let angle = -Double.pi / 2 + Double(i) * Double.pi / 5
+            let point = CGPoint(x: center.x + r * cos(angle), y: center.y + r * sin(angle))
+            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct PageMarks: View {
+    let note: LocalNote
+    let picking: Bool
+    let picked: Bool
+
+    var body: some View {
+        ZStack {
+            if note.kind == .pdf {
+                Text(verbatim: "PDF").font(.system(size: 10, weight: .bold)).foregroundStyle(Pal.ink)
+                    .padding(.horizontal, 7).frame(height: 20)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Pal.bg.opacity(0.85)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(10)
+            }
+            if note.driveOnly {
+                Icon(name: "ic_cloud_download", size: 16, tint: Pal.ink)
+                    .frame(width: 28, height: 20)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Pal.bg.opacity(0.85)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(10)
+            }
+            if picking && picked {
+                PickMark(on: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(10)
+            }
         }
     }
 }
@@ -789,71 +952,70 @@ struct NoteCell: View {
     let cell: CGFloat
     let small: Bool
     var trash = false
+    var tags: [String] = []
+    var hit: Int? = nil
     let open: () -> Void
     @Environment(Favorites.self) private var favorites
     @Environment(LibrarySelection.self) private var selection
     @State private var thumbnail: NSImage?
+    @State private var hovering = false
     @Environment(\.colorScheme) private var scheme
     @AppStorage(NoteDark.key) private var noteDark = true
     private var dark: Bool { scheme == .dark && noteDark }
 
     var body: some View {
-        Group {
-            VStack(spacing: 0) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14).fill(Pal.paper)
-                    RoundedRectangle(cornerRadius: 14).strokeBorder(Pal.border, lineWidth: 1)
-                    if let thumbnail {
-                        Image(nsImage: thumbnail).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-                            .frame(width: cell, height: cell, alignment: .topLeading).clipped()
-                    }
-                    if favorites.contains(note.id) {
-                        Icon(name: "ic_star", size: 18, tint: Color(argb: 0xFFE8_A93A))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(8)
-                    }
-                    if note.kind == .pdf {
-                        Text("PDF").font(.pen(10, true)).foregroundStyle(.white)
-                            .padding(.horizontal, 6).frame(height: 18)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(argb: 0xCC20_2431)))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(8)
-                    }
-                    if note.driveOnly {
-                        Icon(name: "ic_cloud_download", size: 16, tint: .white)
-                            .frame(width: 26, height: 18)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(argb: 0xCC20_2431)))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(8)
-                    }
-                    if selection.on {
-                        PickMark(on: selection.ids.contains(note.id))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(8)
-                    }
+        let picked = selection.on && selection.ids.contains(note.id)
+        let pageHeight = (cell * 1.11).rounded()
+        let spoken: String = note.name + ", " + LibraryQuery.detail(note, hit: hit) + (note.kind == .pdf ? ", PDF" : "")
+            + (note.driveOnly ? uiText("library.on_drive_only") : "")
+        let drawKey: String = note.id + note.drawnStamp + (small ? "s" : "l") + (note.driveOnly ? "d" : "") + (dark ? "/dark" : "")
+        VStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                Pal.paper.opacity(0.96)
+                if let thumbnail {
+                    Image(nsImage: thumbnail).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                        .frame(width: cell, height: pageHeight, alignment: .top).clipped()
                 }
-                .frame(width: cell, height: cell)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Pal.accent, lineWidth: 2)
-                    .opacity(selection.on && selection.ids.contains(note.id) ? 1 : 0))
-                Text(note.name)
-                    .font(.pen(small ? 13 : 14, true)).foregroundStyle(Pal.ink)
-                    .lineLimit(2).multilineTextAlignment(.center).lineSpacing((small ? 13 : 14) * 0.1)
-                    .frame(width: cell)
-                    .padding(.top, 10)
-                Text(LibraryQuery.timeLabel(note.changed)).font(.pen(12)).foregroundStyle(Pal.muted).lineLimit(1)
-                    .padding(.top, 4)
+                PageMarks(note: note, picking: selection.on, picked: picked)
             }
-            .frame(width: cell)
-            .contentShape(Rectangle())
+            .frame(width: cell, height: pageHeight)
+            .clipped()
+            Rectangle().fill(Pal.border).frame(height: 1)
+            VStack(alignment: .leading, spacing: small ? 2 : 4) {
+                HStack(spacing: 6) {
+                    Text(note.name).font(.system(size: small ? 13 : 15, weight: .bold)).foregroundStyle(Pal.ink)
+                        .lineLimit(1).truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    if favorites.contains(note.id) { FavoriteStar() }
+                }
+                HStack(spacing: 6) {
+                    Text(LibraryQuery.detail(note, hit: hit)).font(.system(size: 12))
+                        .foregroundStyle(hit == nil ? Pal.muted : Pal.brim).lineLimit(1)
+                    Spacer(minLength: 0)
+                    TagLabel(tags: tags)
+                }
+            }
+            .padding(.horizontal, small ? 10 : 14)
+            .padding(.top, small ? 9 : 12)
+            .frame(width: cell, height: small ? 58 : 72, alignment: .topLeading)
         }
-        .modifier(RowPlate(radius: 16))
+        .frame(width: cell)
+        .background(Pal.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(picked ? Pal.accent : hovering ? Pal.quiet.opacity(0.6) : Pal.border, lineWidth: picked ? 2 : 1))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+        .onHover { hovering = $0 }
         .onTapGesture(perform: open)
         .noteFrame(note.id)
         .contextMenu { NoteContextMenu(note: note, trash: trash) }
         .draggedNotes(note, enabled: !trash)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(picked ? .isSelected : [])
         .accessibilityAction { open() }
-        .accessibilityLabel("\(note.name), \(LibraryQuery.timeLabel(note.changed))\(note.kind == .pdf ? ", PDF" : "")"
-                            + (note.driveOnly ? uiText("library.on_drive_only") : ""))
-        .task(id: note.id + note.drawnStamp + (small ? "s" : "l") + (note.driveOnly ? "d" : "") + (dark ? "/dark" : "")) {
+        .accessibilityLabel(spoken)
+        .task(id: drawKey) {
             thumbnail = await Thumbnails.shared.image(note, width: small ? 198 : 278, dark: dark)
         }
     }
@@ -863,6 +1025,8 @@ struct NoteItemRow: View {
     let note: LocalNote
     let simple: Bool
     var trash = false
+    var tags: [String] = []
+    var hit: Int? = nil
     let showFolder: Bool
     let open: () -> Void
     @Environment(Favorites.self) private var favorites
@@ -873,45 +1037,55 @@ struct NoteItemRow: View {
     private var dark: Bool { scheme == .dark && noteDark }
 
     var body: some View {
-        Group {
-            HStack(spacing: 0) {
-                if selection.on { PickMark(on: selection.ids.contains(note.id)).padding(.leading, 4).padding(.trailing, 12) }
-                if simple {
-                    Icon(name: note.kind == .pdf ? "ic_file_text" : "ic_notebook_text", size: 22, tint: Pal.muted).padding(.leading, 4)
-                } else {
-                    ZStack {
-                        Pal.paper
-                        if let thumbnail {
-                            Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
-                                .frame(width: 64, height: 64, alignment: .topLeading).clipped()
-                        }
+        let picked = selection.on && selection.ids.contains(note.id)
+        HStack(spacing: 0) {
+            if simple {
+                Icon(name: note.kind == .pdf ? "ic_file_text" : "ic_notebook_text", size: 20, tint: Pal.muted).padding(.leading, 6)
+            } else {
+                ZStack {
+                    Pal.paper
+                    if let thumbnail {
+                        Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
+                            .frame(width: 56, height: 62, alignment: .top).clipped()
                     }
-                    .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Pal.border, lineWidth: 1))
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(note.name).font(.pen(16, true)).foregroundStyle(Pal.ink).lineLimit(1)
-                    Text(detail).font(.pen(13)).foregroundStyle(Pal.muted).lineLimit(1)
-                }
-                .padding(.leading, 16)
-                Spacer(minLength: 0)
-                if note.driveOnly { Icon(name: "ic_cloud_download", size: 20, tint: Pal.muted).padding(.leading, 8) }
-                Icon(name: "ic_star", size: 18, tint: Color(argb: 0xFFE8_A93A))
-                    .opacity(favorites.contains(note.id) ? 1 : 0)
-                    .padding(.horizontal, 8)
+                .frame(width: 56, height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Pal.border, lineWidth: 1))
             }
-            .padding(.horizontal, 8)
-            .frame(height: simple ? 60 : 84)
-            .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(note.name).font(.system(size: simple ? 13 : 15, weight: .bold)).foregroundStyle(Pal.ink).lineLimit(1)
+                    if favorites.contains(note.id) { FavoriteStar() }
+                    if note.kind == .pdf && !simple {
+                        Text(verbatim: "PDF").font(.system(size: 10, weight: .bold)).foregroundStyle(Pal.muted)
+                            .padding(.horizontal, 5).frame(height: 16)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(Pal.neutral))
+                    }
+                }
+                if !simple {
+                    Text(detail).font(.system(size: 12)).foregroundStyle(hit == nil ? Pal.muted : Pal.brim).lineLimit(1)
+                }
+            }
+            .padding(.leading, 14)
+            Spacer(minLength: 8)
+            if simple { Text(LibraryQuery.detail(note, hit: hit)).font(.system(size: 12)).foregroundStyle(hit == nil ? Pal.muted : Pal.brim).lineLimit(1) }
+            TagLabel(tags: tags).padding(.leading, 10)
+            if note.driveOnly { Icon(name: "ic_cloud_download", size: 18, tint: Pal.muted).padding(.leading, 10) }
+            if selection.on { PickMark(on: picked).padding(.leading, 12) }
         }
-        .modifier(RowPlate(radius: 12, selected: selection.on && selection.ids.contains(note.id)))
+        .padding(.horizontal, 10)
+        .frame(height: simple ? 44 : 78)
+        .contentShape(Rectangle())
+        .modifier(RowPlate(radius: 10, selected: picked))
+        .overlay(alignment: .bottom) { Rectangle().fill(Pal.border).frame(height: 1).padding(.horizontal, 10).opacity(picked ? 0 : 0.6) }
         .onTapGesture(perform: open)
         .noteFrame(note.id)
         .contextMenu { NoteContextMenu(note: note, trash: trash) }
         .draggedNotes(note, enabled: !trash)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(picked ? .isSelected : [])
         .accessibilityAction { open() }
         .accessibilityLabel("\(note.name), \(detail)" + (note.driveOnly ? uiText("library.on_drive_only") : ""))
         .task(id: note.id + note.drawnStamp + (simple ? "s" : "l") + (note.driveOnly ? "d" : "") + (dark ? "/dark" : "")) {
@@ -920,11 +1094,10 @@ struct NoteItemRow: View {
     }
 
     private var detail: String {
-        let time = LibraryQuery.timeLabel(note.changed)
-        if simple { return time }
-        var parts = [note.kind == .pdf ? "PDF" : uiText("common.note"), uiText("library.page_count", Int64(note.pages)), time]
+        var parts = [LibraryQuery.detail(note, hit: hit)]
+        if hit != nil { parts.append(uiText("library.page_count", Int64(note.pages))) }
         if showFolder && !note.folder.isEmpty { parts.append(FolderPath.label(note.folder)) }
-        return parts.joined(separator: ", ")
+        return parts.joined(separator: " / ")
     }
 }
 
@@ -948,13 +1121,16 @@ struct NoteContextMenu: View {
         let notes = self.notes
         let many = notes.count > 1
         if trash {
-            Button(many ? uiText("library.restore_notes", Int64(notes.count)) : uiText("library.sel_restore")) { flows?.restore(notes); selection.end() }
-            Button(many ? uiText("library.permanently_delete_notes.library", Int64(notes.count)) : uiText("library.sel_purge"), role: .destructive) { flows?.purge(notes); selection.end() }
+            Button(many ? uiText("library.restore_notes", Int64(notes.count)) : uiText("library.sel_restore")) { flows?.restore(notes) { selection.end() } }
+            Button(many ? uiText("library.permanently_delete_notes.library", Int64(notes.count)) : uiText("library.sel_purge"), role: .destructive) { flows?.purge(notes) { selection.end() } }
         } else {
-            Button(many ? uiText("library.move_notes", Int64(notes.count)) : uiText("library.sel_move")) { flows?.move(notes); selection.end() }
+            Button(many ? uiText("library.move_notes", Int64(notes.count)) : uiText("library.sel_move")) { flows?.move(notes) { selection.end() } }
             let allFavorite = notes.allSatisfy { favorites.contains($0.id) }
             Button(allFavorite ? uiText("library.sel_unfav") : uiText("library.sel_fav")) {
                 for n in notes where favorites.contains(n.id) == allFavorite { favorites.toggle(n.id) }
+            }
+            Button(many ? uiText("노트 %@개에 태그", "\(notes.count)") : uiText("태그")) {
+                NoteTagsView.show(notes: notes, model: model, overlays: overlays)
             }
             if !many {
                 Button(uiText("새 창에서 열기")) {
@@ -962,14 +1138,14 @@ struct NoteContextMenu: View {
                 }
                 Divider()
                 Button(uiText("c.rename")) { flows?.rename(note) }
-                Button(uiText("library.save_pdf")) { DriveOnlyFlow(model: model, overlays: overlays).withContent(note) { PDFSaver.save($0) } }
             }
+            Button(many ? uiText("PDF로 저장") : uiText("library.save_pdf")) { flows?.savePDFs(notes) { selection.end() } }
             if case .connected = model.link {
                 Divider()
                 DriveMarkToggle(notes: notes)
             }
             Divider()
-            Button(many ? uiText("library.delete_notes", Int64(notes.count)) : uiText("pm.delete"), role: .destructive) { flows?.trash(notes); selection.end() }
+            Button(many ? uiText("library.delete_notes", Int64(notes.count)) : uiText("pm.delete"), role: .destructive) { flows?.trash(notes) { selection.end() } }
         }
     }
 }
@@ -1014,79 +1190,12 @@ struct PickMark: View {
     let on: Bool
     var body: some View {
         ZStack {
-            Circle().fill(on ? Pal.accent : Color.white.opacity(0.85))
-            Circle().strokeBorder(on ? Pal.accent : Color(argb: 0xFF8A_90A0), lineWidth: 2)
-            if on { Icon(name: "ic_check", size: 16, tint: Pal.paper) }
+            Circle().fill(on ? Pal.accent : Pal.paper.opacity(0.85))
+            Circle().strokeBorder(on ? Pal.accent : Pal.quiet, lineWidth: 1.5)
+            if on { Icon(name: "ic_check", size: 14, tint: Pal.bg) }
         }
-        .frame(width: 26, height: 26)
+        .frame(width: 22, height: 22)
         .accessibilityLabel(on ? uiText("library.selected") : uiText("library.not_selected"))
-    }
-}
-
-struct SelectionBar: View {
-    let notes: [LocalNote]
-    let trash: Bool
-    @Environment(LibrarySelection.self) private var selection
-    @Environment(Favorites.self) private var favorites
-    @Environment(AppModel.self) private var model
-    @Environment(Overlays.self) private var overlays
-    @Environment(\.libraryFlows) private var flows
-
-    private var picked: [LocalNote] { notes.filter { selection.ids.contains($0.id) } }
-
-    var body: some View {
-        let picked = self.picked
-        let any = !picked.isEmpty, one = picked.count == 1
-        HStack(spacing: 2) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(any ? uiText("library.selected.library", "\(picked.count)") : uiText("library.select_notes")).font(.pen(15, true)).foregroundStyle(Pal.ink)
-                Button(picked.count == notes.count && !notes.isEmpty ? uiText("pm.none") : uiText("pm.all")) {
-                    if picked.count == notes.count { selection.ids = [] } else { selection.ids = Set(notes.map(\.id)) }
-                }
-                .buttonStyle(.plain).font(.pen(13)).foregroundStyle(Pal.accent)
-            }
-            .frame(width: 112, alignment: .leading)
-            .padding(.leading, 18)
-            if trash {
-                item(uiText("library.sel_restore"), "ic_rotate_ccw", any) { flows?.restore(picked); selection.end() }
-                item(uiText("library.sel_purge"), "ic_trash_2", any, danger: true) { flows?.purge(picked); selection.end() }
-            } else {
-                item(uiText("library.sel_move"), "ic_folder_input", any) { flows?.move(picked); selection.end() }
-                let allFavorite = any && picked.allSatisfy { favorites.contains($0.id) }
-                item(allFavorite ? uiText("library.sel_unfav") : uiText("library.sel_fav"), "ic_star", any) {
-                    for n in picked where favorites.contains(n.id) == allFavorite { favorites.toggle(n.id) }
-                    selection.end()
-                }
-                item(uiText("pm.delete"), "ic_trash_2", any) { flows?.trash(picked); selection.end() }
-                item(uiText("c.rename"), "ic_pen_line", one) { if let n = picked.first { flows?.rename(n) }; selection.end() }
-                item(uiText("menu.save_pdf"), "ic_file_down", one) {
-                    if let n = picked.first { DriveOnlyFlow(model: model, overlays: overlays).withContent(n) { PDFSaver.save($0) } }
-                    selection.end()
-                }
-            }
-            Rectangle().fill(Pal.border).frame(width: 1, height: 36).padding(.horizontal, 6)
-            item(uiText("c.done"), "ic_x", true) { selection.end() }.padding(.trailing, 8)
-        }
-        .frame(height: 76)
-        .background(RoundedRectangle(cornerRadius: 22).fill(Pal.paper))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Pal.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
-    }
-
-    private func item(_ label: String, _ icon: String, _ enabled: Bool, danger: Bool = false, _ run: @escaping () -> Void) -> some View {
-        let tint = danger ? Pal.danger : Pal.ink
-        return Button(action: run) {
-            VStack(spacing: 5) {
-                Icon(name: icon, size: 24, tint: tint)
-                Text(label).font(.pen(12)).foregroundStyle(tint).lineLimit(1)
-            }
-            .frame(width: 78, height: 64)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(RowStyle(radius: 16))
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        .help(label)
     }
 }
 
@@ -1129,7 +1238,7 @@ private struct NoteDrop: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Pal.accent, lineWidth: 2).opacity(over ? 1 : 0))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Pal.accent, lineWidth: 2).opacity(over ? 1 : 0))
             .dropDestination(for: String.self) { items, _ in
                 let ids = Set(items.flatMap { item -> [String] in
                     guard item.hasPrefix("penlens-notes:") else { return [] }
@@ -1137,14 +1246,13 @@ private struct NoteDrop: ViewModifier {
                 })
                 let notes = model.notes.filter { ids.contains($0.id) && $0.folder != folder }
                 guard !notes.isEmpty, let flows else { return false }
-                flows.moveInto(notes, folder: folder)
-                selection.end()
+                flows.moveInto(notes, folder: folder) { selection.end() }
                 return true
             } isTargeted: { over = $0 }
     }
 }
 
-struct FolderTiles: View {
+struct FolderRows: View {
     @Environment(AppModel.self) private var model
     let folders: [String]
     let counts: [String: Int]
@@ -1153,76 +1261,39 @@ struct FolderTiles: View {
 
     var body: some View {
         let gap: CGFloat = 12
-        let columns = min(9, max(3, Int((width + gap) / (128 + gap))))
-        let tile = floor((width - gap * CGFloat(columns - 1)) / CGFloat(columns))
+        let columns = max(1, Int((width + gap) / (188 + gap)))
+        let cell = floor((width - gap * CGFloat(columns - 1)) / CGFloat(columns))
         let rows = stride(from: 0, to: folders.count, by: columns).map { Array(folders[$0..<min($0 + columns, folders.count)]) }
-        ForEach(rows.map { (key: "folders:" + $0[0], names: $0) }, id: \.key) { item in
-            let row = item.names
-            HStack(spacing: gap) {
-                ForEach(row, id: \.self) { name in
-                    Button { pick(name) } label: {
-                        FolderTile(name: FolderPath.name(name), count: counts[name] ?? 0, size: tile, cloud: model.driveMarks.folders.contains(name))
+        VStack(alignment: .leading, spacing: gap) {
+            ForEach(rows.map { (key: "folders:" + $0[0], names: $0) }, id: \.key) { item in
+                HStack(spacing: gap) {
+                    ForEach(item.names, id: \.self) { name in
+                        Button { pick(name) } label: { row(name).frame(width: cell) }
+                            .buttonStyle(PressStyle(radius: 10))
+                            .contextMenu { FolderMenu(path: name) }
+                            .dropNotes(into: name)
+                            .accessibilityLabel(uiText("library.folder_with_notes", "\(FolderPath.name(name))", Int64(counts[name] ?? 0))
+                                                + (model.driveMarks.folders.contains(name) ? ", " + uiText("drive.mark") : ""))
                     }
-                        .buttonStyle(PressStyle(radius: 16))
-                        .contextMenu { FolderMenu(path: name) }
-                        .dropNotes(into: name)
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.bottom, 12)
         }
     }
-}
 
-struct FolderTile: View {
-    let name: String
-    let count: Int
-    let size: CGFloat
-    var cloud = false
-
-    var body: some View {
-        let color = Pal.folders[0]
-        ZStack(alignment: .topLeading) {
-            Canvas { context, s in
-                let w = s.width, h = s.height, r = min(w, h) * 0.12
-                func shade(_ c: UInt32, _ f: Double) -> Color {
-                    Color(.sRGB, red: Double((c >> 16) & 0xFF) / 255 * f, green: Double((c >> 8) & 0xFF) / 255 * f, blue: Double(c & 0xFF) / 255 * f)
-                }
-                func box(_ rect: CGRect, _ radius: CGFloat, _ fill: Color) {
-                    context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(fill))
-                }
-                box(CGRect(x: 0, y: h * 0.06, width: w * 0.48, height: h * 0.34), r * 0.7, shade(color, 0.82))
-                box(CGRect(x: 0, y: h * 0.13, width: w, height: h * 0.87), r, shade(color, 0.82))
-                box(CGRect(x: w * 0.16, y: h * 0.17, width: w * 0.62, height: h * 0.53), r * 0.5, Color(argb: 0xFFE9_ECF1))
-                box(CGRect(x: w * 0.24, y: h * 0.11, width: w * 0.64, height: h * 0.59), r * 0.5, .white)
-                box(CGRect(x: 0, y: h * 0.30, width: w, height: h * 0.70), r, Color(argb: color))
-            }
-            Text("\(count)").font(.pen(12)).foregroundStyle(textColor(color))
-                .padding(.leading, 12).padding(.top, size * 0.30 + 8)
-            if cloud {
-                Icon(name: "ic_cloud", size: 16, tint: textColor(color))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 12).padding(.top, size * 0.30 + 9)
-            }
-            Text(name).font(.pen(size < 100 ? 13 : 15, true)).foregroundStyle(textColor(color)).lineLimit(2)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                .padding(.leading, 12).padding(.trailing, 10).padding(.bottom, 12)
+    private func row(_ name: String) -> some View {
+        HStack(spacing: 10) {
+            Icon(name: "ic_folder", size: 20, tint: Pal.muted)
+            Text(FolderPath.name(name)).font(.system(size: 13, weight: .medium)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            if model.driveMarks.folders.contains(name) { Icon(name: "ic_cloud", size: 14, tint: Pal.quiet) }
+            CountPill(count: counts[name] ?? 0)
         }
-        .frame(width: size, height: size)
-        .accessibilityLabel(uiText("library.folder_with_notes", "\(name)", Int64(count)) + (cloud ? ", " + uiText("drive.mark") : ""))
-    }
-
-    private func textColor(_ argb: UInt32) -> Color {
-        func luminance(_ argb: UInt32) -> Double {
-            func linear(_ shift: UInt32) -> Double {
-                let c = Double((argb >> shift) & 0xFF) / 255
-                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * linear(16) + 0.7152 * linear(8) + 0.0722 * linear(0)
-        }
-        let dark: UInt32 = 0xFF20_2431
-        let l = luminance(argb)
-        return (l + 0.05) / (luminance(dark) + 0.05) >= 1.05 / (l + 0.05) ? Color(argb: dark) : .white
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Pal.paper))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Pal.border, lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 

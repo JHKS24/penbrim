@@ -5,6 +5,7 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case ai, roles, cost, sync, display, advanced
     var id: String { rawValue }
+    static let key = "settings-tab"
 
     var label: String {
         switch self {
@@ -19,7 +20,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .ai: "ic_sparkles"
+        case .ai: "ic_brim"
         case .roles: "ic_settings2"
         case .cost: "ic_coins"
         case .sync: "ic_cloud"
@@ -29,60 +30,65 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     }
 }
 
-struct SettingsWindow: View {
+struct SettingsCard: View {
+    let window: CGSize
+    @Environment(Overlays.self) private var overlays
     @Environment(AppModel.self) private var model
     @Environment(AIModel.self) private var ai
-    @AppStorage("settings-tab") private var tabName = SettingsTab.ai.rawValue
 
-    private var tab: SettingsTab { SettingsTab(rawValue: tabName) ?? .ai }
+    private var tab: SettingsTab { overlays.settings ?? .ai }
+
+    private func choose(_ next: SettingsTab) {
+        overlays.settings = next
+        UserDefaults.standard.set(next.rawValue, forKey: SettingsTab.key)
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            rail
-            Rectangle().fill(Pal.border).frame(width: 1)
-            VStack(spacing: 0) {
-                HStack {
-                    Text(tab.label).font(.system(size: 16, weight: .semibold)).foregroundStyle(Pal.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                }
-                .padding(.horizontal, 24)
-                .frame(height: 52)
-                .background(Pal.paper)
-                .overlay(alignment: .bottom) { Rectangle().fill(Pal.border).frame(height: 1) }
+        ZStack {
+            Pal.scrim.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+            card
+                .frame(width: max(320, min(900, window.width - 48)), height: max(300, min(720, window.height - 48)))
+        }
+    }
+
+    private var card: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(uiText("set.title")).font(.system(size: 17, weight: .bold)).foregroundStyle(Pal.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                IconButton(icon: "ic_x", help: uiText("닫기 (Esc)"), box: 36, size: 20) { overlays.settings = nil }
+            }
+            .padding(.leading, 20).padding(.trailing, 14)
+            .frame(height: 60)
+            HStack(spacing: 0) {
+                rail
+                Rectangle().fill(Pal.borderSoft).frame(width: 1)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) { page }
-                        .frame(maxWidth: 760, alignment: .leading)
-                        .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 32)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 22) {
+                        Text(tab.label).font(.system(size: 20, weight: .bold)).foregroundStyle(Pal.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        page
+                    }
+                    .frame(maxWidth: 760, alignment: .leading)
+                    .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 32)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .id(tab)
             }
-            .background(Pal.bg)
         }
-        .ignoresSafeArea()
-        .modifier(BareTitleBar())
-        .background(WindowReader { window in
-            func bare() {
-                window.styleMask.insert(.fullSizeContentView)
-                window.titlebarAppearsTransparent = true
-                window.titleVisibility = .hidden
-                window.titlebarSeparatorStyle = .none
-                window.title = uiText("설정")
-            }
-            DispatchQueue.main.async(execute: bare)
-            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in
-                    MainActor.assumeIsolated { bare() }
-                }
-            }
-        })
+        .background(RoundedRectangle(cornerRadius: 16).fill(Pal.paper))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Pal.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.3), radius: 24, y: 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
     }
 
     @ViewBuilder private var page: some View {
         switch tab {
         case .ai: AIConnectionsPage()
-        case .roles: RolesPage { tabName = SettingsTab.ai.rawValue }
+        case .roles: RolesPage { choose(.ai) }
         case .cost: CostPage()
         case .sync: SyncPage()
         case .display: DisplayPage()
@@ -92,45 +98,33 @@ struct SettingsWindow: View {
 
     private var rail: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Color.clear.frame(height: 38)
             ForEach(SettingsTab.allCases) { entry in
                 RailEntry(tab: entry, selected: entry == tab, badge: entry == .ai ? connections : nil,
                           alert: entry == .ai && needsSignIn) {
-                    tabName = entry.rawValue
+                    choose(entry)
                 }
             }
             Spacer(minLength: 12)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: "Penbrim for Mac")
-                Text(Self.version)
-            }
-            .font(.system(size: 11.5)).foregroundStyle(Pal.quiet)
-            .padding(.horizontal, 8).padding(.bottom, 12)
+            Text(verbatim: Self.shortVersion.map { "Penbrim \($0)" } ?? "Penbrim")
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Pal.muted)
+                .help(Self.version)
+                .padding(.horizontal, 8).padding(.bottom, 6)
         }
-        .padding(.horizontal, 10)
-        .frame(width: 224)
+        .padding(.horizontal, 14).padding(.vertical, 4)
+        .frame(width: 200)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Pal.sideRail)
     }
 
     private var connections: Int { ai.builtIns.filter { ai.ready($0) }.count + ai.otherAPIs.count }
     private var needsSignIn: Bool { ai.builtIns.contains { ai.ready($0) && ai.needsSignInAgain($0) } }
+
+    static var shortVersion: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
 
     static var version: String {
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return uiText("settings.build", "\(version)", "\(build)")
-    }
-}
-
-private struct BareTitleBar: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
-            content.toolbar(removing: .title).toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        } else {
-            content
-        }
     }
 }
 
@@ -144,10 +138,10 @@ private struct RailEntry: View {
 
     var body: some View {
         Button(action: choose) {
-            HStack(spacing: 9) {
-                Icon(name: tab.icon, size: 17, tint: selected ? Pal.accent : Pal.muted)
-                Text(tab.label).font(.system(size: 13.5, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Pal.accent : Pal.ink)
+            HStack(spacing: 10) {
+                Icon(name: tab.icon, size: 20, tint: selected ? Pal.accent : Pal.muted)
+                Text(tab.label).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Pal.accent : Pal.ink).lineLimit(1)
                 Spacer(minLength: 4)
                 if alert { Circle().fill(Pal.danger).frame(width: 7, height: 7) }
                 else if let badge, badge > 0 {
@@ -156,10 +150,10 @@ private struct RailEntry: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 9).fill(selected ? Pal.active : hovering ? Pal.hover : .clear))
+            .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Pal.active : hovering ? Pal.hover : .clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(PressStyle(radius: 9))
+        .buttonStyle(PressStyle(radius: 8))
         .onHover { hovering = $0 }
         .accessibilityLabel(tab.label + (alert ? uiText(", 연결 확인 필요") : badge.map { $0 > 0 ? uiText(", 연결 %@개", "\($0)") : "" } ?? "")
                             + (selected ? uiText(", 선택됨") : ""))
@@ -493,8 +487,7 @@ private struct SyncPage: View {
                             SetButton(label: uiText("취소")) { model.cancelSignIn() }
                         }
                     case .signedOut, .needsClient:
-                        SetButton(label: uiText("Google 계정 연결"), style: .primary) { Task { await model.signIn() } }
-                            .disabled(model.client == nil).opacity(model.client == nil ? 0.4 : 1)
+                        SetButton(label: uiText("Google 계정 연결"), style: .primary) { DriveConnect.start(model: model) }
                     }
                 }
                 if connected, let seal = sealWords {
@@ -761,7 +754,7 @@ private struct AdvancedPage: View {
             }
         }
         SetGroup {
-            SetRow(title: uiText("앱 업데이트"), desc: uiText("Penbrim for Mac %@. 앱을 열 때와 노트를 받은 뒤 GitHub 공개 릴리스를 30분에 한 번 확인해요.", "\(SettingsWindow.version)"),
+            SetRow(title: uiText("앱 업데이트"), desc: uiText("Penbrim for Mac %@. 앱을 열 때와 노트를 받은 뒤 GitHub 공개 릴리스를 30분에 한 번 확인해요.", "\(SettingsCard.version)"),
                    topAlign: true, extra: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(updateMessage).font(.system(size: 12)).foregroundStyle(Pal.quiet).fixedSize(horizontal: false, vertical: true)

@@ -210,6 +210,7 @@ struct ChatDrawer: View {
     @Environment(AIModel.self) private var ai
     @Environment(AppModel.self) private var model
     @Environment(Overlays.self) private var overlays
+    @Environment(\.panelWindow) private var panelWindow
     @State private var adding = ""
     @State private var query = ""
     @State private var wholeLibrary = false
@@ -221,7 +222,6 @@ struct ChatDrawer: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 IconButton(icon: "ic_arrow_left", help: uiText("대화와 메모 닫기"), tint: Pal.muted, box: 34, size: 20, action: close)
-                    .keyboardShortcut(.cancelAction)
                 Text(uiText("대화와 메모")).font(.pen(15, true)).foregroundStyle(Pal.ink)
                 Spacer(minLength: 6)
                 if tab == .conversations {
@@ -325,7 +325,7 @@ struct ChatDrawer: View {
                 Text(uiText("chat.when_switching_notes")).font(.pen(12, true)).foregroundStyle(Pal.muted)
                 Picker(uiText("chat.when_switching_notes"), selection: Binding(get: { ai.conversations.perNote }, set: { enabled in
                     ai.conversations.setPerNote(enabled, viewing: note.id)
-                    ai.panel(note.id).open = true
+                    ai.panel(note.id, in: panelWindow).open = true
                 })) {
                     Text(uiText("chat.mode_keep")).tag(false)
                     Text(uiText("chat.mode_note")).tag(true)
@@ -380,7 +380,7 @@ struct ChatDrawer: View {
                 Text(record.turn.question).font(.pen(13.5, true)).foregroundStyle(Pal.ink).lineLimit(2)
                 Text(record.turn.answer.isEmpty ? record.turn.error ?? "" : ChatPanel.plain(record.turn.answer))
                     .font(.pen(12.5)).foregroundStyle(Pal.muted).lineLimit(2)
-                Text([record.note.name, turnMetadata(record.turn)].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([record.note.name, turnMetadata(record.turn)].filter { !$0.isEmpty }.joined(separator: ", "))
                     .font(.pen(11.5)).foregroundStyle(Pal.quiet).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -390,9 +390,9 @@ struct ChatDrawer: View {
         .buttonStyle(RowStyle(radius: 0))
         .contextMenu {
             Button(uiText("chat.delete_this_question"), role: .destructive) {
-                overlays.show(DialogSpec(title: uiText("chat.delete_question_and_answer"), message: record.turn.question, buttons: [
-                    DialogButton(label: uiText("c.cancel")) {},
-                    DialogButton(label: uiText("chat.delete")) {
+                overlays.show(DialogSpec(title: uiText("chat.delete_question_and_answer"), message: record.turn.question, icon: "ic_trash_2", tone: .danger, buttons: [
+                    DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                    DialogButton(label: uiText("chat.delete"), role: .danger) {
                         do { try ai.conversations.removeTurn(record.turn.id!, in: record.note.id, thread: record.thread) }
                         catch { overlays.notify(AIModel.message(error, fallback: uiText("지우지 못했어요."))) }
                     },
@@ -404,18 +404,19 @@ struct ChatDrawer: View {
     private func open(_ owner: LocalNote, _ thread: String, _ turn: ChatTurn?) {
         do { try ai.conversations.activate(thread, in: owner.id) }
         catch { overlays.notify(uiError(error)); return }
-        let panel = ai.panel(owner.id)
+        let leaves = ai.conversations.perNote && owner.id != note.id
+        let panel = ai.panel(owner.id, in: leaves ? NoteWindows.showing(owner.id, from: panelWindow, open: model.openNotes) : panelWindow)
         panel.focusTurn = turn?.id
         panel.open = true
         close()
-        if ai.conversations.perNote && owner.id != note.id { openRecordNote(owner) }
+        if leaves { openRecordNote(owner) }
     }
 
     private func rename(_ session: ChatSessionRecord) {
         let box = TextBox(text: session.chat.displayTitle)
         overlays.show(DialogSpec(title: uiText("chat.chat_name"), content: AnyView(TextBoxField(box: box)), buttons: [
-            DialogButton(label: uiText("c.cancel")) {},
-            DialogButton(label: uiText("c.save"), keepOpen: true) {
+            DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+            DialogButton(label: uiText("c.save"), role: .primary, keepOpen: true) {
                 let name = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { box.error = uiText("이름을 써 주세요."); return }
                 do {
@@ -433,12 +434,13 @@ struct ChatDrawer: View {
         overlays.show(DialogSpec(title: uiText("chat.delete_chat"),
                                  message: uiText("\"%1$@\"의 질문 %2$@개와 답을 이 Mac에서 지워요. OpenAI에 보관한 대화였다면 그쪽 사본도 지워요. 되돌릴 수 없어요.",
                                                  title, "\(session.chat.turns.count)"),
+                                 icon: "ic_trash_2", tone: .danger,
                                  buttons: [
-                                     DialogButton(label: uiText("c.cancel")) {},
-                                     DialogButton(label: uiText("chat.delete")) {
+                                     DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                     DialogButton(label: uiText("chat.delete"), role: .danger) {
                                          do {
                                              try ai.deleteSession(session.chat.id, in: session.note.id)
-                                             ai.panel(note.id).open = true
+                                             ai.panel(note.id, in: panelWindow).open = true
                                          } catch {
                                              overlays.notify(AIModel.message(error, fallback: uiText("지우지 못했어요.")))
                                          }
@@ -508,8 +510,8 @@ struct ChatDrawer: View {
     private func edit(_ memo: AIMemo) {
         let box = TextBox(text: memo.text)
         overlays.show(DialogSpec(title: uiText("chat.edit_memo"), width: 520, content: AnyView(TextBoxField(box: box, lines: 3...12)), buttons: [
-            DialogButton(label: uiText("c.cancel")) {},
-            DialogButton(label: uiText("c.save"), keepOpen: true) {
+            DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+            DialogButton(label: uiText("c.save"), role: .primary, keepOpen: true) {
                 let text = box.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { box.error = uiText("chat.enter_some_text"); return }
                 do {
@@ -523,9 +525,10 @@ struct ChatDrawer: View {
     }
 
     private func remove(_ memo: AIMemo) {
-        overlays.show(DialogSpec(title: uiText("chat.delete_memo"), message: uiText("chat.delete_this_memo_this_cannot_be_undone"), buttons: [
-            DialogButton(label: uiText("c.cancel")) {},
-            DialogButton(label: uiText("chat.delete")) { ai.removeMemo(space, memo.id) },
+        overlays.show(DialogSpec(title: uiText("chat.delete_memo"), message: uiText("chat.delete_this_memo_this_cannot_be_undone"),
+                                 icon: "ic_trash_2", tone: .danger, buttons: [
+            DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+            DialogButton(label: uiText("chat.delete"), role: .danger) { ai.removeMemo(space, memo.id) },
         ]))
     }
 }

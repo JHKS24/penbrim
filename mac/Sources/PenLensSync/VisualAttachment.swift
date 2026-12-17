@@ -10,8 +10,8 @@ public struct VisualAttachment {
 
     public init(file: Data, name: String) throws {
         let ext = (name as NSString).pathExtension.lowercased()
-        guard Self.extensions.contains(ext) else { throw NoteEditError("이미지, HTML, SVG 또는 빌드된 ZIP을 선택해 주세요.") }
-        guard file.count <= 36 << 20 else { throw NoteEditError("첨부 파일이 너무 커요.") }
+        guard Self.extensions.contains(ext) else { throw NoteEditError(.edt066) }
+        guard file.count <= 36 << 20 else { throw NoteEditError(.edt067) }
         self.file = file
         if ext == "zip" {
             let zip = try StoredZip(file, webBundle: true)
@@ -27,7 +27,7 @@ public struct VisualAttachment {
             } else if let page = pages.filter({ ($0 as NSString).lastPathComponent.lowercased() == "index.html" })
                 .sorted(by: { ($0.components(separatedBy: "/").count, $0) < ($1.components(separatedBy: "/").count, $1) }).first ?? (pages.count == 1 ? pages.first : nil) {
                 entry = page
-            } else { throw NoteEditError("ZIP에서 실행할 HTML 파일을 찾지 못했어요.") }
+            } else { throw NoteEditError(.edt068) }
             interactive = true
         } else {
             entry = "index." + ext

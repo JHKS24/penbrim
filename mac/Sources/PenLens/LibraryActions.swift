@@ -33,14 +33,19 @@ extension AppModel {
         marks.notes.subtract(ids)
         setDriveMarks(marks)
     }
+    func discardFresh(_ id: String, _ fresh: FreshNote) throws {
+        guard try write({ try library.discardFresh(id: id, fresh) }) else { return }
+        var marks = driveMarks
+        marks.notes.remove(id)
+        setDriveMarks(marks)
+    }
     func newNote(title: String, in folder: String, style: NoteStyle) throws -> LocalNote {
-        try library.createNote(title: title, folder: folder, style: style)
+        let note = try library.createNote(title: title, folder: folder, style: style)
+        reloadNote(note.id)
+        return note
     }
     func importPDF(_ file: URL, title: String, in folder: String) async throws -> LocalNote {
-        let library = library
-        return try await Task.detached(priority: .userInitiated) {
-            try library.importPDF(file, title: title, folder: folder)
-        }.value
+        try await library.cancellableImportPDF(file, title: title, folder: folder)
     }
 }
 
@@ -93,21 +98,17 @@ struct ItemRows: View {
     let pick: (Int) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, label in
-                    Button { pick(index) } label: {
-                        Text(label).font(.pen(17)).foregroundStyle(Pal.ink).lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                            .padding(.horizontal, 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RowStyle(radius: 0))
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, label in
+                Button { pick(index) } label: {
+                    Text(label).font(.pen(17)).foregroundStyle(Pal.ink).lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                        .padding(.horizontal, 24)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(RowStyle(radius: 0))
             }
         }
-        .frame(maxHeight: 360)
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.bottom, 8)
     }
 }
@@ -118,11 +119,9 @@ struct LibraryFlows {
     let overlays: Overlays
     let shelf: Binding<String>
     let open: (LocalNote) -> Void
+    var importer: PDFImporter? = nil
 
-    var folderHere: String {
-        let here = shelf.wrappedValue
-        return Shelf.reserved.contains(here) ? "" : here
-    }
+    var folderHere: String { Shelf.here(shelf.wrappedValue) }
 
     private func toast(_ text: String) { overlays.notify(text) }
 
@@ -139,12 +138,12 @@ struct LibraryFlows {
             submit(name)
         }
         overlays.show(DialogSpec(title: title, content: AnyView(NameField(input: input, hint: hint, submit: press)),
-                                 buttons: [DialogButton(label: uiText("c.cancel")) {}, DialogButton(label: action, keepOpen: true, run: press)]))
+                                 buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {}, DialogButton(label: action, role: .primary, keepOpen: true, run: press)]))
     }
 
     private func confirm(_ title: String, _ message: String, _ action: String, run: @escaping () -> Void) {
-        overlays.show(DialogSpec(title: title, message: message,
-                                 buttons: [DialogButton(label: uiText("c.cancel")) {}, DialogButton(label: action, run: run)]))
+        overlays.show(DialogSpec(title: title, message: message, icon: "ic_trash_2", tone: .danger,
+                                 buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {}, DialogButton(label: action, role: .danger, run: run)]))
     }
 
     private func folderProblem(_ name: String, in parent: String, except: String? = nil) -> String? {
@@ -173,7 +172,7 @@ struct LibraryFlows {
                 do {
                     try model.renameFolder(path, to: name)
                     let here = shelf.wrappedValue
-                    if !Shelf.reserved.contains(here), FolderPath.within(here, path) { shelf.wrappedValue = FolderPath.rename(here, from: path, to: next) }
+                    if Shelf.isFolder(here), FolderPath.within(here, path) { shelf.wrappedValue = FolderPath.rename(here, from: path, to: next) }
                 } catch { fail(error) }
             }
         }
@@ -187,7 +186,7 @@ struct LibraryFlows {
             do {
                 try model.removeFolder(path)
                 let here = shelf.wrappedValue
-                if !Shelf.reserved.contains(here), FolderPath.within(here, path) { shelf.wrappedValue = Shelf.up(path) }
+                if Shelf.isFolder(here), FolderPath.within(here, path) { shelf.wrappedValue = Shelf.up(path) }
             } catch { fail(error) }
         }
     }
@@ -198,7 +197,7 @@ struct LibraryFlows {
         format.dateFormat = "M월 d일 HH:mm"
         do {
             let note = try model.newNote(title: "노트 " + format.string(from: Date()), in: folderHere, style: style ?? NoteStyleDefaults.style)
-            model.freshNote = FreshNote(id: note.id, name: note.name)
+            model.freshNotes[note.id] = FreshNote(note)
             open(note)
         } catch { fail(error) }
     }
@@ -206,8 +205,8 @@ struct LibraryFlows {
     func newNoteStyled() {
         let choice = NoteStyleDefaults.choice()
         overlays.show(DialogSpec(title: uiText("새 노트 스타일"), width: 700, content: AnyView(NoteStylePicker(choice: choice)),
-                                 buttons: [DialogButton(label: uiText("c.cancel")) {},
-                                           DialogButton(label: uiText("새 노트 만들기")) {
+                                 buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                           DialogButton(label: uiText("새 노트 만들기"), role: .primary) {
                                                if choice.keep { NoteStyleDefaults.keep(choice) }
                                                newNote(style: choice.style)
                                            }]))
@@ -229,6 +228,10 @@ struct LibraryFlows {
         guard !files.isEmpty else { toast(uiText("가져올 PDF가 없어요.")); return }
         let folder = folderHere, library = model.library
         let single = files.count == 1 && urls.count == 1 && !PDFImport.isFolder(urls[0])
+        if single, let importer {
+            importer.start(files[0], folder: folder, model: model, overlays: overlays, open: open)
+            return
+        }
         if files.count > 1 { toast(uiText("PDF %@개를 가져오는 중이에요.", "\(files.count)")) }
         Task.detached(priority: .userInitiated) {
             var made: [LocalNote] = []
@@ -293,7 +296,7 @@ struct LibraryFlows {
         }
     }
 
-    func move(_ notes: [LocalNote]) {
+    func move(_ notes: [LocalNote], done: @escaping () -> Void = {}) {
         guard !notes.isEmpty else { return }
         let folders = model.folderTree
         let labels = [uiText("library.no_folder")] + folders.map(FolderPath.label) + [uiText("library.new_folder")]
@@ -302,6 +305,7 @@ struct LibraryFlows {
             local(notes) { fresh in
                 do {
                     try model.moveNotes(fresh.map(\.id), to: folder)
+                    done()
                     overlays.notify(folder.isEmpty ? uiText("library.removed_from_folder") : uiText("library.moved_to", "\(FolderPath.name(folder))"))
                 } catch { overlays.notify(uiError(error)) }
             }
@@ -319,40 +323,128 @@ struct LibraryFlows {
                     }
                 } else { moveTo(folders[index - 1]) }
             }),
-            buttons: [DialogButton(label: uiText("c.cancel")) {}]))
+            buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {}]))
     }
 
-    func moveInto(_ notes: [LocalNote], folder: String) {
+    func moveInto(_ notes: [LocalNote], folder: String, done: @escaping () -> Void = {}) {
         local(notes) { fresh in
             do {
                 try model.moveNotes(fresh.map(\.id), to: folder)
+                done()
                 toast(folder.isEmpty ? uiText("library.removed_from_folder") : uiText("library.moved_to", "\(FolderPath.name(folder))"))
             } catch { fail(error) }
         }
     }
 
-    func trash(_ notes: [LocalNote]) {
+    func trash(_ notes: [LocalNote], done: @escaping () -> Void = {}) {
         guard !notes.isEmpty else { return }
-        do {
-            try model.trashNotes(notes.map(\.id))
-            toast(notes.count == 1 ? uiText("library.moved_to_trash", "\(notes[0].name)") : uiText("library.moved_notes_to_trash", Int64(notes.count)))
-        } catch { fail(error) }
+        let model = self.model, overlays = self.overlays
+        func run() {
+            do {
+                try model.trashNotes(notes.map(\.id))
+                done()
+                let text = notes.count == 1 ? uiText("library.moved_to_trash", "\(notes[0].name)") : uiText("library.moved_notes_to_trash", Int64(notes.count))
+                overlays.notify(text, action: uiText("되돌리기")) {
+                    do {
+                        try model.restoreNotes(notes.map(\.id))
+                        overlays.notify(notes.count == 1 ? uiText("library.note_restored") : uiText("library.restored_notes", Int64(notes.count)))
+                    } catch { overlays.notify(uiError(error)) }
+                }
+            } catch { fail(error) }
+        }
+        guard notes.count > 1 else { return run() }
+        overlays.show(DialogSpec(title: uiText("노트 %@개를 휴지통으로 옮길까요?", "\(notes.count)"), message: uiText("휴지통에서 복원할 수 있어요."),
+                                 icon: "ic_trash_2", tone: .danger, content: AnyView(NoteNameList(notes: notes)),
+                                 buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                           DialogButton(label: uiText("휴지통으로 이동"), role: .danger) { run() }]))
     }
 
-    func restore(_ notes: [LocalNote]) {
+    func restore(_ notes: [LocalNote], done: () -> Void = {}) {
         guard !notes.isEmpty else { return }
         do {
             try model.restoreNotes(notes.map(\.id))
+            done()
             toast(notes.count == 1 ? uiText("library.note_restored") : uiText("library.restored_notes", Int64(notes.count)))
         } catch { fail(error) }
     }
 
-    func purge(_ notes: [LocalNote]) {
+    func purge(_ notes: [LocalNote], done: @escaping () -> Void = {}) {
         guard !notes.isEmpty else { return }
         confirm(notes.count == 1 ? uiText("library.delete_permanently") : uiText("library.permanently_delete_notes", Int64(notes.count)),
                 uiText("library.this_deletes_the_notes_here_and_on_other_devices"), uiText("library.sel_purge")) {
-            do { try model.purgeNotes(notes.map(\.id)) } catch { fail(error) }
+            do { try model.purgeNotes(notes.map(\.id)); done() } catch { fail(error) }
         }
+    }
+
+    func savePDFs(_ notes: [LocalNote], done: @escaping () -> Void = {}) {
+        guard !notes.isEmpty else { return }
+        let overlays = self.overlays
+        let flow = DriveOnlyFlow(model: model, overlays: overlays)
+        guard notes.count > 1 else {
+            return flow.withContent(notes[0]) { PDFSaver.save($0, notify: { overlays.notify($0) }, done: done) }
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = uiText("저장")
+        panel.message = uiText("노트 %@개를 PDF로 저장할 폴더를 고르세요.", "\(notes.count)")
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        flow.withContents(notes) { ready, missed in
+            overlays.notify(uiText("PDF %@개를 저장하는 중이에요.", "\(ready.count)"))
+            Task.detached(priority: .userInitiated) {
+                var saved: [URL] = [], failed = missed
+                for note in ready {
+                    let url = PDFFiles.free(folder, name: note.name)
+                    do { try NoteContent(note: note).exportPDF(to: url); saved.append(url) } catch { failed += 1 }
+                }
+                await MainActor.run { [saved, failed] in
+                    if failed == 0 { overlays.notify(uiText("PDF %@개를 저장했어요.", "\(saved.count)")); done() }
+                    else { overlays.notify(uiText("PDF %1$@개를 저장했어요. %2$@개는 저장하지 못했어요.", "\(saved.count)", "\(failed)")) }
+                    if !saved.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(saved) }
+                }
+            }
+        }
+    }
+
+    private func tagged(_ tag: String) -> [LocalNote] { LibraryTags.notes(with: tag, model: model) }
+
+    func renameTag(_ tag: String) {
+        let notes = tagged(tag)
+        let model = self.model, overlays = self.overlays, shelf = self.shelf
+        nameDialog(uiText("태그 이름 바꾸기"), hint: uiText("새 이름"), initial: tag, action: uiText("library.rename"),
+                   check: { NoteTags.clean($0) == nil ? uiText("태그는 띄어쓰기 없이 24자까지 쓸 수 있어요.") : nil }) { name in
+            guard let clean = NoteTags.clean(name), clean != tag else { return }
+            DriveOnlyFlow(model: model, overlays: overlays).withContents(notes) { ready, missed in
+                let failed = (try? model.library.renameTag(tag, to: clean, ids: ready.map(\.id))) ?? [:]
+                model.reloadNotes()
+                if Shelf.tagName(shelf.wrappedValue).map(NoteTags.key) == NoteTags.key(tag) { shelf.wrappedValue = Shelf.tag(clean) }
+                Self.report(failed.count + missed, of: notes.count, overlays: overlays, done: uiText("태그 이름을 바꿨어요."), failure: failed.values.first)
+            }
+        }
+    }
+
+    func removeTag(_ tag: String) {
+        let notes = tagged(tag)
+        let model = self.model, overlays = self.overlays, shelf = self.shelf
+        overlays.show(DialogSpec(title: uiText("#%@ 태그를 지울까요?", tag),
+                                 message: uiText("노트 %@개에서 이 태그를 떼어요. 노트는 그대로 남아요.", "\(notes.count)"),
+                                 icon: "ic_trash_2", tone: .danger,
+                                 buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                                           DialogButton(label: uiText("태그 지우기"), role: .danger) {
+            DriveOnlyFlow(model: model, overlays: overlays).withContents(notes) { ready, missed in
+                let failed = model.library.removeTag(tag, ids: ready.map(\.id))
+                model.reloadNotes()
+                if Shelf.tagName(shelf.wrappedValue).map(NoteTags.key) == NoteTags.key(tag) { shelf.wrappedValue = Shelf.all }
+                Self.report(failed.count + missed, of: notes.count, overlays: overlays, done: uiText("태그를 지웠어요."), failure: failed.values.first)
+            }
+        }]))
+    }
+
+    static func report(_ left: Int, of total: Int, overlays: Overlays, done: String, failure: Error? = nil) {
+        if left == 0 { overlays.notify(done) }
+        else if left == 1, let failure { overlays.notify(uiError(failure)) }
+        else { overlays.notify(uiText("노트 %1$@개 중 %2$@개는 바꾸지 못했어요.", "\(total)", "\(left)")) }
     }
 
     func emptyTrash() {
@@ -362,5 +454,41 @@ struct LibraryFlows {
                 uiText("library.delete_all_permanently")) {
             do { try model.purgeNotes(ids) } catch { fail(error) }
         }
+    }
+}
+
+struct NoteNameList: View {
+    let notes: [LocalNote]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(notes.prefix(4), id: \.id) { note in
+                HStack(spacing: 8) {
+                    Icon(name: note.kind == .pdf ? "ic_file_text" : "ic_notebook_text", size: 15, tint: Pal.muted)
+                    Text(note.name).font(.system(size: 13)).foregroundStyle(Pal.ink).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            if notes.count > 4 {
+                Text(uiText("외 %@개", "\(notes.count - 4)")).font(.system(size: 13)).foregroundStyle(Pal.muted).padding(.leading, 23)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Pal.bg))
+        .padding(.horizontal, 24).padding(.bottom, 16)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+enum PDFFiles {
+    static func free(_ folder: URL, name: String) -> URL {
+        let base = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        var url = folder.appending(path: base + ".pdf")
+        var n = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appending(path: "\(base) \(n).pdf")
+            n += 1
+        }
+        return url
     }
 }

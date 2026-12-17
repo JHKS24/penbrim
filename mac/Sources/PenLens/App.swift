@@ -11,6 +11,7 @@ struct PenLensApp: App {
 
     init() {
         ScreenMode.current.apply()
+        TextUndoRelay.shared.start()
     }
 
     var body: some Scene {
@@ -37,22 +38,42 @@ struct PenLensApp: App {
             CommandMenu(uiText("common.note")) {
                 Button(uiText("library.refresh")) { Task { await boot.model?.refresh() } }
                     .keyboardShortcut("r")
-                    .disabled(boot.model?.syncing ?? true)
+                    .disabled((boot.model?.syncing ?? true) || MainWindows.shared.frontCovered)
             }
             CommandGroup(after: .toolbar) { NoteColorsCommand(screen: darkScreen) }
+            SettingsCommand()
         }
-        Settings {
-            if let model = boot.model, let ai = boot.ai {
-                SettingsWindow()
-                    .environment(\.locale, InterfaceLanguage.shared.locale)
-                    .environment(model)
-                    .environment(ai)
-                    .focusEffectDisabled()
-                    .frame(width: 960, height: 680)
-            }
-        }
-        .windowStyle(.hiddenTitleBar)
     }
+}
+
+struct SettingsCommand: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button(uiText("set.title")) { open() }
+                .keyboardShortcut(",")
+        }
+    }
+
+    @MainActor private func open() {
+        let windows = MainWindows.shared
+        let hosts = windows.hosts.filter { $0.value.window != nil }
+        if let target = hosts.first(where: { $0.value.window?.isKeyWindow == true })
+            ?? hosts.first(where: { $0.key == windows.front })
+            ?? hosts.first(where: { $0.value.window?.isVisible == true }) {
+            target.value.window?.makeKeyAndOrderFront(nil)
+            windows.settingsRequest = SettingsRequest(window: target.key)
+            return
+        }
+        windows.settingsRequest = SettingsRequest(window: nil)
+        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { openWindow(id: "main") }
+    }
+}
+
+struct SettingsRequest: Equatable {
+    let id = UUID()
+    let window: UUID?
 }
 
 struct NewWindowCommand: Commands {
@@ -70,10 +91,60 @@ struct NewWindowCommand: Commands {
 final class MainWindows {
     static let shared = MainWindows()
     var front: UUID?
+    @ObservationIgnored var hosts: [UUID: WindowHost] = [:]
+    @ObservationIgnored private var recent: [UUID] = []
+    var settingsRequest: SettingsRequest?
+    private var covered: Set<ObjectIdentifier> = []
+
+    func register(_ token: UUID, _ host: WindowHost) {
+        hosts[token] = host
+        if !recent.contains(token) { recent.append(token) }
+    }
+
+    func makeFront(_ token: UUID) {
+        if front != token { front = token }
+        recent.removeAll { $0 == token }
+        recent.append(token)
+    }
+
+    func close(_ token: UUID) {
+        hosts[token] = nil
+        recent.removeAll { $0 == token }
+        if front == token { front = nil }
+    }
+
+    func isFront(_ token: UUID) -> Bool {
+        let attached = Set(hosts.filter { $0.value.window != nil }.keys)
+        let alive = attached.isEmpty ? Set(hosts.keys) : attached
+        let key = hosts.first { $0.value.window?.isKeyWindow == true }?.key
+        return FrontWindow.pick(front: front, recent: recent, key: key, alive: alive) == token
+    }
+
+    func setCovered(_ on: Bool, in window: NSWindow) {
+        if on { covered.insert(ObjectIdentifier(window)) } else { covered.remove(ObjectIdentifier(window)) }
+    }
+
+    func isCovered(_ window: NSWindow?) -> Bool { window.map { covered.contains(ObjectIdentifier($0)) } ?? false }
+
+    var frontCovered: Bool { isCovered(front.flatMap { hosts[$0]?.window }) }
 }
 
 final class WindowHost {
     weak var window: NSWindow?
+    weak var responder: NSResponder?
+}
+
+@MainActor enum CoverFocus {
+    static func change(_ on: Bool, blocks: Bool, window: NSWindow, host: WindowHost) {
+        if on {
+            let responder = window.firstResponder
+            host.responder = (responder as? NSText)?.isFieldEditor == true ? nil : responder
+            if blocks { window.makeFirstResponder(nil) }
+        } else if let view = host.responder as? NSView, view.window === window {
+            window.makeFirstResponder(view)
+            host.responder = nil
+        }
+    }
 }
 
 @MainActor final class SyncTermination: NSObject, NSApplicationDelegate {
@@ -105,7 +176,7 @@ final class Boot {
     private(set) var waiting = false
 
     init() {
-        let keychain = Keychain()
+        let keychain = Keychain(service: TestMode.current.service)
         guard !keychain.settled else { start(); return }
         Task {
             let slow = Task { try? await Task.sleep(for: .milliseconds(700)); if !Task.isCancelled { waiting = true } }
@@ -146,41 +217,58 @@ struct RootView: View {
     @Environment(\.openWindow) private var openWindow
     @Binding var openID: String?
     @State private var shelf = Shelf.all
+    @State private var openAt: Int?
     @State private var fullScreen = false
     @State private var overlays = Overlays()
     @State private var router = BackRouter()
     @State private var host = WindowHost()
     @State private var token = UUID()
+    @State private var importer = PDFImporter()
 
     var body: some View {
         ZStack {
-            if model.notes.isEmpty && !isConnected {
-                ConnectView()
-            } else if let note = model.notes.first(where: { $0.id == openID }) {
-                NoteScreen(note: note, openRecordNote: { target in
-                    if target.id != note.id { DriveOnlyFlow(model: model, overlays: overlays).withContent(target) { open($0) } }
-                }) { model.markOpened(note); openID = nil }
-                    .id(note.id)
-            } else {
-                LibraryScreen(shelf: $shelf) { note in
-                    DriveOnlyFlow(model: model, overlays: overlays).withContent(note) { open($0) }
+            Group {
+                if let note = model.notes.first(where: { $0.id == openID }) {
+                    NoteScreen(note: note, startAt: openAt, openRecordNote: { target in
+                        if target.id != note.id { DriveOnlyFlow(model: model, overlays: overlays).withContent(target) { open($0) } }
+                    }) { model.markOpened(note); openID = nil }
+                        .id(note.id)
+                } else if importer.job?.shown == true {
+                    PDFImportScreen(importer: importer) { open($0) }
+                } else {
+                    LibraryScreen(shelf: $shelf, open: { note, position in
+                        DriveOnlyFlow(model: model, overlays: overlays).withContent(note) { open($0, at: position) }
+                    }, importer: importer)
                 }
+            }
+            .disabled(overlays.blocksScreen)
+            .accessibilityHidden(overlays.blocksScreen)
+            if overlays.settings != nil {
+                GeometryReader { SettingsCard(window: $0.size) }
+                    .disabled(overlays.dialog != nil)
+                    .transition(.opacity)
             }
             OverlayLayer()
         }
         .coordinateSpace(name: "root")
         .environment(overlays)
         .environment(\.backRouter, router)
+        .environment(\.panelWindow, token)
         .navigationTitle(model.notes.first { $0.id == openID }?.name ?? "Penbrim")
         .background(WindowReader { window in
             host.window = window
             router.window = window
-            if window.isKeyWindow || MainWindows.shared.front == nil { MainWindows.shared.front = token }
+            if window.isKeyWindow || MainWindows.shared.front == nil { MainWindows.shared.makeFront(token) }
             DispatchQueue.main.async { if !(window.firstResponder is NSText) { window.makeFirstResponder(nil) } }
         })
         .onAppear {
             router.overlays = overlays
             router.install()
+            let shown = $openID
+            importer.showLibrary = { shown.wrappedValue = nil }
+            MainWindows.shared.register(token, host)
+            ai.windowOpened(token)
+            takeSettingsRequest()
             if let id = openID {
                 if let note = model.notes.first(where: { $0.id == id }), !note.driveOnly { model.markOpened(note) }
                 else if !model.notes.isEmpty { openID = nil }
@@ -189,14 +277,16 @@ struct RootView: View {
         }
         .onDisappear {
             model.openNotes[token] = nil
-            if MainWindows.shared.front == token { MainWindows.shared.front = nil }
+            if let window = host.window { MainWindows.shared.setCovered(false, in: window) }
+            MainWindows.shared.close(token)
+            ai.windowClosed(token)
             if let id = openID {
                 let model = model, ai = ai
                 DispatchQueue.main.async { try? Self.discardIfUntouched(id, model: model, ai: ai) }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-            if let window = note.object as? NSWindow, window === host.window { MainWindows.shared.front = token }
+            if let window = note.object as? NSWindow, window === host.window { MainWindows.shared.makeFront(token) }
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(Pal.bg)
@@ -215,10 +305,13 @@ struct RootView: View {
         }
         .onChange(of: openID) { old, id in
             model.openNotes[token] = id
+            if id == nil { openAt = nil }
             if let old, old != id { DispatchQueue.main.async { left(old) } }
         }
+        .onChange(of: MainWindows.shared.settingsRequest) { _, _ in takeSettingsRequest() }
+        .onChange(of: overlays.covers) { _, on in coverShown(on) }
         .onChange(of: model.backup) { _, state in announce(state) }
-        .onAppear { announce(model.backup) }
+        .onAppear { DispatchQueue.main.async { announce(model.backup) } }
         .onReceive(NotificationCenter.default.publisher(for: .penLensAskPassphrase)) { _ in
             guard front else { return }
             host.window?.makeKeyAndOrderFront(nil)
@@ -228,8 +321,20 @@ struct RootView: View {
             if let openID, !ids.contains(openID) { self.openID = nil }
         }
         .onChange(of: model.folders) { _, folders in
-            while !Shelf.reserved.contains(shelf) && !folders.contains(shelf) { shelf = Shelf.up(shelf) }
+            while Shelf.isFolder(shelf) && !folders.contains(shelf) { shelf = Shelf.up(shelf) }
         }
+    }
+
+    private func takeSettingsRequest() {
+        guard let request = MainWindows.shared.settingsRequest, request.window == token || request.window == nil else { return }
+        MainWindows.shared.settingsRequest = nil
+        overlays.openSettings()
+    }
+
+    private func coverShown(_ on: Bool) {
+        guard let window = host.window else { return }
+        MainWindows.shared.setCovered(on, in: window)
+        CoverFocus.change(on, blocks: overlays.blocksScreen, window: window, host: host)
     }
 
     private func left(_ id: String) {
@@ -239,37 +344,27 @@ struct RootView: View {
     }
 
     static func discardIfUntouched(_ id: String, model: AppModel, ai: AIModel) throws {
-        guard let fresh = model.freshNote, fresh.id == id else { return }
-        model.freshNote = nil
-        guard let note = model.library.note(id: id), note.kind == .note, note.name == fresh.name, note.pages <= 1 else { return }
-        let names = note.attachmentNames()
-        let list = note.directory.appending(path: "attach.json")
-        let unreadable = names.isEmpty && FileManager.default.fileExists(atPath: list.path)
-            && ((try? Data(contentsOf: list)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [Any] }.map { !$0.isEmpty } ?? true)
-        guard !unreadable, !names.contains(PageNotes.name), note.mediaAttachmentNames().isEmpty,
-              note.recordingItems().isEmpty, NoteContent(note: note).isBlank else { return }
+        guard let fresh = model.freshNotes[id], !model.openNotes.values.contains(id) else { return }
+        model.freshNotes[id] = nil
         let space = ai.conversations.read(id)
         guard space.memories.isEmpty, space.conversations.allSatisfy({ $0.turns.isEmpty }) else { return }
-        try model.purgeNotes([id])
+        try model.discardFresh(id, fresh)
     }
 
-    private func open(_ note: LocalNote) {
+    private func open(_ note: LocalNote, at position: Int? = nil) {
         if model.openNotes.contains(where: { $0.key != token && $0.value == note.id }) {
             openWindow(id: "main", value: note.id)
             return
         }
         model.markOpened(note)
+        openAt = position
         openID = note.id
     }
 
-    private var front: Bool { MainWindows.shared.front == nil || MainWindows.shared.front == token }
-
-    private var isConnected: Bool {
-        if case .connected = model.link { return true }
-        return false
-    }
+    private var front: Bool { MainWindows.shared.isFront(token) }
 
     private func announce(_ state: BackupState) {
+        guard front else { return }
         switch state {
         case .locked:
             overlays.notify(uiText("app.your_tablet_backup_is_encrypted"), action: uiText("app.enter_passphrase"), sticky: true) { askPassphrase() }
@@ -287,9 +382,10 @@ struct RootView: View {
         overlays.show(DialogSpec(
             title: uiText("app.enter_sync_passphrase"),
             message: uiText("app.enter_the_passphrase_you_set_under_backup_and_sync"),
+            icon: "ic_lock",
             content: AnyView(PassphraseField(form: form) { unlock(form) }),
-            buttons: [DialogButton(label: uiText("c.cancel")) {},
-                      DialogButton(label: uiText("app.ok"), keepOpen: true) { unlock(form) }]))
+            buttons: [DialogButton(label: uiText("c.cancel"), role: .cancel) {},
+                      DialogButton(label: uiText("app.ok"), role: .primary, keepOpen: true) { unlock(form) }]))
     }
 
     private func unlock(_ form: PassphraseForm) {

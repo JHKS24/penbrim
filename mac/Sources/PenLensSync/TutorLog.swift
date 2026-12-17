@@ -72,14 +72,14 @@ struct TutorAttachments {
     func read(_ id: String, _ name: String) -> Data? { library.note(id: id)?.attachment(name) }
     func write(_ id: String, _ name: String, _ data: Data?) throws {
         try NoteFiles.lock.withLock {
-            guard let note = library.note(id: id), !note.driveOnly else { throw NoteEditError("노트를 먼저 받아 주세요.") }
+            guard let note = library.note(id: id), !note.driveOnly else { throw NoteEditError(.edt063) }
             var record = try LocalEdits.read(in: note.directory) ?? LocalEdits(base: note.sha,
                 since: Int64(Date().timeIntervalSince1970 * 1000), generation: try library.editGeneration(id: id))
             let previous = record.generation
             record.generation += 1
             try record.write(in: note.directory)
             try NoteAttachments(note).publish([(name, data)])
-            NoteFiles.attachmentChanged(in: note.directory, from: previous, to: record.generation)
+            NoteFiles.editorSafeChange(in: note.directory, from: previous, to: record.generation)
             library.edited(id: id)
         }
     }
@@ -123,7 +123,7 @@ public struct TutorLogStore {
         let entry = TutorMemoryEntry(id: UUID().uuidString, at: Int64(Date().timeIntervalSince1970 * 1000), tag: tag, text: text)
         try NoteFiles.lock.withLock {
             var log = read(noteId)
-            guard log.memory.count < 200 else { throw NoteEditError("Tutor memory already has 200 entries.") }
+            guard log.memory.count < 200 else { throw NoteEditError(.edt064) }
             log.memory.append(entry); try save(noteId, log)
         }
         return entry
@@ -154,7 +154,7 @@ public struct TutorLogStore {
             log.sessions.remove(at: log.sessions.indices.min { log.sessions[$0].at < log.sessions[$1].at }!)
             data = try JSONEncoder().encode(log)
         }
-        guard data.count <= Self.cap else { throw NoteEditError("Tutor memory exceeds 4 MB.") }
+        guard data.count <= Self.cap else { throw NoteEditError(.edt065) }
         try attachments.write(id, Self.name, data)
     }
     private static func cappedSessions(_ input: [TutorSession]) -> [TutorSession] {

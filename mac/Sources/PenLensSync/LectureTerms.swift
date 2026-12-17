@@ -7,7 +7,7 @@ enum LectureTerms {
         let s = text.precomposedStringWithCanonicalMapping.lowercased()
         var out: [String: Int] = [:]
         func matches(_ pattern: String) -> [String] {
-            let r = try! NSRegularExpression(pattern: pattern)
+            guard let r = try? NSRegularExpression(pattern: pattern) else { return [] }
             return r.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { String(s[Range($0.range, in: s)!]) }
         }
         for word in matches("[a-z][a-z0-9]{2,}") {
