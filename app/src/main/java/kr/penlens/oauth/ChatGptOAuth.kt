@@ -49,6 +49,14 @@ private fun checkOAuth(condition: Boolean, code: ErrorCode) {
 private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 private fun token(value: String) = value.isNotBlank() && value.length <= 32768 && value.all { it.code in 33..126 }
 
+class SignInHost(val hostId: String, val previous: ChatGptSession?)
+
+fun signInHost(old: ChatGptSession?, switching: Boolean, stored: String,
+               fresh: () -> String = { "urn:uuid:" + java.util.UUID.randomUUID() }): SignInHost {
+    val previous = if (switching) null else old
+    return SignInHost(previous?.hostId ?: stored.ifBlank(fresh), previous)
+}
+
 class ChatGptOAuthException(line: ErrorLine, val invalidGrant: Boolean = false) : Exception(line.korean), Coded {
     constructor(message: String, invalidGrant: Boolean = false) : this(ErrorText.app(message), invalidGrant)
     override val errorCode = line.code

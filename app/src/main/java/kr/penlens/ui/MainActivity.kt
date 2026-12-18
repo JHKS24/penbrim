@@ -33,6 +33,7 @@ import kr.penlens.context.Turn
 import kr.penlens.oauth.ChatGptOAuth
 import kr.penlens.oauth.ChatGptSession
 import kr.penlens.oauth.ChatGptOAuthException
+import kr.penlens.oauth.signInHost
 import android.widget.CheckBox
 import android.widget.ScrollView
 import kr.penlens.domain.Answer
@@ -1870,11 +1871,9 @@ open class MainActivity : Activity() {
             "signin", "relogin", "switch" -> {
                 if (oauthAttempt != null) { done(getString(R.string.label_finish_signing_in_with_your_browser)); return }
                 val old = oauthSession()
-                val host=credentials.value("chatgpt.host").ifBlank {
-                    "urn:uuid:" + java.util.UUID.randomUUID().toString()
-                }
-                credentials.setValue("chatgpt.host",host)
-                val attempt = try { account.start(host, if (action == "switch") null else old) }
+                val plan = signInHost(old, action == "switch", credentials.value("chatgpt.host"))
+                credentials.setValue("chatgpt.host", plan.hostId)
+                val attempt = try { account.start(plan.hostId, plan.previous) }
                     catch (e: ChatGptOAuthException) { done(e.shown(this@MainActivity) ?: getString(R.string.label_could_not_start_sign_in)); return }
                 oauthAttempt=attempt
                 val version=++oauthSerial
