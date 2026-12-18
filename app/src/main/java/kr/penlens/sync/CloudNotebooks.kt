@@ -105,12 +105,13 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     private var automatic: AutomaticPass?
         get() = pass.get()
         set(value) = pass.set(value)
-    private class AutomaticPass(val excluded: Set<String>, val progress: (Int, Int, Boolean) -> Unit) { var heartbeat = 0L }
+    private class AutomaticPass(val excluded: Set<String>, val progress: (Int, Int, Boolean) -> Unit, val stage: (SyncStage) -> Unit = {}) { var heartbeat = 0L }
     private data class IdleDrive(val target: GoogleDriveTarget, val drive: DriveFolder, val local: Long, val remote: Long, val heartbeat: Long)
     private var idleDrive: IdleDrive? = null
 
     internal fun syncAutomatic(target: CloudTarget, excluded: Set<String> = emptySet(),
                                received: (Set<String>) -> Unit = {}, force: Boolean = false, beforeSync: () -> Unit = {},
+                               stage: (SyncStage) -> Unit = {},
                                progress: (Int, Int, Boolean) -> Unit = { _, _, _ -> }): SyncResult = SyncGate.run {
         val previous = idleDrive?.takeIf { it.target === target }
         idleDrive = null
@@ -129,7 +130,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             previous?.drive ?: DriveFolder(it).also { d -> d.indexed(context.filesDir.resolve("sync-index/${driveScope(d)}")) }
         }
         if (drive != null && remote == null) remote = drive.pollChanges()
-        automatic = AutomaticPass(excluded, progress)
+        automatic = AutomaticPass(excluded, progress, stage)
         try {
             val (dav, scope, plain) = open(target, drive)
             pruneBackups()
@@ -140,7 +141,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 if (target is GoogleDriveTarget && macTranscription.exchange(dav, scope) {
                         imported += it; received(setOf(it))
                     } > 0) {
-                    automatic = AutomaticPass((excluded - imported) + result.failed.keys, progress)
+                    automatic = AutomaticPass((excluded - imported) + result.failed.keys, progress, automatic!!.stage)
                     val extra = run(dav, scope, stage, pull = false)
                     result.copy(uploaded = result.uploaded + extra.uploaded, deferred = result.deferred + extra.deferred,
                         heldUploads = result.heldUploads + extra.heldUploads, failed = result.failed + extra.failed)
@@ -394,7 +395,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val active = incremental.active(false)
         SyncCapabilities.check(context, incremental, alreadyV2 = active)
         if (active || incremental.active(false)) {
-            val result = incremental.run(pull, excluded + issues.keys, progress = automatic?.progress ?: { _, _, _ -> })
+            val result = incremental.run(pull, excluded + issues.keys, stage = automatic?.stage ?: {}, progress = automatic?.progress ?: { _, _, _ -> })
             automatic?.heartbeat = incremental.heartbeat
             return done(result)
         }

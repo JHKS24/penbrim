@@ -314,6 +314,9 @@
     <string name="sync_paused_reason">"Sync paused: %1$s"</string>
     <string name="sync_waiting_reason">"Sync waiting: %1$s"</string>
     <string name="sync_progress">"Syncing %1$d/%2$d"</string>
+    <string name="sync_stage_check">"Checking for changes"</string>
+    <string name="sync_stage_resume">"Uploading pending files"</string>
+    <string name="sync_stage_cleanup">"Cleaning up unused files"</string>
     <string name="text_size">"Font size"</string>
     <string name="tool_ai">"AI assistant"</string>
     <string name="tool_ai_d">"AI panel (touch and hold for AI tools)"</string>

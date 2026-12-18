@@ -1261,7 +1261,12 @@ open class MainActivity : Activity() {
         val state = kr.penlens.sync.AutoSync.state
         val message = when (state) {
             kr.penlens.sync.AutoSync.State.WaitingForWifi -> getString(R.string.sync_wait_wifi)
-            is kr.penlens.sync.AutoSync.State.Running -> if (state.total > 0) getString(R.string.sync_progress, state.done, state.total) else getString(R.string.ui_syncing)
+            is kr.penlens.sync.AutoSync.State.Running -> when (state.stage) {
+                kr.penlens.sync.SyncStage.CHECK -> getString(R.string.sync_stage_check)
+                kr.penlens.sync.SyncStage.RESUME -> getString(R.string.sync_stage_resume)
+                kr.penlens.sync.SyncStage.CLEANUP -> getString(R.string.sync_stage_cleanup)
+                kr.penlens.sync.SyncStage.NOTES -> if (state.total > 0) getString(R.string.sync_progress, state.done, state.total) else getString(R.string.ui_syncing)
+            }
             is kr.penlens.sync.AutoSync.State.Pending -> resources.getQuantityString(R.plurals.pending_sync_notes, state.notes, state.notes)
             is kr.penlens.sync.AutoSync.State.Failed -> if (state.needsReconnect) getString(R.string.sync_failed)
                 else getString(if (state.retryAt != null) R.string.sync_waiting_reason else R.string.sync_paused_reason, ErrorShown.stored(this@MainActivity, state.message))

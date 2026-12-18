@@ -13,9 +13,10 @@ import kr.penlens.error.ErrorCode
 internal class DriveUpload(private val drive: DriveFolder) {
     fun put(name: String, file: File, properties: Map<String, String>, journal: File, index: DriveChanges?): Int {
         require(REMOTE_NAME.matches(name))
-        if (index?.pick(name) != null) return 412
+        if (index?.pick(name) != null) { journal.delete(); return 412 }
         val prior = journal.takeIf { it.isFile }?.let { JSONObject(it.readText()) }
-        if (prior != null && index?.lookup(drive, name) != null) return 412
+        fun existsOnDrive(): Boolean = if (index != null) index.lookup(drive, name) != null else drive.size(name) != null
+        if (prior != null && existsOnDrive()) { journal.delete(); return 412 }
         val state = prior ?: JSONObject().put("name", name).put("size", file.length()).put("offset", 0)
         if (state.getString("name") != name || state.getLong("size") != file.length()) throw CodedIOException(ErrorCode.DRV_520)
         fun save() = DriveChanges.atomic(journal, state.toString().toByteArray())
@@ -32,10 +33,25 @@ internal class DriveUpload(private val drive: DriveFolder) {
             }) { conn, code -> if (code !in 200..201) drive.failed(conn, code); drive.json(drive.body(conn)) }
         } else {
             var complete: JSONObject? = null
-            var resumes = 0
+            var probeSavedSession = state.has("session")
+            var expired = false
+            var restarts = 0
+            fun expireSession(): JSONObject? {
+                state.remove("session")
+                state.put("offset", 0)
+                save()
+                expired = true
+                return null
+            }
             while (complete == null) {
                 SyncGate.checkpoint()
                 if (!state.has("session")) {
+                    if (expired) {
+                        if (existsOnDrive()) { journal.delete(); return 412 }
+                        if (restarts >= MAX_SESSION_RESTARTS) throw CodedIOException(ErrorCode.DRV_522)
+                        restarts++
+                        expired = false
+                    }
                     val bytes = meta.toString().toByteArray()
                     val session = drive.call("POST", "/upload/drive/v3/files?uploadType=resumable&fields=${DriveChanges.enc(DriveChanges.FIELDS)}", prepare = { conn ->
                         conn.setRequestProperty("X-Upload-Content-Type", "application/octet-stream")
@@ -44,7 +60,8 @@ internal class DriveUpload(private val drive: DriveFolder) {
                     }) { conn, code -> if (code != 200) drive.failed(conn, code); conn.getHeaderField("Location") ?: throw CodedIOException(ErrorCode.DRV_521) }
                     state.put("session", drive.uploadPath(session)).put("offset", 0)
                     save()
-                } else if (resumes++ == 0) {
+                } else if (probeSavedSession) {
+                    probeSavedSession = false
                     complete = drive.call("PUT", state.getString("session"), prepare = { conn ->
                         conn.setRequestProperty("Content-Range", "bytes */${file.length()}")
                         drive.send(conn, "application/octet-stream", 0) {}
@@ -52,7 +69,7 @@ internal class DriveUpload(private val drive: DriveFolder) {
                         when (code) {
                             200, 201 -> drive.json(drive.body(conn))
                             308 -> { state.put("offset", offset(conn.getHeaderField("Range"), file.length())); save(); null }
-                            404, 410 -> { state.remove("session"); state.put("offset", 0); save(); null }
+                            404, 410 -> expireSession()
                             else -> drive.failed(conn, code)
                         }
                     }
@@ -73,7 +90,7 @@ internal class DriveUpload(private val drive: DriveFolder) {
                     when (code) {
                         200, 201 -> drive.json(drive.body(conn))
                         308 -> { val next = offset(conn.getHeaderField("Range"), file.length()); if (next <= position) throw CodedIOException(ErrorCode.DRV_524); state.put("offset", next); save(); null }
-                        404, 410 -> { state.remove("session"); state.put("offset", 0); save(); null }
+                        404, 410 -> expireSession()
                         else -> drive.failed(conn, code)
                     }
                 }
@@ -86,6 +103,10 @@ internal class DriveUpload(private val drive: DriveFolder) {
         journal.delete()
         return 201
     }
+    private companion object {
+        const val MAX_SESSION_RESTARTS = 2
+    }
+
     private fun offset(range: String?, size: Long): Long {
         if (range == null) return 0
         val last = Regex("bytes=0-([0-9]+)").matchEntire(range)?.groupValues?.get(1)?.toLongOrNull() ?: throw CodedIOException(ErrorCode.DRV_527)

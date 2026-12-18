@@ -189,15 +189,18 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         item.delete(); plain.delete()
         return row
     }
-    private fun resumeOutbox(excluded: Set<String>, focus: Set<String>?): Int {
+    private fun resumeOutbox(excluded: Set<String>, focus: Set<String>?, stage: (SyncStage) -> Unit): Int {
         var count = 0
+        var announced = false
         store.outbox.listFiles().orEmpty().filter { it.name.matches(Regex("row-[a-f0-9-]{36}-[0-9]+[.]json")) }
             .sortedBy { it.nameWithoutExtension.substringAfterLast('-').toLong() }
             .forEach { file ->
                 val id = DeltaFormat.parse(file.readBytes(), 16L shl 20).getJSONObject("row").getString("id")
                 if (id in excluded || id in failures || (focus != null && id !in focus)) return@forEach
+                if (!announced) { announced = true; stage(SyncStage.RESUME) }
                 try { send(file); count++ } catch (error: Exception) { failed(id, error) }
             }
+        if (announced) stage(SyncStage.CHECK)
         return count
     }
     private fun legacyRows(): Map<String, String> {
@@ -212,9 +215,10 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         return latest.filter { (id, row) -> rows.none { it.id == id } && erased[id].let { gone -> gone == null || (gone.isNotEmpty() && gone != row.getString("sha256")) } }
             .mapValues { (_, row) -> row.getString("sha256") }
     }
-    fun run(pull: Boolean, excluded: Set<String>, focus: Set<String>? = null, progress: (Int, Int, Boolean) -> Unit): SyncResult {
+    fun run(pull: Boolean, excluded: Set<String>, focus: Set<String>? = null, stage: (SyncStage) -> Unit = {},
+            progress: (Int, Int, Boolean) -> Unit): SyncResult {
         failures.clear()
-        var uploaded = resumeOutbox(excluded, focus); var added = 0; var updated = 0; var removed = 0; var conflicts = 0
+        var uploaded = resumeOutbox(excluded, focus, stage); var added = 0; var updated = 0; var removed = 0; var conflicts = 0
         val deferred = linkedSetOf<String>()
         val heldUploads = mutableSetOf<String>()
         val legacy = legacyRows()
@@ -417,7 +421,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
             } else deferred += id
         } catch (error: Exception) { failed(id, error) }
         if (pull && focus == null && failures.isEmpty()) removed += recoverCopies(excluded)
-        try { if (focus == null && failures.isEmpty()) gc.collect(rows, emptyList(), objects) }
+        try { if (focus == null && failures.isEmpty() && gc.collect(rows, emptyList(), objects) { stage(SyncStage.CLEANUP) }) heartbeat = 0L }
         catch (error: Exception) {
             if (SyncRetry.stopsPass(error)) throw error
             heartbeat = 0L

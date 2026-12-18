@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.work.*
+import kr.penlens.error.ErrorLog
 import kr.penlens.storage.LocalNotebooks
 import kr.penlens.storage.NotebookChanges
 import kr.penlens.storage.PageManagement
@@ -31,7 +32,7 @@ object AutoSync {
             val waitingMessage get() = if (waitingForClose > 0) "편집 중인 노트 ${waitingForClose}권은 닫으면 동기화해요." else null
         }
         data class Pending(val notes: Int) : State
-        data class Running(val done: Int, val total: Int, val uploading: Boolean) : State
+        data class Running(val done: Int, val total: Int, val uploading: Boolean, val stage: SyncStage = SyncStage.NOTES) : State
         data class Failed(val message: String, val needsReconnect: Boolean, val retryAt: Long?) : State
     }
     @Volatile var state: State = State.Off
@@ -304,14 +305,16 @@ object AutoSync {
         alarm?.cancel(false); alarm = null
         if (!available(manual) || running) return
         val next = if (onIdle) policy.nextAt() else null
-        if (next == null) {
-            if (state !is State.Failed) emit(if (waitingForWifi() && (onIdle || manual || event != null)) State.WaitingForWifi else idle())
-            return
-        }
-        if (state !is State.Failed) emit(if (waitingForWifi()) State.WaitingForWifi else State.Pending(policy.pending))
+        if (state !is State.Failed) emit(resting(next))
+        if (next == null) return
         val delay = maxOf(next - SystemClock.elapsedRealtime(), retryWait(), 0)
         if (!foreground) { if (!queued) enqueue(delay = delay); return }
         alarm = timer.schedule({ synchronized(guard) { request() } }, delay, TimeUnit.MILLISECONDS)
+    }
+    private fun resting(next: Long? = if (onIdle) policy.nextAt() else null): State = when {
+        next == null -> if (waitingForWifi() && (onIdle || manual || event != null)) State.WaitingForWifi else idle()
+        waitingForWifi() -> State.WaitingForWifi
+        else -> State.Pending(policy.pending)
     }
     private fun request(urgent: Boolean = false, checkRemote: Boolean = false, manual: Boolean = false, replace: Boolean = false) {
         if (!available(manual || this.manual)) { if (!blocked) emit(State.Off); return }
@@ -401,8 +404,12 @@ object AutoSync {
             event = null
             showCheck = explicit || manual || connection.lastSuccess == null
             urgent = false; manual = false; pull = false
-            if (showCheck) emit(State.Running(0, 0, false))
+            if (showCheck) emit(State.Running(0, 0, false, SyncStage.CHECK))
         }
+        var shown = showCheck
+        var phase = SyncStage.CHECK
+        var lastDone = 0
+        var lastTotal = 0
         var outcome = Outcome.DONE
         var retryOffline = false
         var before: Set<String>? = null
@@ -416,15 +423,23 @@ object AutoSync {
                 val books = storage.notebooks()
                 before = books.mapTo(mutableSetOf()) { it.id }
                 beforeTrash = storage.trashed().keys
-                if (showCheck) emit(State.Running(0, books.size, false))
+                if (showCheck) { lastTotal = books.size; emit(State.Running(0, books.size, false, SyncStage.CHECK)) }
                 PageManagement(context, storage, TypedBlocks(context)).recover()
+            }, stage = { next ->
+                phase = next
+                if (next == SyncStage.RESUME || next == SyncStage.CLEANUP) shown = true
+                if (shown) emit(State.Running(lastDone, lastTotal, false, next))
             }) { done, total, uploading ->
-                emit(State.Running(done, total, uploading))
+                shown = true
+                phase = SyncStage.NOTES
+                lastDone = done; lastTotal = total
+                emit(State.Running(done, total, uploading, phase))
             }
             val now = System.currentTimeMillis()
             synchronized(guard) {
                 if (version != connectionVersion) {
                     urgent = true; pull = true
+                    if (state is State.Running) emit(resting())
                     return@pass Outcome.DONE
                 }
                 val transferred = result.uploaded + result.added + result.updated + result.removed + result.conflicts > 0
@@ -467,6 +482,7 @@ object AutoSync {
             synchronized(guard) {
                 if (version != connectionVersion) {
                     urgent = true; pull = true
+                    if (state is State.Running) emit(resting())
                     return@pass Outcome.DONE
                 }
                 connection.cryptoFailure(error)
@@ -484,41 +500,47 @@ object AutoSync {
                 if (blocked) configure()
             }
         } finally {
-            before?.let { prior ->
-                val after = storage.notebooks().map { it.id }.toSet()
-                val afterTrash = storage.trashed().keys
-                val removed = (prior - after) + (afterTrash - beforeTrash)
-                val changed = ((received + (after - prior) + (beforeTrash - afterTrash)).intersect(after)) - removed
-                if (changed.isNotEmpty() || removed.isNotEmpty()) {
-                    main.post { onNotesChanged?.invoke(changed, removed) }
+            try {
+                before?.let { prior ->
+                    val after = storage.notebooks().map { it.id }.toSet()
+                    val afterTrash = storage.trashed().keys
+                    val removed = (prior - after) + (afterTrash - beforeTrash)
+                    val changed = ((received + (after - prior) + (beforeTrash - afterTrash)).intersect(after)) - removed
+                    if (changed.isNotEmpty() || removed.isNotEmpty()) {
+                        main.post { onNotesChanged?.invoke(changed, removed) }
+                    }
                 }
-            }
-            synchronized(guard) {
-                running = false
-                if (outcome == Outcome.YIELDED) {
-                    queued = false
-                    if (foreground && incremental) timer.execute { synchronized(guard) { request(urgent = true, checkRemote = true) } }
-                    else enqueue()
+            } catch (error: Exception) {
+                if (error is InterruptedException) Thread.currentThread().interrupt()
+                ErrorLog.swallowed(error, "AutoSync.notifyChanges")
+            } finally {
+                synchronized(guard) {
+                    running = false
+                    if (outcome == Outcome.YIELDED) {
+                        queued = false
+                        if (foreground && incremental) timer.execute { synchronized(guard) { request(urgent = true, checkRemote = true) } }
+                        else enqueue()
+                    }
+                    if (outcome == Outcome.RETRY) {
+                        if (event == null) event = passEvent
+                        manual = manual || passManual
+                    }
+                    if (outcome == Outcome.RETRY && !periodic) {
+                        if (foregroundPass) {
+                            foregroundFailures++; queued = false
+                            if (foregroundFailures >= 3 || !foreground) enqueue() else {
+                                alarm?.cancel(false)
+                                alarm = timer.schedule({ synchronized(guard) { request(checkRemote = true) } },
+                                    retryWait(), TimeUnit.MILLISECONDS)
+                            }
+                        } else queued = true
+                    }
+                    if (outcome == Outcome.DONE && available(manual)) {
+                        if (pull || manual || (urgent && policy.nextAt() != null)) request() else schedule()
+                    } else if (outcome == Outcome.DONE && !blocked) emit(State.Off)
+                    if (recovery.finished(retryOffline) && recover(usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork)),
+                            inWorker = !direct && !periodic) && !direct && !periodic) outcome = Outcome.DONE
                 }
-                if (outcome == Outcome.RETRY) {
-                    if (event == null) event = passEvent
-                    manual = manual || passManual
-                }
-                if (outcome == Outcome.RETRY && !periodic) {
-                    if (foregroundPass) {
-                        foregroundFailures++; queued = false
-                        if (foregroundFailures >= 3 || !foreground) enqueue() else {
-                            alarm?.cancel(false)
-                            alarm = timer.schedule({ synchronized(guard) { request(checkRemote = true) } },
-                                retryWait(), TimeUnit.MILLISECONDS)
-                        }
-                    } else queued = true
-                }
-                if (outcome == Outcome.DONE && available(manual)) {
-                    if (pull || manual || (urgent && policy.nextAt() != null)) request() else schedule()
-                } else if (outcome == Outcome.DONE && !blocked) emit(State.Off)
-                if (recovery.finished(retryOffline) && recover(usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork)),
-                        inWorker = !direct && !periodic) && !direct && !periodic) outcome = Outcome.DONE
             }
         }
         outcome

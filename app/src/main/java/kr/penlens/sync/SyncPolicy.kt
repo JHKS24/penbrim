@@ -46,6 +46,8 @@ internal class SyncPolicy(var idleMs: Long = 30_000) {
     }
 }
 
+enum class SyncStage { CHECK, RESUME, NOTES, CLEANUP }
+
 internal data class SyncFailure(val message: String, val needsReconnect: Boolean, val retryAt: Long?)
 internal object SyncRetry {
     fun record(failures: MutableMap<String, String>, id: String, error: Exception) {
