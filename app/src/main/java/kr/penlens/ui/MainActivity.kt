@@ -1263,12 +1263,13 @@ open class MainActivity : Activity() {
             kr.penlens.sync.AutoSync.State.WaitingForWifi -> getString(R.string.sync_wait_wifi)
             is kr.penlens.sync.AutoSync.State.Running -> if (state.total > 0) getString(R.string.sync_progress, state.done, state.total) else getString(R.string.ui_syncing)
             is kr.penlens.sync.AutoSync.State.Pending -> resources.getQuantityString(R.plurals.pending_sync_notes, state.notes, state.notes)
-            is kr.penlens.sync.AutoSync.State.Failed -> if (state.needsReconnect) getString(R.string.sync_failed) else getString(R.string.sync_paused_reason, ErrorShown.stored(this@MainActivity, state.message))
+            is kr.penlens.sync.AutoSync.State.Failed -> if (state.needsReconnect) getString(R.string.sync_failed)
+                else getString(if (state.retryAt != null) R.string.sync_waiting_reason else R.string.sync_paused_reason, ErrorShown.stored(this@MainActivity, state.message))
             is kr.penlens.sync.AutoSync.State.Idle -> if (state.waitingForClose > 0) resources.getQuantityString(R.plurals.sync_after_close, state.waitingForClose, state.waitingForClose) else null
             else -> null
         }
         if (message != null) return LibrarySyncBadge(message, when (state) {
-            is kr.penlens.sync.AutoSync.State.Failed -> Palette.danger
+            is kr.penlens.sync.AutoSync.State.Failed -> if (state.needsReconnect || state.retryAt == null) Palette.danger else 0xFFB8821E.toInt()
             is kr.penlens.sync.AutoSync.State.Running, is kr.penlens.sync.AutoSync.State.Pending -> Palette.accent
             else -> 0xFFB8821E.toInt()
         })
@@ -2615,8 +2616,7 @@ open class MainActivity : Activity() {
     private fun apiStatus(error: Throwable): String = also {
         if (error !is ApiProblem && error !is IllegalArgumentException) ErrorLog.swallowed(error, "MainActivity.apiStatus")
     }.let { when {
-        error is java.net.SocketException && !localNetworkAllowed() &&
-            (error.message.orEmpty().contains("EPERM") || error.message.orEmpty().contains("not permitted", true)) ->
+        kr.penlens.sync.SyncRetry.localNetworkRefused(error) && !localNetworkAllowed() ->
             getString(R.string.label_local_network_permission_needed)
         else -> when (error) {
         is ApiProblem, is IllegalArgumentException, is ChatGptOAuthException -> error.message ?: getString(R.string.label_could_not_connect)

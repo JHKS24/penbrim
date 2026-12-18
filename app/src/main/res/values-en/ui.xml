@@ -312,6 +312,7 @@
     <string name="sync_last_auto">"Autosynced %1$s"</string>
     <string name="sync_last_manual">"Synced %1$s"</string>
     <string name="sync_paused_reason">"Sync paused: %1$s"</string>
+    <string name="sync_waiting_reason">"Sync waiting: %1$s"</string>
     <string name="sync_progress">"Syncing %1$d/%2$d"</string>
     <string name="text_size">"Font size"</string>
     <string name="tool_ai">"AI assistant"</string>

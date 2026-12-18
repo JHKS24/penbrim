@@ -47,6 +47,7 @@ object AutoSync {
     private var incremental = false
     private val listeners = CopyOnWriteArraySet<(State) -> Unit>()
     private val policy = SyncPolicy()
+    private val recovery = SyncRecovery()
     private lateinit var context: Context
     private lateinit var prefs: SharedPreferences
     private lateinit var connectivity: ConnectivityManager
@@ -69,6 +70,7 @@ object AutoSync {
     private var blocked = false
     private var retryAt = 0L
     private var failedAt = 0L
+    private var offline = false
     private var lastForeground = -FOREGROUND_MS
 
     fun init(context: Context) = synchronized(guard) {
@@ -82,12 +84,19 @@ object AutoSync {
         manual = prefs.getBoolean("waitingManual", false)
         connectivity = this.context.getSystemService(ConnectivityManager::class.java)
         refreshNetwork()
+        recovery.online = usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork))
         connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { networkChanged() }
-            override fun onLost(network: Network) { networkChanged() }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { networkChanged(caps) }
+            override fun onLost(network: Network) { networkChanged(null) }
         })
         blocked = prefs.getBoolean("blocked", false)
         retryAt = prefs.getString("retryAt", null)?.toLongOrNull() ?: 0
+        offline = SyncRetry.restoredOffline(if (prefs.contains("offline")) prefs.getBoolean("offline", false) else null, blocked, retryAt)
+        SyncRecovery.restored(offline, blocked, retryAt, prefs.getString("failedEvent", null), { prefs.getBoolean(it, false) },
+            prefs.getBoolean("failedManual", false)).let { (failedEvent, failedManual) ->
+            event = failedEvent
+            manual = manual || failedManual
+        }
         failedAt = prefs.getString("failedAt", null)?.toLongOrNull() ?: 0
         if (!blocked && retryWait() > 0) emit(State.Failed(
             prefs.getString("failure", null) ?: "다시 동기화할 때까지 기다려 주세요.", false, retryAt))
@@ -118,8 +127,10 @@ object AutoSync {
             prefs.edit().putBoolean("allowMobileData", value).apply()
             refreshNetwork()
             configure(replacePeriodic = true)
-            if (!running && available(manual) && (queued || manual || event != null || (onIdle && policy.pending > 0))) {
-                val delay = if (manual || event != null) 0L else ((policy.nextAt() ?: 0L) - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+            val resumed = recovery.network(usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork))) && resume(online = true)
+            if (resumed) { urgent = true; pull = true }
+            if (!running && available(manual) && (resumed || queued || manual || event != null || (onIdle && policy.pending > 0))) {
+                val delay = if (resumed || manual || event != null) 0L else ((policy.nextAt() ?: 0L) - SystemClock.elapsedRealtime()).coerceAtLeast(0)
                 enqueue(replace = true, delay = delay)
             } else if (manual || event != null || (foreground && onIdle)) request(checkRemote = true)
             else schedule()
@@ -154,14 +165,15 @@ object AutoSync {
         schedule()
     }
     fun waitingForWifi() = SyncGate.waitForWifi
-    private fun refreshNetwork() {
-        val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        SyncGate.waitForWifi = !allowMobileData && caps != null &&
-            (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
-    }
-    private fun networkChanged() = synchronized(guard) {
+    private fun refreshNetwork() { SyncGate.waitForWifi = held(connectivity.getNetworkCapabilities(connectivity.activeNetwork)) }
+    private fun held(caps: NetworkCapabilities?) = caps != null && SyncRecovery.heldForWifi(allowMobileData,
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR), caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+    private fun usable(caps: NetworkCapabilities?) = caps != null && SyncRecovery.usable(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED), held(caps))
+    private fun networkChanged(caps: NetworkCapabilities?) = synchronized(guard) {
         val wasHeld = waitingForWifi()
-        refreshNetwork()
+        SyncGate.waitForWifi = held(caps)
+        if (recovery.network(usable(caps)) && recover(online = true)) return@synchronized
         if (wasHeld == waitingForWifi()) return@synchronized
         if (waitingForWifi()) {
             if (available(manual) && (onIdle || manual || event != null)) emit(State.WaitingForWifi)
@@ -194,10 +206,26 @@ object AutoSync {
         configure()
         startPolling()
         val now = SystemClock.elapsedRealtime()
-        if (onIdle && now - lastForeground >= FOREGROUND_MS) {
+        if (recover(usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork)))) {
+            lastForeground = now
+        } else if (onIdle && now - lastForeground >= FOREGROUND_MS) {
             lastForeground = now
             request(checkRemote = true)
         } else schedule()
+    }
+    private fun resume(online: Boolean): Boolean {
+        if (!recovery.allow(offline, blocked, retryAt != 0L, available(manual) && (manual || event != null || onIdle),
+                online, waitingForWifi(), SystemClock.elapsedRealtime(), running)) return false
+        retryAt = 0
+        prefs.edit().remove("retryAt").apply()
+        alarm?.cancel(false); alarm = null
+        return true
+    }
+    private fun recover(online: Boolean, inWorker: Boolean = false): Boolean {
+        if (!resume(online)) return false
+        if (inWorker) queued = false
+        request(urgent = true, checkRemote = true, replace = !inWorker)
+        return true
     }
     fun appBackground() = synchronized(guard) {
         stopForeground(if (context.getSystemService(PowerManager::class.java).isInteractive) "leave" else null)
@@ -212,7 +240,7 @@ object AutoSync {
     }
     fun syncNow(reason: String = "manual") = synchronized(guard) {
         blocked = false; retryAt = 0
-        prefs.edit().putBoolean("blocked", false).remove("retryAt").apply()
+        prefs.edit().putBoolean("blocked", false).remove("retryAt").remove("failedEvent").remove("failedManual").apply()
         request(urgent = true, checkRemote = true, manual = true)
     }
     fun connectionChanged() = synchronized(guard) {
@@ -220,7 +248,7 @@ object AutoSync {
         connectionVersion++
         incremental = false; foregroundFailures = 0
         blocked = false; retryAt = 0
-        prefs.edit().putBoolean("blocked", false).remove("retryAt").apply()
+        prefs.edit().putBoolean("blocked", false).remove("retryAt").remove("failedEvent").remove("failedManual").apply()
         timer.execute { synchronized(guard) { configure(); request(checkRemote = true) } }
     }
     fun observe(listener: (State) -> Unit): Closeable {
@@ -285,7 +313,7 @@ object AutoSync {
         if (!foreground) { if (!queued) enqueue(delay = delay); return }
         alarm = timer.schedule({ synchronized(guard) { request() } }, delay, TimeUnit.MILLISECONDS)
     }
-    private fun request(urgent: Boolean = false, checkRemote: Boolean = false, manual: Boolean = false) {
+    private fun request(urgent: Boolean = false, checkRemote: Boolean = false, manual: Boolean = false, replace: Boolean = false) {
         if (!available(manual || this.manual)) { if (!blocked) emit(State.Off); return }
         if (!manual && !this.manual && event == null && !onIdle) return
         this.urgent = this.urgent || urgent
@@ -312,16 +340,17 @@ object AutoSync {
         if (foreground && incremental && foregroundFailures < 3) {
             val online = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
             if (online) {
+                if (replace) { WorkManager.getInstance(context).cancelUniqueWork(ONCE); delayed = false; queuedExpedited = false }
                 queued = true
                 foregroundExecutor.execute {
                     synchronized(guard) { foregroundPass = true }
-                    try { perform(explicit = false, immediate = false, periodic = false, attempt = foregroundFailures) }
+                    try { perform(explicit = false, immediate = false, periodic = false, attempt = foregroundFailures, direct = true) }
                     finally { synchronized(guard) { foregroundPass = false } }
                 }
                 return
             }
         }
-        enqueue()
+        enqueue(replace = replace)
     }
     private fun enqueue(replace: Boolean = false, delay: Long = 0) {
         queued = true
@@ -338,7 +367,8 @@ object AutoSync {
     private fun network() = Constraints.Builder().setRequiredNetworkType(if (allowMobileData) NetworkType.CONNECTED else NetworkType.UNMETERED).build()
 
     internal enum class Outcome { DONE, RETRY, BLOCKED, YIELDED }
-    internal fun perform(explicit: Boolean, immediate: Boolean, periodic: Boolean, attempt: Int, workerEvent: String? = null): Outcome = SyncGate.background pass@{
+    internal fun perform(explicit: Boolean, immediate: Boolean, periodic: Boolean, attempt: Int, workerEvent: String? = null,
+                         direct: Boolean = false): Outcome = SyncGate.background pass@{
         val batch: Map<String, SyncPolicy.Ticket>
         val version: Long
         val excluded: Set<String>
@@ -374,6 +404,7 @@ object AutoSync {
             if (showCheck) emit(State.Running(0, 0, false))
         }
         var outcome = Outcome.DONE
+        var retryOffline = false
         var before: Set<String>? = null
         var beforeTrash: Set<String> = emptySet()
         val received = mutableSetOf<String>()
@@ -411,8 +442,10 @@ object AutoSync {
                 policy.complete(batch, if (result.incremental) result.heldUploads else result.deferred,
                     failed = result.failed.keys, now = SystemClock.elapsedRealtime())
                 if (batch.isNotEmpty() || result.failed.isNotEmpty()) persistDirty()
-                if (retryAt != 0L || blocked) prefs.edit().putBoolean("blocked", false).remove("retryAt").apply()
+                if (retryAt != 0L || blocked || offline) prefs.edit().putBoolean("blocked", false).remove("retryAt").remove("offline")
+                    .remove("failedEvent").remove("failedManual").apply()
                 retryAt = 0
+                offline = false
                 val issue = result.failed.values.firstOrNull()
                 if (issue != null) emit(State.Failed(issue, false, now + ((policy.nextAt() ?: 0) - SystemClock.elapsedRealtime()).coerceAtLeast(0)))
                 else emit(if (policy.pending > 0 && policy.nextAt() != null) State.Pending(policy.pending) else idle())
@@ -440,7 +473,10 @@ object AutoSync {
                 blocked = failure.retryAt == null
                 retryAt = failure.retryAt ?: 0
                 failedAt = System.currentTimeMillis()
-                prefs.edit().putBoolean("blocked", blocked).putString("failure", failure.message)
+                offline = SyncRetry.retryable(error)
+                retryOffline = offline && !blocked
+                prefs.edit().putBoolean("blocked", blocked).putBoolean("offline", offline).putString("failure", failure.message)
+                    .putString("failedEvent", passEvent).putBoolean("failedManual", passManual)
                     .putBoolean("reconnect", failure.needsReconnect).putString("retryAt", failure.retryAt?.toString())
                     .putString("failedAt", failedAt.toString()).apply()
                 emit(State.Failed(failure.message, failure.needsReconnect, failure.retryAt))
@@ -481,6 +517,8 @@ object AutoSync {
                 if (outcome == Outcome.DONE && available(manual)) {
                     if (pull || manual || (urgent && policy.nextAt() != null)) request() else schedule()
                 } else if (outcome == Outcome.DONE && !blocked) emit(State.Off)
+                if (recovery.finished(retryOffline) && recover(usable(connectivity.getNetworkCapabilities(connectivity.activeNetwork)),
+                        inWorker = !direct && !periodic) && !direct && !periodic) outcome = Outcome.DONE
             }
         }
         outcome

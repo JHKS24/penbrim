@@ -64,6 +64,7 @@ internal val ERROR_STRINGS = intArrayOf(
     R.string.error_bak_556,
     R.string.error_bak_557,
     R.string.error_bak_558,
+    R.string.error_bak_559,
     R.string.error_cht_002,
     R.string.error_cht_005,
     R.string.error_cht_006,

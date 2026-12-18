@@ -1,6 +1,8 @@
 package kr.penlens.sync
 
+import kr.penlens.error.Coded
 import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 import kr.penlens.error.ErrorLine
 import kr.penlens.error.ErrorText
 
@@ -48,7 +50,7 @@ internal data class SyncFailure(val message: String, val needsReconnect: Boolean
 internal object SyncRetry {
     fun record(failures: MutableMap<String, String>, id: String, error: Exception) {
         if (stopsPass(error)) throw error
-        failures[id] = error.message ?: "노트 동기화를 다시 시도할게요."
+        failures[id] = text(error, "노트 동기화를 다시 시도할게요.")
     }
     fun stopsPass(error: Exception) = generateSequence<Throwable>(error) { it.cause }.any {
         it is InterruptedException || it is java.util.concurrent.CancellationException ||
@@ -58,6 +60,29 @@ internal object SyncRetry {
             it is java.net.SocketException || it is java.net.UnknownHostException ||
             it is java.io.InterruptedIOException || it is javax.net.ssl.SSLException
     }
+    fun localNetworkRefused(error: Throwable) = error is java.net.SocketException &&
+        (error.message.orEmpty().contains("EPERM") || error.message.orEmpty().contains("not permitted", true))
+    private fun refused(error: Throwable) = error is java.net.ConnectException &&
+        (error.message.orEmpty().contains("ECONNREFUSED") || error.message.orEmpty().contains("Connection refused", true))
+    private fun sslSetup(error: Throwable) = error is javax.net.ssl.SSLKeyException || error is javax.net.ssl.SSLProtocolException &&
+        !error.message.orEmpty().contains("I/O error during system call") &&
+        generateSequence(error.cause) { it.cause }.none { it is java.net.SocketException || it is java.net.SocketTimeoutException }
+    private fun setup(chain: Sequence<Throwable>) = chain.any {
+        it is java.security.cert.CertificateException || it is java.security.cert.CertPathValidatorException ||
+            it is javax.net.ssl.SSLPeerUnverifiedException || localNetworkRefused(it) || refused(it) || sslSetup(it)
+    }
+    private fun internet(error: Throwable) = error is java.net.UnknownHostException || error is java.net.SocketException ||
+        error is java.net.SocketTimeoutException || error is javax.net.ssl.SSLException
+    fun offline(error: Throwable): Boolean {
+        val chain = generateSequence(error) { it.cause }
+        return chain.none { it is Coded && it.errorCode != ErrorCode.SYS_001 } && !setup(chain) && chain.any(::internet)
+    }
+    fun retryable(error: Throwable): Boolean {
+        val chain = generateSequence(error) { it.cause }
+        return !setup(chain) && chain.any { internet(it) || it is Coded && it.errorCode == ErrorCode.DRV_559 }
+    }
+    fun restoredOffline(stored: Boolean?, blocked: Boolean, retryAt: Long): Boolean = stored ?: (!blocked && retryAt != 0L)
+    fun text(error: Throwable, fallback: String): String = if (offline(error)) ErrorCode.BAK_559.korean else error.message ?: fallback
     const val INITIAL_MS = 30_000L
     fun delay(attempt: Int): Long = (INITIAL_MS * (1L shl attempt.coerceIn(0, 10))).coerceAtMost(5 * 60 * 60_000L)
     fun incrementalDelay(attempt: Int): Long = ((1000L shl attempt.coerceIn(0, 6)) + java.util.concurrent.ThreadLocalRandom.current().nextLong(1001)).coerceAtMost(64000)
@@ -69,8 +94,38 @@ internal object SyncRetry {
     fun failure(error: Throwable, attempt: Int, now: Long, incremental: Boolean = false): SyncFailure {
         val auth = generateSequence(error) { it.cause }.any { it is SyncAuthorizationRequired }
         val locked = error is DriveLocked || error is DriveUnsealed
-        return SyncFailure(error.message?.take(240) ?: "동기화하지 못했어요.", auth,
+        return SyncFailure(text(error, "동기화하지 못했어요.").take(240), auth,
             if (auth || locked || error is DeltaFormat.Unsupported || (error as? SyncHttpFailure)?.permanent == true) null else now + maxOf(if (incremental) incrementalDelay(attempt) else delay(attempt), (error as? SyncHttpFailure)?.retryAfterMs ?: 0))
+    }
+}
+
+internal class SyncRecovery(var online: Boolean = false, private var last: Long = -SyncRetry.INITIAL_MS) {
+    private var afterRun = false
+    fun network(online: Boolean): Boolean {
+        val back = !this.online && online
+        this.online = online
+        return back
+    }
+    fun allow(offline: Boolean, blocked: Boolean, waiting: Boolean, allowed: Boolean, online: Boolean,
+              heldForWifi: Boolean, now: Long, running: Boolean = false): Boolean {
+        if (!offline || blocked || !waiting || !allowed || !online || heldForWifi) return false
+        if (running) { afterRun = true; return false }
+        if (now - last < SyncRetry.INITIAL_MS) return false
+        last = now
+        return true
+    }
+    fun finished(retry: Boolean): Boolean {
+        val again = afterRun && retry
+        afterRun = false
+        return again
+    }
+    companion object {
+        fun online(internet: Boolean, validated: Boolean) = internet && validated
+        fun heldForWifi(allowMobileData: Boolean, cellular: Boolean, unmetered: Boolean) = !allowMobileData && (cellular || !unmetered)
+        fun usable(internet: Boolean, validated: Boolean, heldForWifi: Boolean) = online(internet, validated) && !heldForWifi
+        fun restored(offline: Boolean, blocked: Boolean, retryAt: Long, event: String?, eventOn: (String) -> Boolean,
+                     manual: Boolean): Pair<String?, Boolean> =
+            if (offline && !blocked && retryAt != 0L) event?.takeIf(eventOn) to manual else null to false
     }
 }
 
