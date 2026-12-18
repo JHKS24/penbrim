@@ -46,8 +46,8 @@
     <string name="art_run_scripts">"Run scripts"</string>
     <string name="art_save_link">"Save shared link"</string>
     <string name="art_script_details">"Allow scripts only if you trust their source. They run in this local copy and cannot access the network or other apps’ data."</string>
-    <string name="art_scripts_off">"Offline · Scripts off"</string>
-    <string name="art_scripts_on">"Offline · Scripts on"</string>
+    <string name="art_scripts_off">"Offline, scripts off"</string>
+    <string name="art_scripts_on">"Offline, scripts on"</string>
     <string name="art_search_empty">"No matching artifacts."</string>
     <string name="art_search_titles">"Search artifact titles"</string>
     <string name="art_select_reference">"Use this view as a reference in note chat"</string>
@@ -106,6 +106,7 @@
     <string name="speech_openai_dictation">"OpenAI dictation"</string>
     <string name="speech_restart_failed">"Could not restart speech recognition. Try turning it on again shortly."</string>
     <string name="speech_start_failed">"Could not start dictation."</string>
+    <string name="speech_reconnecting">"Reconnecting speech. Parts that were not confirmed will not be sent again."</string>
     <string name="speech_stopped">"Dictation stopped."</string>
     <string name="speech_unavailable">"Speech recognition is unavailable on this device."</string>
     <string name="speech_unavailable_switch">"Speech recognition is unavailable on this device. Switch to OpenAI to dictate."</string>
@@ -142,9 +143,9 @@
     <string name="recording_cancel_mac">"Cancel the Mac transcription of %1$s. If transcription has started, its result will not be imported."</string>
     <string name="recording_delete_message">"Delete the recording that started at %1$s%2$s from this note."</string>
     <string name="recording_delete_title">"Delete %1$s"</string>
-    <string name="recording_device_transcript">"%1$s · On-device transcript"</string>
+    <string name="recording_device_transcript">"%1$s, on-device transcript"</string>
     <string name="recording_download_model">"Download the %1$s speech model (about 40 MB) to transcribe offline and keep audio on this device. "</string>
-    <string name="recording_engine_transcript">"%1$s · %2$s transcript"</string>
+    <string name="recording_engine_transcript">"%1$s, %2$s transcript"</string>
     <string name="recording_model_downloading">"The %1$s speech model is downloading. Try again after it finishes."</string>
     <string name="recording_name">"Recording %1$d"</string>
     <string name="recording_name_reset">"Leave the name blank to use %1$s. The recording date and start time still appear beside it."</string>

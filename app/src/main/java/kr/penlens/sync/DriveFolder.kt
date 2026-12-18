@@ -14,6 +14,11 @@ import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
+import kr.penlens.error.CodedFileNotFoundException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
+import kr.penlens.error.ErrorText
 
 interface DriveTokens {
     fun token(): String
@@ -39,7 +44,7 @@ internal class DriveFolder(
     private data class Item(val id: String, val version: Long, val created: String)
     private val api: URI = URI(target.api.trimEnd('/')).also {
         if (!it.scheme.equals("https", true) || it.host.isNullOrBlank() || it.rawUserInfo != null)
-            throw IOException("Google Drive 주소가 올바르지 않아요.")
+            throw CodedIOException(ErrorCode.DRV_512)
     }
 
     internal fun indexed(directory: File): DriveFolder { indexDirectory = directory; return this }
@@ -53,9 +58,9 @@ internal class DriveFolder(
         val user = json(call("GET", "/drive/v3/about?fields=" + enc("user(emailAddress,permissionId)")) { conn, code ->
             if (code != 200) failed(conn, code)
             body(conn)
-        }).optJSONObject("user") ?: throw IOException("Google 계정 정보를 받지 못했어요.")
+        }).optJSONObject("user") ?: throw CodedIOException(ErrorCode.DRV_513)
         val id = user.optString("permissionId")
-        if (!Regex("[A-Za-z0-9_-]{1,128}").matches(id)) throw IOException("Google 계정 정보를 받지 못했어요.")
+        if (!Regex("[A-Za-z0-9_-]{1,128}").matches(id)) throw CodedIOException(ErrorCode.DRV_513)
         return DriveAccount(id, user.optString("emailAddress").take(320)).also { synchronized(accounts) { accounts[target.tokens] = it } }
     }
 
@@ -69,7 +74,7 @@ internal class DriveFolder(
     }
     override fun downloadObject(item: RemoteFolder.ObjectInfo, out: File, limit: Long) {
         val code = out.outputStream().use { media(item.id, it, limit) }
-        if (code != 200) throw FileNotFoundException("Drive 파일이 없어졌어요.")
+        if (code != 200) throw CodedFileNotFoundException(ErrorCode.DRV_514)
     }
     override fun deleteObject(item: RemoteFolder.ObjectInfo): Boolean {
         val current = call("GET", "/drive/v3/files/${item.id}?fields=id,version,size") { conn, code ->
@@ -94,9 +99,9 @@ internal class DriveFolder(
 
     override fun download(name: String, out: File, limit: Long, progress: ((Long) -> Unit)?) {
         val item = find(name) ?: index?.let { it.lookup(this, name); find(name) }
-            ?: throw FileNotFoundException("Google Drive에서 노트 파일을 찾지 못했어요.")
+            ?: throw CodedFileNotFoundException(ErrorCode.DRV_515)
         val code = out.outputStream().use { media(item.id, it.counting(progress), limit) }
-        if (code != 200) throw FileNotFoundException("Google Drive에서 노트 파일을 찾지 못했어요.")
+        if (code != 200) throw CodedFileNotFoundException(ErrorCode.DRV_515)
     }
 
     override fun delete(name: String) {
@@ -160,10 +165,10 @@ internal class DriveFolder(
         val files = json(call("GET", "/drive/v3/files?$query") { conn, code ->
             if (code != 200) failed(conn, code)
             body(conn)
-        }).optJSONArray("files") ?: throw IOException("Google Drive 응답을 읽지 못했어요.")
+        }).optJSONArray("files") ?: throw CodedIOException(ErrorCode.DRV_516)
         val first = (0 until files.length()).map { files.getJSONObject(it) }
             .minWithOrNull(compareBy({ it.optString("createdTime") }, { it.optString("id") })) ?: return null
-        return first.optString("size").toLongOrNull() ?: throw IOException("Google Drive 응답을 읽지 못했어요.")
+        return first.optString("size").toLongOrNull() ?: throw CodedIOException(ErrorCode.DRV_516)
     }
 
     fun names(): List<String> {
@@ -177,7 +182,7 @@ internal class DriveFolder(
                 if (code != 200) failed(conn, code)
                 body(conn)
             })
-            val files = reply.optJSONArray("files") ?: throw IOException("Google Drive 응답을 읽지 못했어요.")
+            val files = reply.optJSONArray("files") ?: throw CodedIOException(ErrorCode.DRV_516)
             for (i in 0 until files.length()) files.getJSONObject(i).optString("name").takeIf { REMOTE_NAME.matches(it) }?.let(out::add)
             page = reply.optString("nextPageToken").takeIf { it.isNotEmpty() }
         } while (page != null && out.size < 100_000)
@@ -196,12 +201,12 @@ internal class DriveFolder(
         val files = json(call("GET", "/drive/v3/files?$query") { conn, code ->
             if (code != 200) failed(conn, code)
             body(conn)
-        }).optJSONArray("files") ?: throw IOException("Google Drive 응답을 읽지 못했어요.")
+        }).optJSONArray("files") ?: throw CodedIOException(ErrorCode.DRV_516)
         return List(files.length()) { i ->
             val file = files.getJSONObject(i)
             val id = file.optString("id")
             val version = file.optString("version").toLongOrNull()
-            if (!ID.matches(id) || version == null) throw IOException("Google Drive 응답을 읽지 못했어요.")
+            if (!ID.matches(id) || version == null) throw CodedIOException(ErrorCode.DRV_516)
             Item(id, version, file.optString("createdTime"))
         }.sortedWith(compareBy({ it.created }, { it.id }))
     }
@@ -228,7 +233,7 @@ internal class DriveFolder(
         val address = runCatching { URI(session) }.getOrNull()
         if (address == null || !address.scheme.equals("https", true) || address.host != api.host || address.port != api.port ||
             address.rawUserInfo != null || address.rawFragment != null || address.rawPath != "/upload/drive/v3/files" || address.rawQuery == null)
-            throw IOException("Google Drive 업로드 주소가 올바르지 않아요.")
+            throw CodedIOException(ErrorCode.DRV_517)
         return address.rawPath + "?" + address.rawQuery
     }
     private fun create(name: String, type: String, size: Long, write: (OutputStream) -> Unit): String {
@@ -241,18 +246,18 @@ internal class DriveFolder(
             send(conn, JSON_TYPE, meta.size.toLong()) { it.write(meta) }
         }) { conn, code ->
             if (code != 200) failed(conn, code)
-            conn.getHeaderField("Location") ?: throw IOException("Google Drive 업로드를 시작하지 못했어요.")
+            conn.getHeaderField("Location") ?: throw CodedIOException(ErrorCode.DRV_518)
         }
         val address = runCatching { URI(session) }.getOrNull()
         if (address == null || !address.scheme.equals("https", true) || address.host != api.host ||
             address.port != api.port || address.rawUserInfo != null || address.rawPath != "/upload/drive/v3/files"
-        ) throw IOException("Google Drive 업로드 주소가 올바르지 않아요.")
+        ) throw CodedIOException(ErrorCode.DRV_517)
         val path = address.rawPath + "?" + address.rawQuery
         val id = call("PUT", path, prepare = { conn -> send(conn, type, size, write) }) { conn, code ->
             if (code != 200 && code != 201) failed(conn, code)
             json(body(conn)).optString("id")
         }
-        if (!ID.matches(id)) throw IOException("Google Drive 응답을 읽지 못했어요.")
+        if (!ID.matches(id)) throw CodedIOException(ErrorCode.DRV_516)
         index?.lookup(this, name)
         return id
     }
@@ -270,7 +275,7 @@ internal class DriveFolder(
         fun access(): String = try { target.tokens.token() }
         catch (e: IOException) {
             if (e is SyncAuthorizationRequired) throw e
-            throw SyncHttpFailure(e.message ?: "Google 계정에 연결할 수 없어요.", false).apply { initCause(e) }
+            throw SyncHttpFailure(ErrorText.carry(e, ErrorCode.DRV_546.line()), false, cause = e)
         }
         var token = access()
         var refreshed = false
@@ -288,7 +293,7 @@ internal class DriveFolder(
                     conn.setRequestProperty("X-HTTP-Method-Override", method)
                 }
                 if (token.isBlank() || token.any { it.isISOControl() || it.isWhitespace() })
-                    throw SyncAuthorizationRequired("Google 계정 권한을 받지 못했어요.")
+                    throw SyncAuthorizationRequired(ErrorCode.DRV_502.line())
                 conn.setRequestProperty("Authorization", "Bearer $token")
                 conn.setRequestProperty("Accept-Encoding", "identity")
                 prepare(conn)
@@ -303,7 +308,7 @@ internal class DriveFolder(
                     Thread.sleep(maxOf(SyncRetry.incrementalDelay(busy++), SyncRetry.retryAfter(conn.getHeaderField("Retry-After"))))
                     continue
                 }
-                if (code in 300..399 && !(code == 308 && method == "PUT" && path.startsWith("/upload/drive/v3/files"))) throw IOException("Google Drive가 다른 주소로 보내 중단했어요.")
+                if (code in 300..399 && !(code == 308 && method == "PUT" && path.startsWith("/upload/drive/v3/files"))) throw CodedIOException(ErrorCode.DRV_519)
                 return result(conn, code)
             } finally {
                 conn.disconnect()
@@ -318,7 +323,7 @@ internal class DriveFolder(
     }
 
     internal fun json(text: String): JSONObject = try { JSONObject(text) } catch (_: JSONException) {
-        throw IOException("Google Drive 응답을 읽지 못했어요.")
+        throw CodedIOException(ErrorCode.DRV_516)
     }
 
     internal fun failed(conn: HttpsURLConnection, code: Int): Nothing {
@@ -331,19 +336,19 @@ internal class DriveFolder(
         }.getOrNull().orEmpty()
         fun has(vararg marks: String) = marks.any { detail.contains(it) }
         if (code == 401 || has("insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientScopes"))
-            throw SyncAuthorizationRequired("Google Drive 권한을 다시 확인해야 해요. 설정에서 Google Drive를 다시 연결해 주세요.")
+            throw SyncAuthorizationRequired(ErrorCode.DRV_501.line())
         val retryAfter = conn.getHeaderField("Retry-After")
         throw SyncHttpFailure(when {
-            code == 401 -> "Google 계정 권한이 끝났어요. 설정에서 Google Drive를 다시 연결해 주세요."
+            code == 401 -> ErrorCode.DRV_547.line()
             has("accessNotConfigured", "SERVICE_DISABLED") ->
-                "이 앱의 Google Cloud 프로젝트에서 Google Drive API가 꺼져 있어요."
-            has("storageQuotaExceeded") -> "Google Drive 저장 공간이 부족해요."
+                ErrorCode.DRV_548.line()
+            has("storageQuotaExceeded") -> ErrorCode.DRV_549.line()
             code == 429 || has("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED") ->
-                "Google Drive 요청이 많아요. 잠시 뒤 다시 해 주세요."
+                ErrorCode.DRV_550.line()
             has("insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "insufficientScopes") ->
-                "Google Drive 권한이 부족해요. 설정에서 Google Drive를 다시 연결해 주세요."
-            code in 500..599 -> "Google Drive가 응답하지 않아요. 잠시 뒤 다시 해 주세요. (HTTP $code)"
-            else -> "Google Drive 요청을 완료하지 못했어요. (HTTP $code)"
+                ErrorCode.DRV_551.line()
+            code in 500..599 -> ErrorCode.DRV_552.line(code)
+            else -> ErrorCode.DRV_553.line(code)
         }, permanent = (code == 507 || code in 400..499 && code != 429 && !has("rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED")),
             retryAfterMs = SyncRetry.retryAfter(retryAfter),
             folderWide = retryAfter != null || code in setOf(403, 429, 507) || has("storageQuotaExceeded", "rateLimitExceeded", "userRateLimitExceeded", "RATE_LIMIT_EXCEEDED"))

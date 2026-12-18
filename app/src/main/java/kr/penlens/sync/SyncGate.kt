@@ -3,6 +3,9 @@ package kr.penlens.sync
 import java.io.IOException
 import java.util.concurrent.locks.ReentrantLock
 import kr.penlens.storage.NotebookChanges
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorText
 
 internal object SyncGate {
     private val mutex = ReentrantLock(true)
@@ -42,4 +45,6 @@ internal object SyncGate {
     }
 }
 
-class SyncAuthorizationRequired(message: String) : IOException(message)
+class SyncAuthorizationRequired(line: ErrorLine) : CodedIOException(line) {
+    constructor(message: String) : this(ErrorText.app(message))
+}

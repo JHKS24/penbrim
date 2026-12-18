@@ -64,6 +64,9 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.CodedIllegalStateException
 
 internal class EditorScreen(
     private val ui: Ui, val editor: Editor,
@@ -344,7 +347,7 @@ internal class EditorScreen(
                     paper.imagesChanged(slot, select = image.id)
                     pageEdited(slot)
                     toast(context.getString(R.string.ui_picture_added_drag_to_move_it_or_drag_the_lower_right_handle_to_r))
-                }.onFailure { toast(it.message?.takeIf { m -> m.any { c -> c in '가'..'힣' } } ?: context.getString(R.string.ui_could_not_read_this_picture)) }
+                }.onFailure { toast(it.shownKnown(context) ?: context.getString(R.string.ui_could_not_read_this_picture)) }
             }
         }
     }
@@ -386,7 +389,7 @@ internal class EditorScreen(
                     if (isDisposed) return@post
                     moveBoxes(source, target, boxes.map { (was, now) -> now.id to if (back) was.bounds else now.bounds }) { error ->
                         if (isDisposed) return@moveBoxes
-                        (failed ?: error)?.let { toast(it.message ?: context.getString(R.string.ed2_move_objects_failed)) }
+                        (failed ?: error)?.let { toast(it.shown(context) ?: context.getString(R.string.ed2_move_objects_failed)) }
                         paper.imagesChanged(source); paper.imagesChanged(target)
                         textOnPage(source).onSuccess { paper.putText(source, it) }
                         textOnPage(target).onSuccess { paper.putText(target, it) }
@@ -417,7 +420,7 @@ internal class EditorScreen(
 
     private fun moveBoxes(from: Int, to: Int, moves: List<Pair<String, Region>>, done: (Throwable?) -> Unit) {
         if (moves.isEmpty()) { done(null); return }
-        val move = moveText ?: run { done(java.io.IOException(context.getString(R.string.ed2_text_box_cannot_move))); return }
+        val move = moveText ?: run { done(CodedIOException(ErrorCode.SYS_001, context.getString(R.string.ed2_text_box_cannot_move))); return }
         val stored = textOnPage(from).getOrElse { done(it); return }.associateBy { it.id }
         val found = moves.mapNotNull { (box, bounds) -> stored[box]?.let { it to bounds } }
         if (found.isEmpty()) { done(null); return }
@@ -977,7 +980,7 @@ internal class EditorScreen(
                     saveText(slot, area, text, RichText.PLAIN, TextRole.BOX) { result ->
                         if (isDisposed) return@saveText
                         result.fold({ paper.textChanged(slot); pageEdited(slot); done(area) },
-                            { toast(it.message ?: context.getString(R.string.ui_could_not_insert_the_memo)) })
+                            { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_insert_the_memo)) })
                     }
                 }
                 if (book.kind == Kind.PDF) pdf.textAreas(book.id, slot, ::place) else place(emptyList())
@@ -2492,7 +2495,7 @@ internal class EditorScreen(
                     val pictures = mutableListOf<PageImage>()
                     synchronized(NotebookChanges.lock) {
                         if (selected.pictures.isNotEmpty() && pageImages.page(id, slot).size + selected.pictures.size > PageImages.MAX_PAGE_IMAGES)
-                            throw IOException(context.getString(R.string.ui_this_page_cannot_hold_any_more_pictures))
+                            throw CodedIOException(ErrorCode.SYS_001, context.getString(R.string.ui_this_page_cannot_hold_any_more_pictures))
                         try {
                             for (box in selected.boxes) boxes += textStore.append(id, slot, box.bounds, box.text, box.rich, box.role)
                             val now = System.currentTimeMillis()
@@ -2519,7 +2522,7 @@ internal class EditorScreen(
                         pageEdited(slot)
                     }
                 }.onFailure {
-                    if (!isDisposed) toast(it.message?.takeIf { m -> m.any { c -> c in '가'..'힣' } }
+                    if (!isDisposed) toast(it.shownKnown(context)
                         ?: context.getString(R.string.ui_could_not_read_the_clipboard_text_or_image_copy_it_again_in_the_s))
                 }
             }
@@ -2663,7 +2666,7 @@ internal class EditorScreen(
         val page = android.content.Intent(android.content.Intent.ACTION_VIEW,
             android.net.Uri.parse("https://www.google.com/search?q=" + android.net.Uri.encode(words)))
         for (intent in listOf(ask, page)) {
-            try { context.startActivity(intent); return } catch (_: android.content.ActivityNotFoundException) {}
+            try { context.startActivity(intent); return } catch (_: android.content.ActivityNotFoundException) { continue }
         }
         toast(context.getString(R.string.ui_no_app_is_available_for_web_search))
     }
@@ -2810,7 +2813,7 @@ internal class EditorScreen(
                 if (::paper.isInitialized) paper.invalidate()
                 thumbAdapters.forEach { it.notifyDataSetChanged() }
             }
-            .onFailure { toast(it.message ?: context.getString(R.string.ui_could_not_save_the_bookmark)) }
+            .onFailure { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_save_the_bookmark)) }
     }
 
     private fun bookmarkList(anchor: View) {
@@ -2843,7 +2846,7 @@ internal class EditorScreen(
             override fun darkPage(): Boolean = kr.penlens.render.NoteColors.screen
             override fun keeps(): Boolean? = tutorLog().keep
             override fun setKeeps(keep: Boolean) {
-                runCatching { tutor?.logs()?.choose(notebook.id, keep) }.onFailure { toast(it.message.orEmpty()) }
+                runCatching { tutor?.logs()?.choose(notebook.id, keep) }.onFailure { toast(it.shown(context).orEmpty()) }
                 tutorLogCache = null
             }
             override fun sealed(): Boolean? = tutor?.sealed()
@@ -2853,7 +2856,7 @@ internal class EditorScreen(
                 val session = kr.penlens.tutor.TutorSession(record.id, record.at, record.slot, displayNumber(record.slot),
                     record.kind.name.lowercase(), record.question, tutor?.by().orEmpty(), record.raw,
                     record.steps.map { (region, mark) -> kr.penlens.tutor.TutorLogStep(region, mark?.name?.lowercase() ?: "none") }, pin)
-                runCatching { logs.append(notebook.id, session) }.onFailure { toast(it.message.orEmpty()) }
+                runCatching { logs.append(notebook.id, session) }.onFailure { toast(it.shown(context).orEmpty()) }
                 tutorLogCache = null
             }
             override fun pinned(slot: Int): List<TutorRecord> = tutorLog().sessions.filter { it.pinned && it.slot == slot }.map { s ->
@@ -2934,7 +2937,7 @@ internal class EditorScreen(
                     if (tutorStop === stop) tutorStop = null
                     if (!alive()) return@ask
                     result.fold({ whole -> tutorLayer.receive(whole); tutorLayer.finish(null) },
-                        { tutorLayer.finish(it.message.orEmpty().ifBlank { context.getString(R.string.tutor_stopped) }) })
+                        { tutorLayer.finish(it.shown(context).orEmpty().ifBlank { context.getString(R.string.tutor_stopped) }) })
                 }
             }
             if (ok && book.kind == Kind.PDF) pdf.textLines(book.id, slot) { lines -> go(lines) } else go(emptyList())
@@ -2977,7 +2980,7 @@ internal class EditorScreen(
             override fun save(notes: List<kr.penlens.storage.PageNote>): Boolean =
                 runCatching { pageNotes.save(notebook.id, notes) }
                     .onSuccess { thumbAdapters.forEach { it.notifyDataSetChanged() } }
-                    .onFailure { toast(it.message ?: context.getString(R.string.ed2_note_save_failed)) }.isSuccess
+                    .onFailure { toast(it.shown(context) ?: context.getString(R.string.ed2_note_save_failed)) }.isSuccess
             override fun removed(note: kr.penlens.storage.PageNote, undo: () -> Unit) = notice(context.getString(R.string.ed2_note_deleted), context.getString(R.string.ui_undo), undo)
         }).also { it.load(readPageNotes()) }
     }
@@ -3246,7 +3249,7 @@ internal class EditorScreen(
             ui.add(words, ui.text(context.getString(if (timed) R.string.lecture_text_lines_timed else R.string.lecture_text_lines, file.lines.size), 12, Palette.muted), FILL, WRAP, top = 2)
             ui.add(line, words, 0, WRAP, 1f)
             ui.add(line, ui.icon(R.drawable.ic_trash_2, context.getString(R.string.lecture_text_remove, file.name), tint = Palette.muted) {
-                runCatching { store.remove(notebook.id, file.id) }.onFailure { toast(it.message.orEmpty()) }
+                runCatching { store.remove(notebook.id, file.id) }.onFailure { toast(it.shown(context).orEmpty()) }
                 dialog.dismiss(); lectureTexts()
             }, 40, 40)
             ui.add(box, line, FILL, WRAP, bottom = 6)
@@ -3279,7 +3282,7 @@ internal class EditorScreen(
                         if (file.lines.isEmpty()) toast(context.getString(R.string.lecture_text_nothing))
                         else toast(context.getString(R.string.lecture_text_added, file.name, file.lines.size))
                         lectureTexts()
-                    }, { toast(it.message ?: context.getString(R.string.lecture_text_nothing)) })
+                    }, { toast(it.shown(context) ?: context.getString(R.string.lecture_text_nothing)) })
                 }
             }.start()
         }
@@ -3300,7 +3303,7 @@ internal class EditorScreen(
             val toSingle = id == horizontal.id
             val layout = if (toSingle) kr.penlens.domain.NoteLayout.SINGLE else kr.penlens.domain.NoteLayout.CONTINUOUS
             runCatching { kr.penlens.storage.NotePaper(context).saveLayout(notebook, layout) }
-                .onFailure { toast(it.message ?: context.getString(R.string.ui_could_not_change_the_note_style)) }
+                .onFailure { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_change_the_note_style)) }
             paper.layoutMode = if (toSingle) PaperView.Layout.SINGLE else PaperView.Layout.CONTINUOUS
         }
         add(col, group, FILL, WRAP)
@@ -3351,7 +3354,7 @@ internal class EditorScreen(
             .onSuccess {
                 paperColor = color; clearThumbs()
                 paper.reload(); refreshThumbs()
-            }.onFailure { toast(it.message ?: context.getString(R.string.ui_could_not_change_the_background_color)) }
+            }.onFailure { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_change_the_background_color)) }
     }
 
     private fun renameNote() {
@@ -3382,7 +3385,7 @@ internal class EditorScreen(
                 if (!isDisposed) result.onSuccess {
                     template = picked; clearThumbs()
                     paper.reload(); refreshThumbs()
-                }.onFailure { toast(it.message ?: context.getString(R.string.ui_could_not_change_the_note_style)) }
+                }.onFailure { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_change_the_note_style)) }
             }
         }
     }
@@ -3401,7 +3404,7 @@ internal class EditorScreen(
                     if (!isDisposed) result.onSuccess {
                         clearThumbs()
                         paper.reload(); refreshThumbs()
-                    }.onFailure { toast(it.message ?: context.getString(R.string.ui_could_not_change_the_paper_orientation)) }
+                    }.onFailure { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_change_the_paper_orientation)) }
                 }
             }.setNegativeButton(context.getString(R.string.c_close), null).show()
     }
@@ -3821,10 +3824,10 @@ internal class EditorScreen(
                     hidePage(slot, position) { back ->
                         if (isDisposed) return@hidePage
                         pageEditBusy = false
-                        back.fold({ afterPageLayout(it) }, { toast(it.message ?: context.getString(R.string.ui_could_not_restore_the_page)) })
+                        back.fold({ afterPageLayout(it) }, { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_restore_the_page)) })
                     }
                 }
-            }, { toast(it.message ?: context.getString(R.string.ui_could_not_delete_the_page)) })
+            }, { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_delete_the_page)) })
         }
     }
 
@@ -3839,7 +3842,7 @@ internal class EditorScreen(
             if (i >= removed.size || isDisposed) { pageEditBusy = false; return }
             hidePage(removed[i].first, removed[i].second) { back ->
                 if (isDisposed) return@hidePage
-                back.fold({ afterPageLayout(it); restore(i + 1) }, { pageEditBusy = false; toast(it.message ?: context.getString(R.string.ui_could_not_restore_the_page)) })
+                back.fold({ afterPageLayout(it); restore(i + 1) }, { pageEditBusy = false; toast(it.shown(context) ?: context.getString(R.string.ui_could_not_restore_the_page)) })
             }
         }
         fun step(i: Int) {
@@ -3856,7 +3859,7 @@ internal class EditorScreen(
                 if (isDisposed) return@hidePage
                 result.fold({ afterPageLayout(it); step(i + 1) }, {
                     pageEditBusy = false
-                    toast(it.message ?: context.getString(R.string.ui_could_not_delete_the_page))
+                    toast(it.shown(context) ?: context.getString(R.string.ui_could_not_delete_the_page))
                     done()
                 })
             }
@@ -3877,7 +3880,7 @@ internal class EditorScreen(
             if (isDisposed) return@pageEdit
             pageEditBusy = false
             result.fold({ afterPageLayout(it); duplicatePages(slots.drop(1), done) }, {
-                toast(it.message ?: context.getString(R.string.ui_could_not_duplicate_the_page))
+                toast(it.shown(context) ?: context.getString(R.string.ui_could_not_duplicate_the_page))
                 done()
             })
         }
@@ -3973,7 +3976,7 @@ internal class EditorScreen(
                 pageEditBusy = false
                 if (isDisposed) { source.getOrNull()?.let { s -> io.execute { runCatching { s.close() } } }; return@post }
                 source.fold({ pagesFrom(it, 0, after, 0, 0) },
-                    { toast(it.message?.takeIf { m -> m.any { c -> c in '가'..'힣' } } ?: context.getString(R.string.ui_could_not_read_the_file)) })
+                    { toast(it.shownKnown(context) ?: context.getString(R.string.ui_could_not_read_the_file)) })
             }
         }
     }
@@ -3990,15 +3993,15 @@ internal class EditorScreen(
     }, {})
 
     private fun pdfSource(resolver: android.content.ContentResolver, uri: android.net.Uri): PageSource {
-        val fd = resolver.openFileDescriptor(uri, "r") ?: throw java.io.IOException(context.getString(R.string.ui_could_not_open_the_pdf))
+        val fd = resolver.openFileDescriptor(uri, "r") ?: throw CodedIOException(ErrorCode.SYS_001, context.getString(R.string.ui_could_not_open_the_pdf))
         val renderer = try { android.graphics.pdf.PdfRenderer(fd) } catch (e: Exception) {
             fd.close()
-            throw java.io.IOException(if (e is SecurityException) context.getString(R.string.label_cannot_insert_a_password_protected_pdf) else context.getString(R.string.ui_could_not_open_the_pdf))
+            throw CodedIOException(ErrorCode.SYS_001, if (e is SecurityException) context.getString(R.string.label_cannot_insert_a_password_protected_pdf) else context.getString(R.string.ui_could_not_open_the_pdf))
         }
         val count = renderer.pageCount
         if (count !in 1..PDF_PAGE_LIMIT) {
             renderer.close(); fd.close()
-            throw java.io.IOException(if (count == 0) context.getString(R.string.ui_the_pdf_has_no_pages) else context.getString(R.string.label_cannot_insert_a_pdf_with_more_than_pages, PDF_PAGE_LIMIT))
+            throw CodedIOException(ErrorCode.SYS_001, if (count == 0) context.getString(R.string.ui_the_pdf_has_no_pages) else context.getString(R.string.label_cannot_insert_a_pdf_with_more_than_pages, PDF_PAGE_LIMIT))
         }
         return PageSource(count, { i ->
             renderer.openPage(i).use { page ->
@@ -4025,7 +4028,7 @@ internal class EditorScreen(
             close()
             pageEditBusy = false
             when {
-                problem != null -> toast(problem.message?.takeIf { m -> m.any { c -> c in '가'..'힣' } } ?: context.getString(R.string.ui_could_not_add_the_page))
+                problem != null -> toast(problem.shownKnown(context) ?: context.getString(R.string.ui_could_not_add_the_page))
                 added == 0 -> toast(context.getString(R.string.ui_no_readable_images_found))
                 skipped > 0 -> toast(context.getString(R.string.page_insert_skipped, added, skipped))
                 else -> toast(context.getString(R.string.page_insert_count, position - added + 2, added))
@@ -4080,7 +4083,7 @@ internal class EditorScreen(
                 if ((op == PageOperation.MOVE || op is PageOperation.MoveGroup) && slotOrder != previousOrder) {
                     notice(context.getString(R.string.ui_page_order_changed), context.getString(R.string.ui_undo)) { changePages(PageOperation.RestoreOrder(previousOrder), 0, sourceSlot) }
                 }
-            }, { toast(it.message ?: context.getString(R.string.ui_could_not_change_the_pages)) })
+            }, { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_change_the_pages)) })
         }
     }
 
@@ -4200,7 +4203,7 @@ internal class EditorScreen(
     private fun textAt(slot: Int, at: Point) {
         if (isDisposed || readMode || textEditor.saving) return
         if (textEditor.active) { textEditor.commit { textAt(slot, at) }; return }
-        val blocks = textOnPage(slot).getOrElse { toast(it.message ?: context.getString(R.string.label_could_not_read_the_text_on_this_page)); return }
+        val blocks = textOnPage(slot).getOrElse { toast(it.shown(context) ?: context.getString(R.string.label_could_not_read_the_text_on_this_page)); return }
         val rect = paper.rectOf(slot) ?: return
         val screen = android.graphics.PointF(rect.left + at.x * rect.width(), rect.top + at.y * rect.height())
         val box = blocks.lastOrNull { b -> b.role == TextRole.BOX && at.x in b.bounds.left..b.bounds.right && at.y in b.bounds.top..b.bounds.bottom }
@@ -4253,7 +4256,7 @@ internal class EditorScreen(
         val finish = { r: Result<*> ->
             r.exceptionOrNull()?.let { failed = it }
             if (--left == 0 && !isDisposed) {
-                failed?.let { toast(it.message ?: context.getString(R.string.label_could_not_save_the_text_box)) }
+                failed?.let { toast(it.shown(context) ?: context.getString(R.string.label_could_not_save_the_text_box)) }
                 textOnPage(slot).onSuccess { paper.putText(slot, it) }.onFailure { paper.textChanged(slot) }
                 pageEdited(slot)
                 if (failed == null) offerBoxesBack(slot, removed.map { stored[it.id] ?: it })
@@ -4375,7 +4378,7 @@ internal class EditorScreen(
             var left = removed.size
             removed.forEach { b ->
                 saveText(slot, b.bounds, b.text, b.rich, TextRole.BOX) { result ->
-                    result.onFailure { if (!isDisposed) toast(it.message ?: context.getString(R.string.label_could_not_restore_the_text_box)) }
+                    result.onFailure { if (!isDisposed) toast(it.shown(context) ?: context.getString(R.string.label_could_not_restore_the_text_box)) }
                     if (--left == 0 && !isDisposed) {
                         textOnPage(slot).onSuccess { paper.putText(slot, it) }.onFailure { paper.textChanged(slot) }
                         pageEdited(slot)
@@ -4434,7 +4437,7 @@ internal class EditorScreen(
                 ?: run { toast(context.getString(R.string.ui_the_text_does_not_fit_on_this_page_insert_it_in_smaller_sections)); return@textDialog }
             saveText(slot, area, value, RichText.PLAIN, TextRole.BOX) { result ->
                 if (isDisposed) return@saveText
-                result.fold({ dialog.dismiss(); paper.textChanged(slot); pageEdited(slot) }, { toast(it.message ?: context.getString(R.string.ui_could_not_save)) })
+                result.fold({ dialog.dismiss(); paper.textChanged(slot); pageEdited(slot) }, { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_save)) })
             }
         }
     }
@@ -4606,14 +4609,14 @@ internal class EditorScreen(
                     done(when (output) {
                         is OcrResult.Success -> Result.success(output.text)
                         OcrResult.Empty -> Result.success("")
-                        is OcrResult.Failure -> Result.failure(IllegalStateException(context.getString(R.string.label_could_not_read_all_the_text_on_this)))
+                        is OcrResult.Failure -> Result.failure(CodedIllegalStateException(ErrorCode.SYS_001, context.getString(R.string.label_could_not_read_all_the_text_on_this)))
                     })
                 }
             }
             when (scope) {
                 AssistScope.AREA, AssistScope.PAGE -> {
                     sourcePage.withPageImage(currentPage) { ok ->
-                        if (!ok) { result(Result.failure(IllegalStateException(context.getString(R.string.ui_could_not_open_this_pdf_page)))); return@withPageImage }
+                        if (!ok) { result(Result.failure(CodedIllegalStateException(ErrorCode.SYS_001, context.getString(R.string.ui_could_not_open_this_pdf_page)))); return@withPageImage }
                         val scopeArea = if (scope == AssistScope.AREA) range ?: wholePage else wholePage
                         read(sourcePage.crop(scopeArea, includeTyped = false, slot = currentPage)) { output ->
                             result(output.mapCatching { mergeOcr(currentPage, scopeArea, it).ifBlank { error(context.getString(R.string.ui_no_readable_text_found)) } })
@@ -4624,11 +4627,11 @@ internal class EditorScreen(
                     val order = slotOrder.toList()
                     val count = order.size
                     if (count > 12) {
-                        result(Result.failure(IllegalStateException(context.getString(R.string.ui_whole_note_reading_supports_up_to_12_pages_select_a_page_or_regio))))
+                        result(Result.failure(CodedIllegalStateException(ErrorCode.SYS_001, context.getString(R.string.ui_whole_note_reading_supports_up_to_12_pages_select_a_page_or_regio))))
                     } else {
                         val text = StringBuilder()
                         fun next(index: Int) {
-                            if (isDisposed) { result(Result.failure(IllegalStateException(context.getString(R.string.ui_note_closed)))); return }
+                            if (isDisposed) { result(Result.failure(CodedIllegalStateException(ErrorCode.SYS_001, context.getString(R.string.ui_note_closed)))); return }
                             if (index == count) {
                                 result(runCatching { text.toString().ifBlank { error(context.getString(R.string.ui_no_readable_text_found)) } })
                                 return
@@ -4640,9 +4643,9 @@ internal class EditorScreen(
                                         if (text.isNotEmpty()) text.append("\n\n")
                                         text.append("[${index + 1}쪽]\n").append(value)
                                     }
-                                    if (text.length > 8_000) result(Result.failure(IllegalStateException(context.getString(R.string.ui_text_exceeds_8_000_characters_select_a_page_or_region))))
+                                    if (text.length > 8_000) result(Result.failure(CodedIllegalStateException(ErrorCode.SYS_001, context.getString(R.string.ui_text_exceeds_8_000_characters_select_a_page_or_region))))
                                     else next(index + 1)
-                                }, { result(Result.failure(IllegalStateException(context.getString(R.string.label_could_not_read_text_on_page, index + 1)))) })
+                                }, { result(Result.failure(CodedIllegalStateException(ErrorCode.SYS_001, context.getString(R.string.label_could_not_read_text_on_page, index + 1)))) })
                             }
                             otherPageSnapshot(slot) { shot -> shot.fold({ read(it, parsed) }, { parsed(Result.failure(it)) }) }
                         }
@@ -4831,7 +4834,7 @@ internal class EditorScreen(
         fun show(result: Result<kr.penlens.assist.WordLookup.Lookup>, by: View?, google: Boolean) {
             if (isDisposed || ticket != wordTicket || wordCard !== popup) return
             body.removeAllViews(); foot.removeAllViews()
-            result.onFailure { add(body, text(it.message ?: context.getString(R.string.ui_could_not_translate), 14, Palette.danger), FILL, WRAP) }
+            result.onFailure { add(body, text(it.shown(context) ?: context.getString(R.string.ui_could_not_translate), 14, Palette.danger), FILL, WRAP) }
             result.onSuccess { found ->
                 add(body, text(found.translation, 19, Palette.ink, true).apply { setTextIsSelectable(true) }, FILL, WRAP)
                 if (found.reading.isNotBlank()) add(body, text(found.reading, 13, Palette.muted), FILL, WRAP, top = 2)
@@ -4870,7 +4873,7 @@ internal class EditorScreen(
         fun onDevice(afterWeb: Boolean = false) {
             val engine = deviceTranslate
             if (engine == null) {
-                show(Result.failure(java.io.IOException(context.getString(R.string.translate_google_web_offline))), null, false)
+                show(Result.failure(CodedIOException(ErrorCode.SYS_001, context.getString(R.string.translate_google_web_offline))), null, false)
                 return
             }
             wordRequest = engine.translateText(from, target, text) { result ->
@@ -4879,7 +4882,7 @@ internal class EditorScreen(
                 val error = result.exceptionOrNull()
                 if (error is kr.penlens.assist.DeviceTranslateEngine.ModelsNeeded) {
                     if (afterWeb && !online()) {
-                        show(Result.failure(java.io.IOException(context.getString(R.string.translate_google_web_offline))), null, false)
+                        show(Result.failure(CodedIOException(ErrorCode.SYS_001, context.getString(R.string.translate_google_web_offline))), null, false)
                         return@translateText
                     }
                     popup.dismiss()
@@ -4983,7 +4986,7 @@ internal class EditorScreen(
             fun fail(error: Throwable) {
                 translating = -1; showTranslating(false)
                 if (error is kr.penlens.assist.DeviceTranslateEngine.ModelsNeeded && engine != null) offerTranslateModels(engine, error.availability, slot)
-                else toast(error.message ?: context.getString(R.string.ui_could_not_translate))
+                else toast(error.shown(context) ?: context.getString(R.string.ui_could_not_translate))
             }
             fun got(indices: List<Int>, out: List<String>) {
                 indices.forEachIndexed { j, k -> texts[k] = out.getOrNull(j) }
@@ -5017,7 +5020,7 @@ internal class EditorScreen(
                                         output.fold({ r -> if (r.requiresGoogleAttribution) google = true
                                             got(indices, r.blocks.map { it.second }); run(i + 1) }) { e ->
                                             if (e is kr.penlens.assist.DeviceTranslateEngine.ModelsNeeded && !online())
-                                                fail(java.io.IOException(context.getString(R.string.translate_google_web_offline)))
+                                                fail(CodedIOException(ErrorCode.SYS_001, context.getString(R.string.translate_google_web_offline)))
                                             else fail(e)
                                         }
                                     }
@@ -5071,7 +5074,7 @@ internal class EditorScreen(
                     toast(context.getString(if (wifiOnly && !onWifi) R.string.ui_the_model_will_download_over_wi_fi else R.string.ui_downloading_model))
                     deviceRequest = engine.download(needed.models, wifiOnly) { result ->
                         if (isDisposed) return@download
-                        result.fold({ word() }, { toast(it.message ?: context.getString(R.string.ui_could_not_download_the_translation_model_check_the_internet_conne)) })
+                        result.fold({ word() }, { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_download_the_translation_model_check_the_internet_conne)) })
                     }
                     return@setPositiveButton
                 }
@@ -5085,7 +5088,7 @@ internal class EditorScreen(
                     if (isDisposed) return@download
                     translating = -1; showTranslating(false)
                     result.fold({ if (translateMode) translateSlot(slot) }, {
-                        toast(it.message ?: context.getString(R.string.ui_could_not_download_the_translation_model_check_the_internet_conne))
+                        toast(it.shown(context) ?: context.getString(R.string.ui_could_not_download_the_translation_model_check_the_internet_conne))
                         translateMode = false; paper.translations = emptyList(); paintTranslateCredit(); redraw()
                     })
                 }
@@ -5182,7 +5185,7 @@ internal class EditorScreen(
         if (inkBusy || isDisposed) return
         val slot = notebook.page
         val snapshot = runCatching { InkSelection.from(strokes, range, paper.inkPageAspect()) }.getOrElse {
-            toast(it.message ?: context.getString(R.string.ui_select_the_handwriting_again)); return
+            toast(it.shown(context) ?: context.getString(R.string.ui_select_the_handwriting_again)); return
         }
         if (snapshot.strokes.isEmpty()) { toast(context.getString(R.string.ui_no_pen_strokes_in_this_selection_include_a_full_line)); return }
         fun current() = !isDisposed && notebook.page == slot
@@ -5296,7 +5299,7 @@ internal class EditorScreen(
             ocrBusy = false
             updateRangeTray()
             result.fold({ text -> if (text.isBlank()) toast(context.getString(R.string.ed2_no_readable_text)) else showReadText(context.getString(R.string.ed2_read_text), text) },
-                { toast(it.message ?: context.getString(R.string.ed2_read_failed)) })
+                { toast(it.shown(context) ?: context.getString(R.string.ed2_read_failed)) })
         } == true
         if (byAi) { toast(context.getString(R.string.ed2_reading_with_ai)); return }
         toast(context.getString(R.string.ui_reading_text_on_this_device))

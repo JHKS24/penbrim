@@ -7,6 +7,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal data class PageNote(
     val id: String,
@@ -38,7 +40,7 @@ internal class PageNotes(private val documents: File) {
         val staging = File(documents, ".page-note-staging")
         if (!staging.isDirectory && !staging.mkdirs()) throw bad()
         val bytes = encode(notes).toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_BYTES) throw IOException("메모지가 너무 많아 저장하지 못했어요.")
+        if (bytes.size > MAX_BYTES) throw CodedIOException(ErrorCode.EDT_031)
         StoredPageOrder.atomic(File(directory, NAME), bytes, staging)
         NotebookChanges.changed(documents.parentFile!!, id, "attach/$NAME")
     }
@@ -50,7 +52,7 @@ internal class PageNotes(private val documents: File) {
         return dir
     }
 
-    private fun bad() = IOException("메모지를 저장하지 못했어요.")
+    private fun bad() = CodedIOException(ErrorCode.EDT_555)
 
     companion object {
         const val NAME = "penlens-page-notes-v1.json"

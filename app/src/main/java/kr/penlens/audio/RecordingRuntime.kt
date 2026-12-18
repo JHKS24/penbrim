@@ -8,6 +8,7 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kr.penlens.error.ErrorLog
 
 internal object RecordingRuntime {
     private val worker = Executors.newSingleThreadScheduledExecutor { Thread(it, "recording-evidence").apply { isDaemon = true } }
@@ -64,7 +65,7 @@ internal object RecordingRuntime {
         (if (id == null) states.values.toList() else listOfNotNull(states[id])).forEach { s ->
             val stamped = store?.stamp(s) ?: return
             worker.execute {
-                runCatching { store?.write(stamped) }
+                ErrorLog.attempt("RecordingRuntime.write") { store?.write(stamped) }
                 runCatching { app?.getSystemService(android.app.ActivityManager::class.java)?.setProcessStateSummary(
                     "${stamped.id} ${stamped.phase} ${stamped.samples} ${stamped.bytes}".take(128).toByteArray(Charsets.US_ASCII)) }
             }

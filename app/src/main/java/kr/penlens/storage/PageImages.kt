@@ -14,6 +14,8 @@ import kr.penlens.domain.PageImage
 import kr.penlens.domain.Region
 import org.json.JSONArray
 import org.json.JSONObject
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class PageImages internal constructor(private val documents: File) {
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "documents"))
@@ -38,9 +40,9 @@ internal class PageImages internal constructor(private val documents: File) {
     }
 
     private fun store(bookId: String, page: Int, bounds: Region, ext: String, data: ByteArray): PageImage {
-        if (page !in 0 until 5000) throw IOException("쪽 번호를 확인해 주세요.")
+        if (page !in 0 until 5000) throw CodedIOException(ErrorCode.EDT_029)
         val existing = rows(bookId)
-        if (existing.count { it.page == page } >= MAX_PAGE_IMAGES) throw IOException("이 쪽에는 사진을 더 넣을 수 없어요.")
+        if (existing.count { it.page == page } >= MAX_PAGE_IMAGES) throw CodedIOException(ErrorCode.EDT_038)
         val image = PageImage(UUID.randomUUID().toString(), page, clamp(bounds), System.currentTimeMillis(), ext)
         val folder = dir(bookId).apply { mkdirs() }
         val bytes = File(folder, "$PREFIX$page-${image.id}.$ext")
@@ -59,7 +61,7 @@ internal class PageImages internal constructor(private val documents: File) {
 
     @Throws(IOException::class)
     fun stageCopies(bookId: String, from: Int, to: Int, into: File): List<String> = synchronized(LOCK) {
-        if (to !in 0 until 5000) throw IOException("쪽 번호를 확인해 주세요.")
+        if (to !in 0 until 5000) throw CodedIOException(ErrorCode.EDT_029)
         rows(bookId).filter { it.page == from }.sortedBy { it.createdAt }.flatMap { image ->
             val copy = image.copy(id = UUID.randomUUID().toString(), page = to)
             into.mkdirs()
@@ -75,17 +77,17 @@ internal class PageImages internal constructor(private val documents: File) {
     @Throws(IOException::class)
     fun update(bookId: String, image: PageImage) = synchronized(LOCK) {
         val folder = dir(bookId)
-        if (!file(bookId, image).isFile) throw IOException("사진 파일을 찾지 못했어요.")
+        if (!file(bookId, image).isFile) throw CodedIOException(ErrorCode.EDT_548)
         write(folder, image.copy(bounds = clamp(image.bounds)))
     }
 
     @Throws(IOException::class)
     fun move(bookId: String, image: PageImage, page: Int, bounds: Region): PageImage = synchronized(LOCK) {
-        if (page !in 0 until 5000) throw IOException("쪽 번호를 확인해 주세요.")
+        if (page !in 0 until 5000) throw CodedIOException(ErrorCode.EDT_029)
         if (page == image.page) return image.copy(bounds = clamp(bounds)).also { update(bookId, it) }
         val from = file(bookId, image)
-        if (!from.isFile) throw IOException("사진 파일을 찾지 못했어요.")
-        if (rows(bookId).count { it.page == page } >= MAX_PAGE_IMAGES) throw IOException("그 쪽에는 사진을 더 넣을 수 없어요.")
+        if (!from.isFile) throw CodedIOException(ErrorCode.EDT_548)
+        if (rows(bookId).count { it.page == page } >= MAX_PAGE_IMAGES) throw CodedIOException(ErrorCode.EDT_041)
         val moved = image.copy(page = page, bounds = clamp(bounds))
         val folder = dir(bookId)
         val target = file(bookId, moved)
@@ -166,7 +168,7 @@ internal class PageImages internal constructor(private val documents: File) {
     }
 
     private fun dir(bookId: String): File {
-        if (!BOOK_ID.matches(bookId)) throw IOException("노트를 찾지 못했어요.")
+        if (!BOOK_ID.matches(bookId)) throw CodedIOException(ErrorCode.CHT_017)
         return File(documents, "$bookId-attachments")
     }
 
@@ -188,7 +190,7 @@ internal class PageImages internal constructor(private val documents: File) {
 
         internal fun encode(picture: Bitmap): Pair<String, ByteArray> {
             fun bytes(format: Bitmap.CompressFormat, quality: Int) = java.io.ByteArrayOutputStream().also {
-                if (!picture.compress(format, quality, it)) throw IOException("사진을 저장하지 못했어요.")
+                if (!picture.compress(format, quality, it)) throw CodedIOException(ErrorCode.EDT_058)
             }.toByteArray()
             if (!picture.hasAlpha()) return "jpg" to bytes(Bitmap.CompressFormat.JPEG, 90)
             if (seeThrough(picture)) return "png" to bytes(Bitmap.CompressFormat.PNG, 100)

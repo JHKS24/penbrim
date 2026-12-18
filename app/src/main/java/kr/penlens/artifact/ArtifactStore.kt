@@ -9,6 +9,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
 import java.util.UUID
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal data class Artifact(
     val id: String, val title: String, val type: String, val entry: String, val created: Long
@@ -31,7 +33,7 @@ internal class ArtifactStore(context: Context) {
 
     fun addLink(raw: String): Artifact {
         val url = raw.trim()
-        if (!ArtifactFiles.validLink(url)) throw IOException("ChatGPT 또는 Claude의 공유 링크를 입력해 주세요.")
+        if (!ArtifactFiles.validLink(url)) throw CodedIOException(ErrorCode.CHT_530)
         val service = if (java.net.URI(url).host.endsWith("chatgpt.com", true)) "ChatGPT" else "Claude"
         return add("$service 공유 링크", "link") { url }
     }
@@ -50,7 +52,7 @@ internal class ArtifactStore(context: Context) {
     @Synchronized fun notes(item: Artifact): ArtifactNotes {
         val target = noteFile(itemDirectory(item))
         if (!target.baseFile.exists()) return ArtifactNotes()
-        if (target.baseFile.length() > ArtifactNoteCodec.MAX_BYTES) throw IOException("아티팩트 필기 파일이 너무 커요.")
+        if (target.baseFile.length() > ArtifactNoteCodec.MAX_BYTES) throw CodedIOException(ErrorCode.CHT_531)
         return target.openRead().bufferedReader(Charsets.UTF_8).use { ArtifactNoteCodec.decode(it.readText()) }
     }
 
@@ -71,7 +73,7 @@ internal class ArtifactStore(context: Context) {
 
     private fun writeNotes(parent: File, notes: ArtifactNotes) {
         val content = ArtifactNoteCodec.encode(notes).toByteArray(Charsets.UTF_8)
-        if (content.size > ArtifactNoteCodec.MAX_BYTES) throw IOException("아티팩트 필기의 저장 한도를 넘었어요.")
+        if (content.size > ArtifactNoteCodec.MAX_BYTES) throw CodedIOException(ErrorCode.CHT_520)
         val file = noteFile(parent)
         val stream = file.startWrite()
         try {
@@ -89,7 +91,7 @@ internal class ArtifactStore(context: Context) {
         val type = when (ext) {
             "html", "htm", "svg", "zip", "png", "jpg", "jpeg", "webp", "gif", "avif" -> "web"
             "md", "markdown", "txt", "jsx", "tsx", "js", "css", "json", "ts" -> "text"
-            else -> throw IOException("이미지, HTML, 빌드된 ZIP 또는 소스 파일을 선택해 주세요.")
+            else -> throw CodedIOException(ErrorCode.CHT_532)
         }
         if (ext == "zip") {
             val zip = File.createTempFile("artifact-", ".zip", tmp)
@@ -102,7 +104,7 @@ internal class ArtifactStore(context: Context) {
                         bundle.manifest
                     }
                 }
-                if (zip.length() > ArtifactFiles.TOTAL_LIMIT) throw IOException("파일 크기 제한을 넘었어요.")
+                if (zip.length() > ArtifactFiles.TOTAL_LIMIT) throw CodedIOException(ErrorCode.CHT_513)
                 return add(title, type) { dir -> zip.inputStream().use { ArtifactFiles.extract(it, dir) } }
             } finally {
                 zip.delete()
@@ -139,13 +141,13 @@ internal class ArtifactStore(context: Context) {
         val id = UUID.randomUUID().toString()
         val staged = File(root, ".pending-$id")
         val content = File(staged, "content")
-        if (!content.mkdirs()) throw IOException("저장 공간을 준비하지 못했어요.")
+        if (!content.mkdirs()) throw CodedIOException(ErrorCode.CHT_533)
         try {
             val meta = setup(content)
             val created = System.currentTimeMillis()
             File(staged, "artifact.json").writeText(JSONObject().put("title", meta.title).put("type", meta.type)
                 .put("entry", meta.entry).put("created", created).toString())
-            if (!staged.renameTo(File(root, id))) throw IOException("아티팩트를 저장하지 못했어요.")
+            if (!staged.renameTo(File(root, id))) throw CodedIOException(ErrorCode.CHT_534)
             return Artifact(id, meta.title, meta.type, meta.entry, created)
         } finally {
             if (staged.exists()) staged.deleteRecursively()

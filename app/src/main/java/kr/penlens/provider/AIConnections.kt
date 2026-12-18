@@ -11,6 +11,10 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
+import kr.penlens.error.ErrorLog
 
 internal object AIConnections {
     private val adapters = ConcurrentHashMap<String, Adapter>()
@@ -48,7 +52,7 @@ internal object AIConnections {
         }
         private fun retryDeletions() { executor.execute {
             val key = credentials.secret("api.OPENAI") ?: return@execute
-            runCatching { kr.penlens.context.OpenAIConversationDeletions(context.filesDir).retry { ModelApi.deleteConversation(key, it) } }
+            ErrorLog.attempt("AIConnections.deleteConversations") { kr.penlens.context.OpenAIConversationDeletions(context.filesDir).retry { ModelApi.deleteConversation(key, it) } }
         } }
         override fun document() = synchronized(lock) { AIShareFormat.Document("태블릿", values) }
         override fun owned() = synchronized(lock) { mine }
@@ -189,8 +193,8 @@ internal object AIConnections {
             val provider = config.provider.name
             val model = if (config.pinned) config.model else credentials.value("model.$provider").ifBlank { config.model }
             if (config.provider == Provider.COMPATIBLE) {
-                val (id, _) = OtherApis.split(model) ?: throw IOException("다른 API의 모델을 골라 주세요.")
-                val api = OtherApis.find(credentials, id) ?: throw IOException("그 연결이 지워졌어요. 설정에서 모델을 다시 골라 주세요.")
+                val (id, _) = OtherApis.split(model) ?: throw CodedIOException(ErrorCode.CHT_547)
+                val api = OtherApis.find(credentials, id) ?: throw CodedIOException(ErrorCode.CHT_548)
                 return config.copy(key = OtherApis.key(credentials, id), model = model, effort = "auto", baseUrl = api.baseUrl)
             }
             return config.copy(key = authorization(config.provider, config.key), model = model,
@@ -199,8 +203,8 @@ internal object AIConnections {
         fun authorization(provider: Provider, fallback: String): String {
             refresh()
             if (provider == Provider.COMPATIBLE) return fallback
-            if (provider != Provider.CHATGPT) return credentials.secret("api.${provider.name}") ?: throw IOException("설정에서 API 키를 먼저 저장해 주세요.")
-            val session = credentials.secret("chatgpt.session")?.let(ChatGptSession::fromJson) ?: throw IOException("ChatGPT에 다시 로그인해 주세요.")
+            if (provider != Provider.CHATGPT) return credentials.secret("api.${provider.name}") ?: throw CodedIOException(ErrorCode.CHT_549)
+            val session = credentials.secret("chatgpt.session")?.let(ChatGptSession::fromJson) ?: throw CodedIOException(ErrorCode.CHT_097)
             if (session.expiresAtMillis - System.currentTimeMillis() > 60000) return session.accessToken
             return try { ChatGptOAuth().refresh(session).accessToken.also { credentials.setValue("chatgpt.relogin", "") } }
             catch (e: Exception) { credentials.setValue("chatgpt.relogin", "true"); throw e }
@@ -212,7 +216,7 @@ internal object AIConnections {
         fun refreshed(previous: ChatGptSession, session: ChatGptSession) {
             synchronized(lock) {
                 val stored = credentials.secret("chatgpt.session")?.let(ChatGptSession::fromJson)
-                if (stored?.refreshToken != previous.refreshToken) throw kr.penlens.oauth.ChatGptOAuthException("ChatGPT 연결이 바뀌었어요. 다시 물어 주세요.")
+                if (stored?.refreshToken != previous.refreshToken) throw kr.penlens.oauth.ChatGptOAuthException(ErrorCode.CHT_550.line())
                 credentials.setSecret("chatgpt.session", session.toJson())
             }
             synchronize()

@@ -231,4 +231,27 @@
     <string name="set2_keep_until">"지울 때까지 보관"</string>
     <string name="set2_keep_until_d">"이 앱에서 대화를 지울 때까지 OpenAI에 남아요. 대화를 지우면 OpenAI에서도 지워요. 그때 인터넷이 없으면 나중에 다시 지워요."</string>
     <string name="set2_keep_length_named">"보관 기간: %1$s"</string>
+    <string name="next_update_from_release">"Penbrim 공개 릴리스에서 확인해요."</string>
+    <string name="next_update_saved">"업데이트 설정을 저장했어요."</string>
+    <string name="next_update_busy">"업데이트를 처리 중이에요."</string>
+    <string name="next_update_repo_first">"GitHub 저장소를 먼저 저장하세요."</string>
+    <string name="next_update_checking">"GitHub 업데이트를 확인하고 있어요."</string>
+    <string name="next_update_no_release">"안정 릴리스가 없어요. 비공개 저장소면 토큰 권한을 확인하세요."</string>
+    <string name="next_update_latest">"최신 버전을 사용 중이에요."</string>
+    <string name="next_update_downloaded">"GitHub에서 %1$s을 받았어요. APK를 검증했어요."</string>
+    <string name="next_update_allow_install">"GitHub에서 %1$s을 받았어요. 설정에서 설치를 허용하세요."</string>
+    <string name="next_update_close_first">"노트와 녹음을 닫은 뒤 업데이트를 설치하세요."</string>
+    <string name="next_update_confirm_title">"Android 설치 확인"</string>
+    <string name="next_update_confirm_message">"Android에서 최종 설치 확인이 필요해요."</string>
+    <string name="next_update_later">"나중에"</string>
+    <string name="next_update_cancel_install">"설치 취소"</string>
+    <string name="next_update_confirm">"설치 확인"</string>
+    <string name="next_update_version_title">"Penbrim %1$s"</string>
+    <string name="next_update_keeps_ink">"필기는 유지되고 앱이 다시 시작될 수 있어요."</string>
+    <string name="next_update_allow_needed">"Android 설정에서 Penbrim의 앱 설치를 허용해야 해요."</string>
+    <string name="next_update_install">"설치"</string>
+    <string name="next_update_open_settings">"설정 열기"</string>
+    <string name="next_update_restart_when_idle">"앱이 비어 있을 때 설치를 다시 시작하세요."</string>
+    <string name="next_update_dialog_title">"Penbrim 업데이트"</string>
+    <string name="next_update_installing">"Android 설치를 확인하고 있어요."</string>
 </resources>

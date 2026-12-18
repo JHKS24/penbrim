@@ -10,7 +10,10 @@ import java.nio.BufferUnderflowException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.ZipFile
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
+/** Samsung WDoc stroke fields adapted from NoteKonverter (MIT), see assets/licenses/NoteKonverter.txt. */
 internal object SamsungNoteReader {
     data class Document(val pages: Int, val title: String)
     data class Record(val type: Int, val start: Int, val length: Int)
@@ -20,8 +23,8 @@ internal object SamsungNoteReader {
     fun read(zip: ZipFile, documentBody: (ByteArray, Int, Int, Int) -> Unit = { _, _, _, _ -> },
              onPage: (Int, ByteArray, Page) -> Unit): Document {
         fun member(name: String): ByteArray {
-            val entry = zip.getEntry(name) ?: throw IOException("삼성 노트의 필수 파일을 찾지 못했어요: $name")
-            if (entry.size !in 1..MEMBER_LIMIT.toLong()) throw IOException("삼성 노트의 페이지 데이터 크기를 확인해 주세요.")
+            val entry = zip.getEntry(name) ?: throw CodedIOException(ErrorCode.EDT_560, name)
+            if (entry.size !in 1..MEMBER_LIMIT.toLong()) throw CodedIOException(ErrorCode.EDT_561)
             return zip.getInputStream(entry).use { it.readNBytes(entry.size.toInt()) }
         }
         try {
@@ -53,9 +56,9 @@ internal object SamsungNoteReader {
             }
             return Document(count, title)
         } catch (e: BufferUnderflowException) {
-            throw IOException("삼성 노트 데이터가 중간에 끊어졌어요.", e)
+            throw CodedIOException(ErrorCode.EDT_562, cause = e)
         } catch (e: IllegalArgumentException) {
-            throw IOException("삼성 노트의 페이지 또는 필기 형식을 읽지 못했어요.", e)
+            throw CodedIOException(ErrorCode.EDT_563, cause = e)
         }
     }
 

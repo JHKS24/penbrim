@@ -18,6 +18,11 @@ import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorText
+import kr.penlens.error.line
 
 internal class GoogleDriveAuth(context: Context) {
     private val context = context.applicationContext
@@ -34,8 +39,8 @@ internal class GoogleDriveAuth(context: Context) {
     fun tokens(email: String): DriveTokens = object : DriveTokens {
         override fun token(): String {
             val result = wait(client.authorize(request(email.ifBlank { null })))
-            if (result.hasResolution()) throw IOException("Google Drive 권한을 다시 확인해야 해요. 설정에서 Google Drive를 다시 연결해 주세요.")
-            return result.accessToken?.takeIf { it.isNotBlank() } ?: throw IOException("Google 계정 권한을 받지 못했어요.")
+            if (result.hasResolution()) throw CodedIOException(ErrorCode.DRV_501)
+            return result.accessToken?.takeIf { it.isNotBlank() } ?: throw CodedIOException(ErrorCode.DRV_502)
         }
         override fun refused(token: String) {
             runCatching { wait(client.clearToken(ClearTokenRequest.builder().setToken(token).build())) }
@@ -52,23 +57,22 @@ internal class GoogleDriveAuth(context: Context) {
     private fun <T> wait(task: Task<T>): T = try {
         Tasks.await(task, 30, TimeUnit.SECONDS)
     } catch (e: ExecutionException) {
-        throw IOException(message(e.cause ?: e), e)
+        throw CodedIOException(line(e.cause ?: e), e)
     } catch (_: TimeoutException) {
-        throw IOException("Google Play 서비스가 응답하지 않아요. 잠시 뒤 다시 해 주세요.")
+        throw CodedIOException(ErrorCode.DRV_503)
     }
 
     companion object {
         private const val ACCOUNT_TYPE = "com.google"
         private val SCOPE = Scope("https://www.googleapis.com/auth/drive.appdata")
 
-        fun message(error: Throwable): String = when ((error as? ApiException)?.statusCode) {
-            CommonStatusCodes.CANCELED -> "Google 계정 연결을 취소했어요."
-            CommonStatusCodes.NETWORK_ERROR -> "인터넷 연결을 확인해 주세요."
-            CommonStatusCodes.DEVELOPER_ERROR ->
-                "Google Cloud에 이 앱의 Android OAuth 클라이언트(패키지 이름과 서명 SHA-1)가 등록되지 않았어요."
-            CommonStatusCodes.SIGN_IN_REQUIRED -> "Google 계정에 로그인해 주세요."
-            null -> error.message?.takeIf { it.isNotBlank() } ?: "Google 계정에 연결하지 못했어요."
-            else -> "Google 계정에 연결하지 못했어요. (코드 ${(error as ApiException).statusCode})"
+        fun line(error: Throwable): ErrorLine = when ((error as? ApiException)?.statusCode) {
+            CommonStatusCodes.CANCELED -> ErrorCode.DRV_558.line()
+            CommonStatusCodes.NETWORK_ERROR -> ErrorCode.DRV_559.line()
+            CommonStatusCodes.DEVELOPER_ERROR -> ErrorCode.DRV_560.line()
+            CommonStatusCodes.SIGN_IN_REQUIRED -> ErrorCode.DRV_561.line()
+            null -> ErrorText.carry(error, ErrorCode.DRV_562.line())
+            else -> ErrorCode.DRV_563.line((error as ApiException).statusCode)
         }
     }
 }

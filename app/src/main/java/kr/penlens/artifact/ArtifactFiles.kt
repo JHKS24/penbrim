@@ -6,6 +6,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.Locale
 import java.util.zip.ZipInputStream
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object ArtifactFiles {
     const val TOTAL_LIMIT = 32L * 1024 * 1024
@@ -48,7 +50,7 @@ internal object ArtifactFiles {
             if (n < 0) break
             if (n == 0) continue
             total += n
-            if (total > limit) throw IOException("파일 크기 제한을 넘었어요.")
+            if (total > limit) throw CodedIOException(ErrorCode.CHT_513)
             output.write(buf, 0, n)
         }
         return total
@@ -62,10 +64,10 @@ internal object ArtifactFiles {
         ZipInputStream(input.buffered()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (++count > MAX_ENTRIES) throw IOException("ZIP에 파일이 너무 많아요.")
+                if (++count > MAX_ENTRIES) throw CodedIOException(ErrorCode.CHT_514)
                 val path = entry.name.removeSuffix("/")
-                val parts = checkedPath(path) ?: throw IOException("ZIP에 지원되지 않는 파일 경로가 있어요.")
-                if (!seen.add(path.lowercase(Locale.ROOT))) throw IOException("ZIP에 중복된 파일 경로가 있어요.")
+                val parts = checkedPath(path) ?: throw CodedIOException(ErrorCode.CHT_515)
+                if (!seen.add(path.lowercase(Locale.ROOT))) throw CodedIOException(ErrorCode.CHT_516)
                 val file = File(root, path)
                 if (entry.isDirectory || parts.any { it.startsWith('.') || it == "__MACOSX" || it == "node_modules" } || mime(path) == null) {
                     total += copy(zip, object : OutputStream() { override fun write(b: Int) = Unit; override fun write(b: ByteArray, off: Int, len: Int) = Unit }, minOf(FILE_LIMIT, TOTAL_LIMIT - total))
@@ -79,6 +81,6 @@ internal object ArtifactFiles {
         }
         val index = pages.filter { it.substringAfterLast('/').equals("index.html", true) }
         return index.sortedWith(compareBy<String>({ it.count { c -> c == '/' } }, { it })).firstOrNull()
-            ?: pages.singleOrNull() ?: throw IOException("실행 가능한 index.html이 있는 HTML 또는 빌드된 ZIP을 선택해 주세요.")
+            ?: pages.singleOrNull() ?: throw CodedIOException(ErrorCode.CHT_517)
     }
 }

@@ -5,9 +5,34 @@ import org.json.JSONObject
 import java.io.File
 
 internal data class NotePdfCoverage(val kind: String, val firstPage: Int, val lastPage: Int, val totalPages: Int,
-                                    val reason: String? = null) {
+                                    val reason: String? = null, val changed: String? = null) {
     val contextLine: String? get() = if (kind == "part")
         "노트 PDF는 크기나 쪽 수 제한 때문에 전체 ${totalPages}쪽 중 ${firstPage}쪽부터 ${lastPage}쪽까지 담고 있습니다." else null
+
+    companion object {
+        fun pageChange(positions: List<Int>, total: Int): String {
+            fun span(first: Int, last: Int) = if (first == last) "$first" else "$first-$last"
+            fun runs(values: List<Int>): List<Pair<Int, Int>> = values.fold(mutableListOf()) { runs, value ->
+                runs.apply { if (isNotEmpty() && last().second + 1 == value) this[lastIndex] = last().first to value else add(value to value) }
+            }
+            var pdfPage = 1
+            val mapped = runs(positions).joinToString(", ") { (first, last) ->
+                val pdfFirst = pdfPage
+                pdfPage += last - first + 1
+                if (first == last) "PDF page $pdfFirst is note page ${first + 1}"
+                else "PDF pages ${span(pdfFirst, pdfPage - 1)} are note pages ${span(first + 1, last + 1)}"
+            }
+            val shown = positions.toSet()
+            val missing = (0 until total).filter { it !in shown }
+            val absent = when (missing.size) {
+                0 -> null
+                1 -> "Note page ${missing[0] + 1} is not in the PDF."
+                else -> "Note pages ${runs(missing).joinToString(", ") { (first, last) -> span(first + 1, last + 1) }} are not in the PDF."
+            }
+            return listOfNotNull("The note has changed since the PDF above was made. It now has $total ${if (total == 1) "page" else "pages"}.",
+                "$mapped.", absent, "When you mention a page, use the note's page numbers.").joinToString(" ")
+        }
+    }
 }
 
 internal object NotePdfWindow {
@@ -28,7 +53,7 @@ internal object NotePdfWindow {
     @Synchronized
     fun prepare(order: List<Int>, slot: Int?, byteLimit: Long, pageLimit: Int, output: File,
                 continuing: Boolean = false, cache: Boolean = false, parts: (List<Int>) -> NotePdfParts,
-                export: (List<Int>, File) -> NotePdfParts?): Result {
+                pictured: Boolean = true, export: (List<Int>, File) -> NotePdfParts?): Result {
         require(order.isNotEmpty() && byteLimit > 0 && pageLimit > 0)
         val metadata = File(output.path + ".range.json")
         val center = order.indexOf(slot).coerceAtLeast(0)
@@ -38,12 +63,18 @@ internal object NotePdfWindow {
                 if (saved == null) return@runCatching null
                 val slots = saved.getJSONArray("slots")
                 val sent = NotePdfParts.decode(saved.getJSONObject("parts"))
+                val positions = sent.slots.map(order::indexOf)
                 if (slots.length() <= pageLimit && (saved.getString("kind") == "whole" ||
                         (0 until slots.length()).any { slots.getInt(it) == order[center] }) &&
                     sent.slots == (0 until slots.length()).map(slots::getInt) &&
-                    sent.remainIn(parts(sent.slots.filter(order::contains)))) {
+                    positions.zipWithNext().all { (before, after) -> before < after } &&
+                    sent.remainIn(parts(sent.slots.filter(order::contains))) &&
+                    (pictured || sent.pages.firstOrNull { it.slot == order[center] }?.let { kept -> parts(listOf(kept.slot)).pages.singleOrNull() == kept } == true)) {
                     output.setLastModified(System.currentTimeMillis()); metadata.setLastModified(System.currentTimeMillis())
-                    Result(output, NotePdfCoverage(saved.getString("kind"), saved.getInt("first"), saved.getInt("last"), saved.getInt("total")))
+                    val first = saved.getInt("first"); val last = saved.getInt("last"); val total = saved.getInt("total")
+                    val moved = positions.first() + 1 != first || positions.last() + 1 != last || order.size != total
+                    Result(output, NotePdfCoverage(saved.getString("kind"), first, last, total,
+                        changed = if (moved) NotePdfCoverage.pageChange(positions, order.size) else null))
                 } else null
             }.getOrNull()
             if (cached != null) return cached

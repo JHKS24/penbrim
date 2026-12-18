@@ -12,6 +12,8 @@ import java.util.UUID
 import kr.penlens.provider.ChatFile
 import kr.penlens.provider.ChatLimits
 import kr.penlens.provider.ChatText
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal data class ChatAttachment(val name: String, val kind: Kind, val file: File, val original: String = name) {
     enum class Kind { PICTURE, PDF, TEXT }
@@ -39,7 +41,7 @@ internal object ChatAttachments {
     }
 
     fun copy(context: Context, uri: Uri, name: String, mime: String?): ChatAttachment {
-        val kind = kind(name, mime) ?: throw IOException("$name: 사진, PDF, 텍스트 파일만 붙일 수 있어요.")
+        val kind = kind(name, mime) ?: throw CodedIOException(ErrorCode.EDT_589, name)
         val limit = when (kind) {
             ChatAttachment.Kind.PICTURE -> PICTURE_BYTES
             ChatAttachment.Kind.PDF -> PDF_BYTES
@@ -49,7 +51,7 @@ internal object ChatAttachments {
         val safe = name.filterNot { it == '/' || it == '\\' || it.isISOControl() }.take(120).ifBlank { "file" }
         val file = File(dir, safe)
         try {
-            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("$name: 파일을 열지 못했어요.")
+            val input = context.contentResolver.openInputStream(uri) ?: throw CodedIOException(ErrorCode.EDT_590, name)
             input.use { source ->
                 file.outputStream().use { out ->
                     val buffer = ByteArray(64 * 1024)
@@ -58,16 +60,16 @@ internal object ChatAttachments {
                         val n = source.read(buffer)
                         if (n < 0) break
                         total += n
-                        if (total > limit) throw IOException("$name: ${limit / (1024 * 1024)}MB보다 커서 붙일 수 없어요.")
+                        if (total > limit) throw CodedIOException(ErrorCode.CHT_002, name, limit / (1024 * 1024))
                         out.write(buffer, 0, n)
                     }
-                    if (total == 0L) throw IOException("$name: 빈 파일이에요.")
+                    if (total == 0L) throw CodedIOException(ErrorCode.EDT_591, name)
                 }
             }
         } catch (e: IOException) {
             dir.deleteRecursively(); throw e
         } catch (e: SecurityException) {
-            dir.deleteRecursively(); throw IOException("$name: 파일을 열 권한이 없어요.", e)
+            dir.deleteRecursively(); throw CodedIOException(ErrorCode.EDT_592, name, cause = e)
         }
         return ChatAttachment(safe, kind, file, name.filterNot { it.isISOControl() }.ifBlank { safe })
     }
@@ -77,16 +79,16 @@ internal object ChatAttachments {
     fun prepare(attached: List<ChatAttachment>): Prepared {
         val pictures = attached.filter { it.kind == ChatAttachment.Kind.PICTURE }.map { picture(it) }
         val files = attached.filter { it.kind == ChatAttachment.Kind.PDF }.map {
-            if (!it.file.isFile) throw IOException("${it.name}: 붙인 파일이 기기에서 지워졌어요. 다시 붙여 주세요.")
+            if (!it.file.isFile) throw CodedIOException(ErrorCode.EDT_593, it.name)
             ChatFile(it.name, it.file)
         }
         val texts = attached.filter { it.kind == ChatAttachment.Kind.TEXT }.map {
-            val bytes = runCatching { it.file.readBytes() }.getOrElse { _ -> throw IOException("${it.name}: 붙인 파일을 읽지 못했어요. 다시 붙여 주세요.") }
+            val bytes = runCatching { it.file.readBytes() }.getOrElse { _ -> throw CodedIOException(ErrorCode.EDT_594, it.name) }
             val decoder = Charsets.UTF_8.newDecoder()
                 .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
                 .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
             val text = runCatching { decoder.decode(java.nio.ByteBuffer.wrap(bytes)).toString() }
-                .getOrElse { _ -> throw IOException("${it.name}: UTF-8 텍스트가 아니라서 보낼 수 없어요.") }
+                .getOrElse { _ -> throw CodedIOException(ErrorCode.CHT_088, it.name) }
             ChatText(it.name, text.take(ChatLimits.TEXT_CHARS))
         }
         return Prepared(pictures, files, texts)
@@ -103,14 +105,14 @@ internal object ChatAttachments {
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
         } catch (e: Exception) {
-            throw IOException("${item.name}: 사진을 읽지 못했어요.", e)
+            throw CodedIOException(ErrorCode.CHT_087, item.name, cause = e)
         }
         val opaque = if (!bitmap.hasAlpha()) bitmap else Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).also {
             android.graphics.Canvas(it).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) }
         }
         try {
             val bytes = ByteArrayOutputStream()
-            if (!opaque.compress(Bitmap.CompressFormat.JPEG, 86, bytes)) throw IOException("${item.name}: 사진을 준비하지 못했어요.")
+            if (!opaque.compress(Bitmap.CompressFormat.JPEG, 86, bytes)) throw CodedIOException(ErrorCode.EDT_595, item.name)
             return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
         } finally { if (opaque !== bitmap) opaque.recycle(); bitmap.recycle() }
     }

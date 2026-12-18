@@ -11,6 +11,11 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.CodedIllegalStateException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.checkCoded
+import kr.penlens.error.requireCoded
 
 internal data class Turn(
     val question: String, val answer: String,
@@ -370,7 +375,7 @@ internal class ConversationStore(context: Context) {
                     NotebookChanges.changed(root, note, "attach/${ConversationWire.NAME}")
                 }
             } catch (e: java.io.IOException) {
-                throw IllegalStateException("대화를 기기에 저장하지 못했어요.", e)
+                throw CodedIllegalStateException(ErrorCode.CHT_539, cause = e)
             }
         }
         val local = JSONObject().put("active",value.active).put("chats",chats).put("memos",memos).put("portable",note != null)
@@ -380,7 +385,7 @@ internal class ConversationStore(context: Context) {
         recordCache.remove(scope)
         val edit = prefs.edit().putString(scope, local.toString())
         if (checkpoint) edit.apply()
-        else check(edit.commit()) { "대화를 기기에 저장하지 못했어요." }
+        else checkCoded(edit.commit(), ErrorCode.CHT_539)
     }
 
     fun exportNoteHistory(id: String): ByteArray? = synchronized(NotebookChanges.lock) {
@@ -403,7 +408,7 @@ internal class ConversationStore(context: Context) {
                 } else if (raw != null) write("note:$id", decode(raw))
             } catch (e: Exception) { failures++ }
         }
-        check(failures == 0) { "노트 ${failures}개의 AI 기록을 동기화할 수 없어요. 기기에 원본을 보관했어요." }
+        checkCoded(failures == 0, ErrorCode.CHT_009, failures)
     }
 
     fun importNoteHistory(id: String, bytes: ByteArray?): Unit = synchronized(NotebookChanges.lock) {
@@ -434,7 +439,7 @@ internal class ConversationStore(context: Context) {
     }
 
     fun begin(scope: String, thread: String, turn: Turn, holdFor: String? = null) = synchronized(NotebookChanges.lock) {
-        check(!ConversationFiles.away(root, scope)) { "Drive에만 둔 노트는 먼저 받아 주세요." }
+        checkCoded(!ConversationFiles.away(root, scope), ErrorCode.CHT_540)
         val now = System.currentTimeMillis()
         val last = read(scope).conversations.firstOrNull { it.id == thread }?.turns?.maxOfOrNull { it.order ?: 0L } ?: 0L
         pending[turn.id] = root to scope
@@ -467,7 +472,7 @@ internal class ConversationStore(context: Context) {
             recordCache.remove(scope)
             remove.remove(scope)
         }
-        check(remove.commit()) { "합친 대화의 사본을 정리하지 못했어요." }
+        checkCoded(remove.commit(), ErrorCode.CHT_541)
         true
     }
 
@@ -615,7 +620,7 @@ internal class ConversationStore(context: Context) {
         try {
             for (target in targets) {
                 val file = heldFiles.remove(target) ?: target
-                if (file.exists() && !file.delete()) throw IOException("첨부 파일을 지우지 못했어요.")
+                if (file.exists() && !file.delete()) throw CodedIOException(ErrorCode.CHT_542)
             }
         } finally {
             if (note != null) NotebookChanges.changed(root, note, *paths)
@@ -658,7 +663,7 @@ internal class ConversationStore(context: Context) {
     fun remember(scope: String, memo: String): Unit = synchronized(NotebookChanges.lock) {
         val d = read(scope)
         val text = memo.trim()
-        require(text.isNotBlank()) { "메모를 써 주세요." }
+        requireCoded(text.isNotBlank(), ErrorCode.CHT_015)
         write(scope, d.copy(memories = d.memories + Memory(UUID.randomUUID().toString(),text,false,System.currentTimeMillis())))
     }
 

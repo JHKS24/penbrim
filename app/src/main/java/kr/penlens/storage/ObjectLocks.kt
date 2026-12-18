@@ -7,6 +7,9 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.requireCoded
 
 internal class ObjectLocks(private val documents: File) {
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "documents"))
@@ -26,7 +29,7 @@ internal class ObjectLocks(private val documents: File) {
     }.getOrDefault(emptySet())
 
     fun write(id: String, ids: Set<String>): Unit = synchronized(NotebookChanges.lock) {
-        require(ids.size <= MAX_IDS && ids.all(ID::matches)) { "잠금 항목을 확인해 주세요." }
+        requireCoded(ids.size <= MAX_IDS && ids.all(ID::matches), ErrorCode.EDT_003)
         val directory = directory(id)
         if (!directory.isDirectory && !directory.mkdirs()) throw bad()
         if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) throw bad()
@@ -36,7 +39,7 @@ internal class ObjectLocks(private val documents: File) {
             Files.deleteIfExists(file.toPath())
         } else {
             val bytes = JSONObject().put("version", 1).put("ids", JSONArray(ids.sorted())).toString().toByteArray(Charsets.UTF_8)
-            require(bytes.size <= MAX_BYTES) { "잠금 파일이 너무 커요." }
+            requireCoded(bytes.size <= MAX_BYTES, ErrorCode.EDT_004)
             val staging = File(documents, ".object-lock-staging")
             if (!staging.isDirectory && !staging.mkdirs()) throw bad()
             StoredPageOrder.atomic(file, bytes, staging)
@@ -51,7 +54,7 @@ internal class ObjectLocks(private val documents: File) {
         return dir
     }
 
-    private fun bad() = IOException("잠금을 저장하지 못했어요.")
+    private fun bad() = CodedIOException(ErrorCode.EDT_546)
 
     companion object {
         const val NAME = "penlens-object-locks-v1.json"

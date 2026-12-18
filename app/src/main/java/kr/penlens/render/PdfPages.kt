@@ -14,6 +14,8 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMemoryOwner {
     private val admission = kr.penlens.memory.CacheAdmission()
@@ -32,7 +34,7 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
 
     private fun queue(task: () -> Unit) {
         if (worker.isShutdown) return
-        try { worker.execute(task) } catch (_: java.util.concurrent.RejectedExecutionException) {}
+        try { worker.execute(task) } catch (_: java.util.concurrent.RejectedExecutionException) { return }
     }
     private val pending = HashMap<String, MutableList<(Bitmap?) -> Unit>>()
     private val sizes = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
@@ -105,7 +107,7 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
                 out[slot * 2 + 1] = if (original == -1) PdfPageSources.BLANK_HEIGHT else out[original * 2 + 1]
             }
             synchronized(kr.penlens.storage.DocumentTextRevisions.lock) {
-                if (pdfGeneration(id) != documentGeneration) throw java.io.IOException("PDF가 바뀌어 다시 확인하고 있어요.")
+                if (pdfGeneration(id) != documentGeneration) throw CodedIOException(ErrorCode.EDT_529)
                 sizes[id] = out
             }
         }
@@ -126,7 +128,7 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
         renderPage(id, index, width, dark, admission.token(), pdfGeneration(id))
     private fun renderPage(id: String, index: Int, width: Int, dark: Boolean, generation: Long, documentGeneration: Long): Bitmap = synchronized(lock) {
         val key = pictureKey(id, index, width, dark)
-        if (pdfGeneration(id) != documentGeneration) throw java.io.IOException("PDF가 바뀌어 다시 확인하고 있어요.")
+        if (pdfGeneration(id) != documentGeneration) throw CodedIOException(ErrorCode.EDT_529)
         cache.get(key)?.let { return it }
         val pdf = open(id)
         val started = Perf.now()
@@ -141,7 +143,7 @@ class PdfPages(private val file: (String) -> File) : kr.penlens.memory.DerivedMe
                 page?.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 if (dark) NoteColors.darkBitmap(this)
                 synchronized(kr.penlens.storage.DocumentTextRevisions.lock) {
-                    if (pdfGeneration(id) != documentGeneration) throw java.io.IOException("PDF가 바뀌어 다시 확인하고 있어요.")
+                    if (pdfGeneration(id) != documentGeneration) throw CodedIOException(ErrorCode.EDT_529)
                     synchronized(admission) { if (admission.accepts(generation, key)) cache.put(key, this) }
                 }
                 Perf.span("pdf.render", started, "page=$index px=${width}")

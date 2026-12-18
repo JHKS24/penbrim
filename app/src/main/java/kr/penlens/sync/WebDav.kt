@@ -10,6 +10,10 @@ import java.nio.charset.StandardCharsets
 import java.util.Base64
 import javax.net.ssl.HttpsURLConnection
 import kr.penlens.sync.RemoteFolder.Reply
+import kr.penlens.error.CodedFileNotFoundException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
 
 data class WebDavConfig(val collectionUrl: String, val username: String, val password: String) : CloudTarget {
     override fun toString() = "WebDavConfig([redacted])"
@@ -26,17 +30,17 @@ internal class WebDav(config: WebDavConfig, private val indexDirectory: File? = 
 
     init {
         val raw = try { URI(config.collectionUrl.trim()) } catch (_: Exception) {
-            throw IOException("올바른 HTTPS WebDAV 폴더 주소를 입력해 주세요.")
+            throw CodedIOException(ErrorCode.DRV_531)
         }
         if (!raw.scheme.equals("https", true) || raw.host.isNullOrBlank() || raw.rawUserInfo != null ||
             raw.rawQuery != null || raw.rawFragment != null || raw.rawPath.isNullOrEmpty() ||
             raw.normalize() != raw || raw.port == 0 || raw.port > 65535 ||
             Regex("(?i)%2e|%2f|%5c|%00").containsMatchIn(raw.rawPath)
-        ) throw IOException("계정 정보나 쿼리가 없는 전용 HTTPS WebDAV 폴더 주소를 입력해 주세요.")
+        ) throw CodedIOException(ErrorCode.DRV_532)
         if (config.username.isBlank() || config.password.isEmpty() || ':' in config.username ||
             config.username.length > 512 || config.password.length > 4096 ||
             (config.username + config.password).any { it.isISOControl() }
-        ) throw IOException("WebDAV 사용자 이름과 앱 비밀번호를 확인해 주세요.")
+        ) throw CodedIOException(ErrorCode.DRV_533)
         root = URI(raw.toASCIIString().trimEnd('/') + "/")
         authorization = "Basic " + Base64.getEncoder().encodeToString(
             "${config.username}:${config.password}".toByteArray(StandardCharsets.UTF_8))
@@ -47,7 +51,7 @@ internal class WebDav(config: WebDavConfig, private val indexDirectory: File? = 
             when {
                 code !in 200..299 -> failed(code)
                 conn.getHeaderField("DAV").isNullOrBlank() ->
-                    throw IOException("이 주소는 WebDAV 폴더로 확인되지 않았어요.")
+                    throw CodedIOException(ErrorCode.DRV_534)
             }
             syncCollection = conn.getHeaderField("DAV").orEmpty().contains("sync-collection")
         }
@@ -92,28 +96,28 @@ internal class WebDav(config: WebDavConfig, private val indexDirectory: File? = 
             setFeature("http://xml.org/sax/features/external-parameter-entities", false)
         }
         val doc = factory.newDocumentBuilder().parse(reply.inputStream())
-        if (doc.documentElement.localName != "multistatus" || doc.documentElement.namespaceURI != "DAV:") throw IOException("WebDAV 파일 목록이 올바르지 않아요.")
+        if (doc.documentElement.localName != "multistatus" || doc.documentElement.namespaceURI != "DAV:") throw CodedIOException(ErrorCode.DRV_535)
         val result = if (report) LinkedHashMap(indexed.orEmpty()) else linkedMapOf()
         val responses = doc.getElementsByTagNameNS("DAV:", "response")
         for (i in 0 until responses.length) {
             val row = responses.item(i) as org.w3c.dom.Element
             fun text(key: String): String? = row.getElementsByTagNameNS("DAV:", key).item(0)?.textContent
-            val href = text("href") ?: throw IOException("WebDAV 파일 주소가 없어요.")
+            val href = text("href") ?: throw CodedIOException(ErrorCode.DRV_536)
             val uri = root.resolve(href)
             if (uri == root || uri.path.trimEnd('/') == root.path.trimEnd('/')) continue
             if (uri.scheme != root.scheme || uri.host != root.host || uri.port != root.port || uri.rawQuery != null || uri.rawFragment != null ||
-                uri.normalize() != uri || !uri.path.startsWith(root.path)) throw IOException("WebDAV 폴더 밖의 파일 주소를 거부했어요.")
+                uri.normalize() != uri || !uri.path.startsWith(root.path)) throw CodedIOException(ErrorCode.DRV_537)
             val name = uri.path.removePrefix(root.path)
             if (!REMOTE_NAME.matches(name)) continue
             val status = text("status").orEmpty()
             if (" 404 " in status && report) { result.remove(name); continue }
-            if (" 200 " !in status) throw IOException("WebDAV 파일 목록이 완전하지 않아요.")
+            if (" 200 " !in status) throw CodedIOException(ErrorCode.DRV_538)
             val size = text("getcontentlength")?.toLongOrNull() ?: continue
-            if (size < 0) throw IOException("WebDAV 파일 크기가 올바르지 않아요.")
+            if (size < 0) throw CodedIOException(ErrorCode.DRV_539)
             result[name] = RemoteFolder.ObjectInfo(name, name, text("getetag"), size)
         }
         val nextToken = doc.getElementsByTagNameNS("DAV:", "sync-token").item(0)?.textContent?.takeIf { it.isNotBlank() }
-        if (report && nextToken == null) throw IOException("WebDAV 변경 토큰이 없어요.")
+        if (report && nextToken == null) throw CodedIOException(ErrorCode.DRV_540)
         val state = org.json.JSONObject().put("token", nextToken ?: "").put("files", org.json.JSONArray(result.values.map {
             org.json.JSONObject().put("name", it.name).put("tag", it.tag ?: "").put("size", it.size)
         }))
@@ -162,7 +166,7 @@ internal class WebDav(config: WebDavConfig, private val indexDirectory: File? = 
     }
 
     override fun download(name: String, out: File, limit: Long, progress: ((Long) -> Unit)?) = request("GET", name) { conn, code ->
-        if (code == 404) throw java.io.FileNotFoundException("서버에서 노트 파일을 찾지 못했어요.")
+        if (code == 404) throw CodedFileNotFoundException(ErrorCode.DRV_541)
         if (code != 200) failed(code)
         conn.inputStream.use { input -> out.outputStream().use { limitedCopy(input, it.counting(progress), limit) } }
         Unit
@@ -210,8 +214,8 @@ internal class WebDav(config: WebDavConfig, private val indexDirectory: File? = 
             conn.setRequestProperty("Accept-Encoding", "identity")
             prepare(conn)
             val code = conn.responseCode
-            if (code in 300..399) throw IOException("주소가 다른 곳으로 연결돼 중단했어요. 서버의 최종 WebDAV 폴더 주소를 입력해 주세요.")
-            if (code == 429 || code in 500..599) throw SyncHttpFailure("WebDAV 서버 요청을 완료하지 못했어요. (HTTP $code)", code == 507, SyncRetry.retryAfter(conn.getHeaderField("Retry-After")))
+            if (code in 300..399) throw CodedIOException(ErrorCode.DRV_542)
+            if (code == 429 || code in 500..599) throw SyncHttpFailure(ErrorCode.DRV_543.line(code), code == 507, SyncRetry.retryAfter(conn.getHeaderField("Retry-After")))
             return result(conn, code)
         } finally {
             conn.disconnect()
@@ -219,13 +223,13 @@ internal class WebDav(config: WebDavConfig, private val indexDirectory: File? = 
     }
 
     private fun failed(code: Int): Nothing {
-        if (code == 401 || code == 403) throw SyncAuthorizationRequired("WebDAV 계정과 앱 비밀번호를 다시 연결해 주세요.")
-        throw IOException(when (code) {
-        401, 403 -> "WebDAV 계정, 앱 비밀번호 또는 폴더 접근 권한을 확인해 주세요. (HTTP $code)"
-        404, 409 -> "서버에 전용 WebDAV 폴더가 있는지 확인해 주세요. (HTTP $code)"
-        405 -> "서버가 이 WebDAV 요청을 지원하지 않아요. (HTTP 405)"
-        507 -> "서버 저장 공간이 부족해요. (HTTP 507)"
-        else -> "WebDAV 서버 요청을 완료하지 못했어요. (HTTP $code)"
+        if (code == 401 || code == 403) throw SyncAuthorizationRequired(ErrorCode.DRV_544.line())
+        throw CodedIOException(when (code) {
+        401, 403 -> ErrorCode.DRV_554.line(code)
+        404, 409 -> ErrorCode.DRV_555.line(code)
+        405 -> ErrorCode.DRV_556.line()
+        507 -> ErrorCode.DRV_557.line()
+        else -> ErrorCode.DRV_543.line(code)
     })
     }
 }
@@ -238,7 +242,7 @@ internal fun limitedCopy(input: InputStream, output: OutputStream, cap: Long): L
         val count = input.read(bytes)
         if (count == -1) return written
         written += count
-        if (written > cap) throw IOException("클라우드 파일이 허용된 용량을 넘었어요.")
+        if (written > cap) throw CodedIOException(ErrorCode.DRV_545)
         output.write(bytes, 0, count)
     }
 }

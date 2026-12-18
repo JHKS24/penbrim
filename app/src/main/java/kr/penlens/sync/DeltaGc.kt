@@ -3,6 +3,8 @@ package kr.penlens.sync
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class DeltaGc(private val folder: RemoteFolder, private val store: DeltaStore, private val format: DeltaFormat.Format,
                        private val now: () -> Long = System::currentTimeMillis) {
@@ -127,7 +129,7 @@ internal class DeltaGc(private val folder: RemoteFolder, private val store: Delt
                 val hash = DeltaFormat.hash(bytes); val name = "penlens-gc-mark-v2-$hash.json"
                 val file = store.outbox.resolve(name); DeltaStore.atomic(file, bytes)
                 val code = folder.putObject(name, file, mapOf("plType" to "gc-mark-v2"), store.outbox.resolve("$name.upload"))
-                if (code !in listOf(200, 201, 204, 412)) throw IOException("증분 정리 표식을 저장하지 못했어요.")
+                if (code !in listOf(200, 201, 204, 412)) throw CodedIOException(ErrorCode.BAK_545)
                 file.delete()
                 pending += Mark(name, hash, bytes.size.toLong(), now() + 48L * 3600000)
             }

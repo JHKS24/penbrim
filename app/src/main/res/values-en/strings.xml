@@ -18,4 +18,5 @@
     <string name="sync_allow_mobile">Allow sync over mobile data</string>
     <string name="sync_wait_wifi">Waiting for Wi-Fi</string>
     <string name="sync_wait_wifi_hint">Waiting for Wi-Fi. To sync now, turn on “Allow sync over mobile data” in backup settings.</string>
+    <string name="ui_server_said">Server</string>
 </resources>

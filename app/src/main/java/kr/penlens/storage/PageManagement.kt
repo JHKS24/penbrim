@@ -13,6 +13,8 @@ import kr.penlens.domain.Kind
 import kr.penlens.domain.Notebook
 import kr.penlens.domain.PageOperation
 import kr.penlens.domain.PageOrder
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class PageManagement internal constructor(private val files: File,
     private val storage: LocalNotebooks, private val typed: TypedBlocks) {
@@ -44,8 +46,8 @@ internal class PageManagement internal constructor(private val files: File,
     }
 
     fun hide(book: Notebook, slot: Int, restoreAt: Int?): Notebook = synchronized(LOCK) {
-        if (book.kind != Kind.NOTE) throw IOException("PDF 원본의 쪽은 지우지 않아요.")
-        val live = storage.notebooks().firstOrNull { it.id == book.id } ?: throw IOException("노트를 다시 열어 주세요.")
+        if (book.kind != Kind.NOTE) throw CodedIOException(ErrorCode.EDT_049)
+        val live = storage.notebooks().firstOrNull { it.id == book.id } ?: throw CodedIOException(ErrorCode.EDT_023)
         val notes = attachmentDir(live.id)
         ensureDirectory(notes)
         val hidden = hidden(live).toMutableSet()
@@ -54,15 +56,15 @@ internal class PageManagement internal constructor(private val files: File,
         val next: List<Int>
         val active: Int
         if (restoreAt == null) {
-            if (slot !in visible) throw IOException("지울 쪽을 찾지 못했어요.")
-            if (visible.size <= 1) throw IOException("마지막 한 쪽은 지울 수 없어요.")
+            if (slot !in visible) throw CodedIOException(ErrorCode.EDT_050)
+            if (visible.size <= 1) throw CodedIOException(ErrorCode.EDT_051)
             val index = visible.indexOf(slot)
             val shown = visible - slot
             hidden += slot
             next = shown + full.filter { it in hidden }
             active = shown[index.coerceAtMost(shown.lastIndex)]
         } else {
-            if (slot !in hidden) throw IOException("되돌릴 쪽을 찾지 못했어요.")
+            if (slot !in hidden) throw CodedIOException(ErrorCode.EDT_549)
             hidden -= slot
             val shown = visible.toMutableList().apply { add(restoreAt.coerceIn(0, size), slot) }
             next = shown + full.filter { it in hidden }
@@ -113,9 +115,9 @@ internal class PageManagement internal constructor(private val files: File,
                 else cleanup(dir)
             }
             val live = storage.notebooks().firstOrNull { it.id == book.id }
-                ?: throw IOException("노트의 쪽 정보를 다시 열어 주세요.")
+                ?: throw CodedIOException(ErrorCode.EDT_550)
             if (live.kind != book.kind || live.pages != book.pages)
-                throw IOException("노트의 쪽 정보가 바뀌었어요. 노트를 다시 열어 주세요.")
+                throw CodedIOException(ErrorCode.EDT_551)
             val old = fullOrder(live)
             val next = PageOrder.plan(old, operation, destination.coerceAtMost(order(live).size), sourceSlot)
             val result = live.copy(pages = next.slots.size, page = next.activeSlot, modified = System.currentTimeMillis())
@@ -133,10 +135,10 @@ internal class PageManagement internal constructor(private val files: File,
 
             val existingText = typed.all(book.id)
             if (storage.hasInkRecord(book.id, slot) || existingText.any { it.page !in 0 until book.pages })
-                throw IOException("새 쪽에 기존 데이터가 있어 변경하지 않았어요.")
+                throw CodedIOException(ErrorCode.EDT_552)
             val copies = if (operation == PageOperation.DUPLICATE) existingText.filter { it.page == sourceSlot } else emptyList()
             if (existingText.size + copies.size > TypedBlocks.MAX_NOTE_ROWS)
-                throw IOException("텍스트 블록 저장 한도를 넘어 쪽을 복제하지 못했어요.")
+                throw CodedIOException(ErrorCode.EDT_553)
             ensureDirectory(dir)
             try {
                 val copyStorage = TypedBlocks(File(dir, "text"))
@@ -291,7 +293,7 @@ internal class PageManagement internal constructor(private val files: File,
         ownStaging.delete()
     }
 
-    private fun damaged() = IOException("쪽 편집을 마치지 못했어요. 기존 노트와 필기는 유지돼요.")
+    private fun damaged() = CodedIOException(ErrorCode.EDT_554)
 
     companion object {
         private val LOCK = DocumentTextRevisions.lock

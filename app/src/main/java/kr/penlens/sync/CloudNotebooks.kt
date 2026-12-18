@@ -26,6 +26,11 @@ import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorText
+import kr.penlens.error.line
 
 data class RestoreResult(val added: Int, val skipped: Int, val conflicts: Int)
 data class SyncResult(val uploaded: Int, val added: Int, val skipped: Int, val conflicts: Int,
@@ -49,7 +54,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
     private data class Index(val exists: Boolean, val etag: String?, val entries: List<Entry>)
     private data class Deletions(val exists: Boolean, val etag: String?, val rows: Map<String, Pair<String, Long>>)
-    internal class Contention(message: String = "다른 기기가 동기화 중이에요. 잠시 후 다시 시도해 주세요.") : IOException(message)
+    internal class Contention(line: ErrorLine = ErrorCode.BAK_557.line()) : CodedIOException(line)
 
     fun test(target: CloudTarget): Unit = SyncGate.run<Unit> {
         val (dav, scope) = open(target)
@@ -77,7 +82,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val incremental = delta(dav, scope)
         if (incremental.active(false)) {
             val result = incremental.run(true, emptySet()) { _, _, _ -> }
-            result.failed.values.firstOrNull()?.let { throw IOException(it) }
+            result.failed.values.firstOrNull()?.let { throw ErrorText.exception(it) }
             return@run RestoreResult(result.added, result.skipped, result.conflicts)
         }
         return@run session { pullHistory(dav, it, scope) }
@@ -194,8 +199,8 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     fun unlock(target: GoogleDriveTarget, passphrase: String): DriveSeal = SyncGate.run {
-        val ring = readKeyring(DriveFolder(target)) ?: throw IOException("이 Google Drive 백업은 암호화돼 있지 않아요.")
-        return@run ring.unlock(passphrase) ?: throw IOException("동기화 암호가 맞지 않아요.")
+        val ring = readKeyring(DriveFolder(target)) ?: throw CodedIOException(ErrorCode.BAK_503)
+        return@run ring.unlock(passphrase) ?: throw CodedIOException(ErrorCode.ENC_003)
     }
 
     fun encrypt(target: GoogleDriveTarget, passphrase: String, onSeal: (DriveSeal) -> Unit): Unit = SyncGate.run<Unit> {
@@ -203,7 +208,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val drive = DriveFolder(target)
         val scope = driveScope(drive)
         drive.indexed(context.filesDir.resolve("sync-index/$scope")); drive.objects(true)
-        if (readKeyring(drive) != null) throw IOException("다른 기기에서 이미 암호화를 켰어요. 그 동기화 암호를 넣어 주세요.")
+        if (readKeyring(drive) != null) throw CodedIOException(ErrorCode.BAK_504)
         if (drive.get(DeltaFormat.FORMAT, DeltaFormat.MAX_CONTROL).code == 200) {
             val (ring, seal) = Keyring.create(passphrase)
             if (drive.putIndex(Keyring.NAME, ring.json(), null) == 412) throw Contention()
@@ -225,7 +230,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val tombstones = drive.get(DELETIONS_NAME, INDEX_MAX)
         val (ring, seal) = Keyring.create(passphrase)
         if (drive.putIndex(Keyring.NAME, ring.json(), null) == 412)
-            throw IOException("다른 기기에서 이미 암호화를 켰어요. 그 동기화 암호를 넣어 주세요.")
+            throw CodedIOException(ErrorCode.BAK_504)
         onSeal(seal)
         val sealed = EncryptedFolder(drive, seal)
         val transcriptions = macTranscription.migrate(drive, sealed, "$scope/plain/${seal.id}")
@@ -286,7 +291,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val ring = Keyring.parse(reply.data)
         if (ring.id != seal.id) throw DriveLocked()
         if (drive.putIndex(Keyring.NAME, ring.rewrap(seal, passphrase).json(), reply.tag) == 412)
-            throw IOException("다른 기기가 동시에 동기화 암호를 바꾸고 있어요. 잠시 뒤 다시 해 주세요.")
+            throw CodedIOException(ErrorCode.BAK_505)
     }
 
     fun wipeSealed(target: GoogleDriveTarget): Unit = SyncGate.run<Unit> {
@@ -348,7 +353,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         context.cacheDir.listFiles().orEmpty().filter { it.name.matches(Regex("cloud-[a-f0-9-]{36}")) }
             .forEach { it.deleteRecursively() }
         val stage = context.cacheDir.resolve("cloud-${UUID.randomUUID()}")
-        if (!stage.mkdir()) throw IOException("임시 공간을 준비하지 못했어요.")
+        if (!stage.mkdir()) throw CodedIOException(ErrorCode.BAK_506)
         return try { work(stage) } finally { stage.deleteRecursively() }
     }
 
@@ -382,7 +387,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         fun done(result: SyncResult): SyncResult {
             issues.putAll(result.failed)
             if (issues.isEmpty()) return result
-            if (automatic == null) throw IOException(issues.values.first())
+            if (automatic == null) throw ErrorText.exception(issues.values.first())
             return result.copy(failed = issues)
         }
         val incremental = delta(dav, scope)
@@ -395,7 +400,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         }
         val host = host()
         val index = readIndex(dav)
-        if (index.exists && index.etag == null) throw IOException("서버가 안전한 동시 업데이트용 ETag를 제공하지 않아요.")
+        if (index.exists && index.etag == null) throw CodedIOException(ErrorCode.BAK_507)
         val deletions = if (pull) readDeletions(dav) else Deletions(false, null, emptyMap())
         val latest = index.entries.associateBy { it.id }
         val ownLast = index.entries.filter { it.host == host }.associateBy { it.id }
@@ -544,7 +549,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             if (dav.putNew(entry.name, file) == 412) {
                 val check = stage.resolve("verify.zip")
                 dav.download(entry.name, check, FILE_MAX)
-                if (sha256(check) != entry.hash) throw IOException("서버 백업 파일이 예상한 내용과 달라 중단했어요.")
+                if (sha256(check) != entry.hash) throw CodedIOException(ErrorCode.BAK_508)
             }
             known.add(entry.hash)
         } catch (error: Exception) { SyncRetry.record(issues, entry.id, error) }
@@ -558,14 +563,14 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val pushed = push.map { it.id }.toSet()
         val kept = index.entries.filterIndexed { i, it -> !((it.host == host && (it.id in pushed || it.id in stale)) || gone(i, it)) }
         val combined = kept + push
-        if (combined.size > ENTRY_MAX) throw IOException("클라우드 기록이 너무 많아요. 새 전용 폴더를 사용해 주세요.")
+        if (combined.size > ENTRY_MAX) throw CodedIOException(ErrorCode.BAK_509)
         val records = JSONArray()
         combined.forEach { records.put(JSONObject().put("id", it.id).put("host", it.host).put("sha256", it.hash)) }
         val bytes = JSONObject().put("version", 1).put("entries", records).toString().toByteArray(StandardCharsets.UTF_8)
-        if (bytes.size > INDEX_MAX) throw IOException("클라우드 색인이 허용된 용량을 넘었어요.")
+        if (bytes.size > INDEX_MAX) throw CodedIOException(ErrorCode.BAK_510)
         if (dav.putIndex(INDEX_NAME, bytes, index.etag) == 412) throw Contention()
         val confirmed = readIndex(dav)
-        if (!confirmed.entries.containsAll(push)) throw IOException("업로드를 서버에서 확인하지 못했어요.")
+        if (!confirmed.entries.containsAll(push)) throw CodedIOException(ErrorCode.BAK_511)
         val live = confirmed.entries.mapTo(mutableSetOf()) { it.hash }
         index.entries.filter { it.hash !in live }.map { it.name }.distinct().forEach { name ->
             SyncGate.attempt { dav.delete(name) }
@@ -583,10 +588,10 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             Deletions(true, response.tag, (0 until minOf(rows.length(), DELETIONS_MAX)).associate { i ->
                 val item = rows.getJSONObject(i)
                 val id = item.getString("id")
-                if (!ID.matches(id)) throw IOException("클라우드 삭제 기록이 손상됐어요.")
+                if (!ID.matches(id)) throw CodedIOException(ErrorCode.BAK_512)
                 id to (item.optString("sha256", "") to item.optLong("at", 0L))
             })
-        } catch (_: org.json.JSONException) { throw IOException("클라우드 삭제 기록을 읽지 못했어요.") }
+        } catch (_: org.json.JSONException) { throw CodedIOException(ErrorCode.BAK_513) }
     }
 
     private fun publishDeletions(dav: RemoteFolder, current: Deletions, tombs: Map<String, String>) {
@@ -600,7 +605,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 rows.put(JSONObject().put("id", id).put("sha256", v.first).put("at", v.second))
             }
             val bytes = JSONObject().put("version", 1).put("deleted", rows).toString().toByteArray(StandardCharsets.UTF_8)
-            if (state.exists && state.etag == null) throw IOException("서버의 삭제 기록 ETag를 확인하지 못했어요.")
+            if (state.exists && state.etag == null) throw CodedIOException(ErrorCode.BAK_514)
             if (dav.putIndex(DELETIONS_NAME, bytes, if (state.exists) state.etag else null) != 412) return
             state = readDeletions(dav)
         }
@@ -645,15 +650,15 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
     }
 
     internal fun snapshot(book: Notebook, out: File, sealed: Boolean = false, captured: (Notebook) -> Unit = {}): String {
-        if (driveOnly.has(book.id)) throw IOException("Drive에만 둔 노트는 이 기기로 받은 뒤에 올려요.")
+        if (driveOnly.has(book.id)) throw CodedIOException(ErrorCode.BAK_515)
         return storage.stage(book.id, out.parentFile!!, captured).use { source -> snapshot(source, out, sealed) }
     }
 
     internal fun snapshot(source: NotebookStage, out: File, sealed: Boolean = false): String {
         val book = source.book
-        if (driveOnly.has(book.id)) throw IOException("Drive에만 둔 노트는 이 기기로 받은 뒤에 올려요.")
+        if (driveOnly.has(book.id)) throw CodedIOException(ErrorCode.BAK_515)
         if (!ID.matches(book.id) || book.pages !in 1..PAGE_MAX)
-            throw IOException("노트가 동기화 형식의 범위를 넘었어요.")
+            throw CodedIOException(ErrorCode.BAK_516)
         val meta = JSONObject().put("version", 1).put("id", book.id)
             .put("name", book.name).put("kind", book.kind.name).put("folder", book.folder).put("pages", book.pages)
         var total = 0L
@@ -681,30 +686,30 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 entry("notebook.json") { meta.toString().byteInputStream() }
                 if (book.kind == Kind.PDF) {
                     val pdf = source.pdf
-                    if (!pdf.isFile) throw IOException("PDF 원본이 없어 클라우드에 올리지 못했어요.")
+                    if (!pdf.isFile) throw CodedIOException(ErrorCode.BAK_517)
                     entry("source.pdf", pdf::inputStream)
                 }
                 for (page in 0 until book.pages) {
                     val ink = source.ink(page)
                     if (ink.isNotEmpty()) {
                         val bytes = InkCodec.wire(ink).toByteArray(StandardCharsets.UTF_8)
-                        if (bytes.size > ITEM_MAX) throw IOException("한 페이지의 필기가 너무 많아요.")
+                        if (bytes.size > ITEM_MAX) throw CodedIOException(ErrorCode.BAK_518)
                         entry("ink/$page.json") { bytes.inputStream() }
                     }
                 }
                 source.attachments.listFiles().orEmpty().sortedBy { it.name }.forEach {
                     if (!it.isFile || !safeAttachment(it.name) || it.canonicalFile.parentFile != it.parentFile.canonicalFile)
-                        throw IOException("첨부 파일 이름을 클라우드 백업에 사용할 수 없어요.")
+                        throw CodedIOException(ErrorCode.BAK_519)
                     entry("attach/${it.name}") { it.inputStream() }
                 }
                 source.recordings.listFiles().orEmpty().filter { RECORDING.matches(it.name) }.sortedBy { it.name }.forEach {
                     if (!it.isFile || it.canonicalFile.parentFile != it.parentFile.canonicalFile)
-                        throw IOException("녹음 파일을 백업에 사용할 수 없어요.")
+                        throw CodedIOException(ErrorCode.BAK_520)
                     entry("audio/${it.name}") { it.inputStream() }
                 }
             }
         }
-        if (out.length() > FILE_MAX) throw IOException("한 노트의 백업 파일이 허용된 용량을 넘었어요.")
+        if (out.length() > FILE_MAX) throw CodedIOException(ErrorCode.BAK_521)
         return sha256(out)
     }
 
@@ -729,19 +734,19 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val source = stage.resolve("pull.zip")
         automatic?.progress?.invoke(0, 1, false)
         dav.download(entry.name, source, FILE_MAX, progress)
-        if (sha256(source) != entry.hash) throw IOException("클라우드 파일 검증에 실패했어요. 해당 노트는 가져오지 않았어요.")
+        if (sha256(source) != entry.hash) throw CodedIOException(ErrorCode.BAK_522)
         val temp = stage.resolve(UUID.randomUUID().toString())
-        if (!temp.mkdir()) throw IOException("임시 공간을 준비하지 못했어요.")
+        if (!temp.mkdir()) throw CodedIOException(ErrorCode.BAK_506)
         return try { use(source, temp) } finally { temp.deleteRecursively() }
     }
 
     private fun replace(book: Notebook, remote: Entry, dav: RemoteFolder, stage: File): Boolean =
         download(remote, dav, stage) { source, temp ->
             val staged = read(source, remote, temp)
-            if (staged.kind != book.kind) throw IOException("클라우드 노트 형식이 이 기기의 노트와 달라요.")
+            if (staged.kind != book.kind) throw CodedIOException(ErrorCode.BAK_523)
             val incomingInk = storage.inkStore.prepare(staged.ink, temp.resolve("binary-ink"))
             val backup = backups.resolve("${book.id}-${UUID.randomUUID()}")
-            if (!backup.mkdirs()) throw IOException("동기화 백업 공간을 준비하지 못했어요.")
+            if (!backup.mkdirs()) throw CodedIOException(ErrorCode.BAK_524)
             var publishing = false
             try {
                 storage.stage(book.id, temp).use { frozen ->
@@ -791,7 +796,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
 
     private fun move(from: File, to: File) {
         try { Files.move(from.toPath(), to.toPath(), ATOMIC_MOVE) }
-        catch (_: Exception) { if (!from.renameTo(to)) throw IOException("동기화한 파일을 옮기지 못했어요.") }
+        catch (_: Exception) { if (!from.renameTo(to)) throw CodedIOException(ErrorCode.BAK_525) }
     }
 
     private fun pruneBackups() {
@@ -799,8 +804,8 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         backups.listFiles().orEmpty().filter { it.lastModified() < cutoff }.forEach { it.deleteRecursively() }
     }
 
-    class DriveOnlyElsewhere : IOException("이 노트는 다른 Google 계정의 Drive에 있어요. 그 계정으로 다시 연결하면 받을 수 있어요.")
-    class DriveOnlyErased : IOException("다른 기기에서 이 노트를 영구 삭제했어요.")
+    class DriveOnlyElsewhere : CodedIOException(ErrorCode.BAK_526)
+    class DriveOnlyErased : CodedIOException(ErrorCode.BAK_527)
 
     fun leaveOnDrive(target: CloudTarget, books: List<Notebook>, cover: (Notebook) -> ByteArray?,
                                    shown: (Notebook) -> Int): List<String> = SyncGate.run {
@@ -840,7 +845,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
 
     fun bringBack(target: CloudTarget, id: String, progress: (Long, Long) -> Unit): Notebook = SyncGate.run {
         val record = driveOnly.record(id) ?: return@run storage.notebooks().firstOrNull { it.id == id }
-            ?: throw IOException("노트를 찾지 못했어요.")
+            ?: throw CodedIOException(ErrorCode.CHT_017)
         val (dav, scope) = open(target)
         if (record.scope.isNotEmpty() && record.scope != scope) throw DriveOnlyElsewhere()
         val incremental = delta(dav, scope)
@@ -857,7 +862,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 .filterNotNull().filter { HASH.matches(it) }.distinct()
             for (hash in versions) {
                 val entry = Entry(id, host, hash)
-                val book = storage.notebooks().firstOrNull { it.id == id } ?: throw IOException("노트를 찾지 못했어요.")
+                val book = storage.notebooks().firstOrNull { it.id == id } ?: throw CodedIOException(ErrorCode.CHT_017)
                 val total = try { dav.size(entry.name) ?: continue } catch (_: FileNotFoundException) { continue }
                 try {
                     revive(book, entry, dav, stage, keepTime = false) { done -> progress(done, total) }
@@ -870,7 +875,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 drop(record, scope)
                 throw DriveOnlyErased()
             }
-            throw IOException("Drive에서 이 노트를 찾지 못했어요.")
+            throw CodedIOException(ErrorCode.DRV_020)
         }
     }
 
@@ -935,7 +940,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                 }
                 when {
                     came != null -> brought++
-                    strict -> throw IOException("Drive에만 둔 노트 '${book.name.take(40)}'을(를) 받지 못해 암호화 설정을 바꾸지 않았어요.")
+                    strict -> throw CodedIOException(ErrorCode.BAK_528, book.name.take(40))
                     else -> missed++
                 }
             }
@@ -948,7 +953,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
 
         download(entry, dav, stage, progress) { source, temp ->
             val staged = read(source, entry, temp)
-            if (staged.kind != book.kind) throw IOException("클라우드 노트 형식이 이 기기의 노트와 달라요.")
+            if (staged.kind != book.kind) throw CodedIOException(ErrorCode.BAK_523)
             val incomingInk = storage.inkStore.prepare(staged.ink, temp.resolve("binary-ink"))
             storage.flush()
             val pdf = storage.pdf(book.id)
@@ -1049,7 +1054,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                     val item = zip.nextEntry ?: break
                     val name = item.name
                     if (++count > ITEMS || item.isDirectory || !seen.add(name))
-                        throw IOException("클라우드 파일 구조가 올바르지 않아요.")
+                        throw CodedIOException(ErrorCode.BAK_529)
                     fun copy(file: File, cap: Long) {
                         file.outputStream().use { used += limitedCopy(zip, it, minOf(cap, FILE_MAX - used)) }
                     }
@@ -1063,20 +1068,20 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
                         INK.matches(name) -> copy(stagedInk.resolve(name.substringAfter('/')), ITEM_MAX)
                         name.startsWith("attach/") && safeAttachment(name.substringAfter('/')) -> {
                             if (!stagedAttachments.isDirectory && !stagedAttachments.mkdir())
-                                throw IOException("첨부 파일을 준비하지 못했어요.")
+                                throw CodedIOException(ErrorCode.BAK_530)
                             copy(stagedAttachments.resolve(name.substringAfter('/')), FILE_MAX)
                         }
                         name.startsWith("audio/") && RECORDING.matches(name.substringAfter('/')) -> {
                             if (!stagedRecordings.isDirectory && !stagedRecordings.mkdir())
-                                throw IOException("녹음 파일을 준비하지 못했어요.")
+                                throw CodedIOException(ErrorCode.BAK_531)
                             copy(stagedRecordings.resolve(name.substringAfter('/')), FILE_MAX)
                         }
-                        else -> throw IOException("지원하지 않는 백업 항목이 있어요.")
+                        else -> throw CodedIOException(ErrorCode.BAK_532)
                     }
                     zip.closeEntry()
                 }
             }
-            val obj = metadata ?: throw IOException("클라우드 파일에 노트 정보가 없어요.")
+            val obj = metadata ?: throw CodedIOException(ErrorCode.BAK_533)
             val pages = obj.getInt("pages")
             val kind = Kind.valueOf(obj.getString("kind"))
             val name = obj.getString("name")
@@ -1084,23 +1089,23 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             if (obj.getInt("version") != 1 || obj.getString("id") != entry.id || pages !in 1..PAGE_MAX ||
                 name.isBlank() || name.length > 512 || (folder.isNotEmpty() && folder.isBlank()) || folder.length > 256 ||
                 (name + folder).any { it.isISOControl() } || (kind == Kind.PDF) != stagedPdf.isFile)
-                throw IOException("클라우드 노트 정보가 올바르지 않아요.")
+                throw CodedIOException(ErrorCode.BAK_534)
             if (stagedPdf.isFile) {
                 val prefix = ByteArray(1024)
                 val n = stagedPdf.inputStream().use { it.read(prefix) }
                 if (n < 5 || !String(prefix, 0, n, StandardCharsets.ISO_8859_1).contains("%PDF-"))
-                    throw IOException("백업 안의 PDF 원본을 확인하지 못했어요.")
+                    throw CodedIOException(ErrorCode.BAK_535)
             }
             for (file in stagedInk.listFiles().orEmpty()) {
-                if (file.nameWithoutExtension.toInt() !in 0 until pages) throw IOException("필기 쪽 번호가 올바르지 않아요.")
+                if (file.nameWithoutExtension.toInt() !in 0 until pages) throw CodedIOException(ErrorCode.BAK_014)
                 decodeInk(JSONArray(file.readText()))
             }
             RecordingDeletions.read(stagedAttachments)
             return Staged(name, kind, folder, pages, stagedPdf, stagedAttachments, stagedRecordings, stagedInk)
         } catch (_: org.json.JSONException) {
-            throw IOException("클라우드 파일의 노트 또는 필기를 읽지 못했어요.")
+            throw CodedIOException(ErrorCode.BAK_536)
         } catch (_: IllegalArgumentException) {
-            throw IOException("클라우드 파일의 노트 또는 필기 형식이 올바르지 않아요.")
+            throw CodedIOException(ErrorCode.BAK_537)
         }
     }
 
@@ -1126,7 +1131,7 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val attachments = documents.resolve("${book.id}-attachments")
         val audio = recordings.resolve(book.id)
         if (pdf.exists() || attachments.exists() || audio.exists() || storage.notebooks().any { it.id == book.id })
-            throw IOException("같은 이름의 로컬 노트가 있어 기존 내용을 유지했어요.")
+            throw CodedIOException(ErrorCode.BAK_538)
         DocumentTextRevisions.publication(book.id) {
             var createdPdf = false
             var createdAttachments = false
@@ -1134,16 +1139,16 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
             var visible = false
             try {
                 if (stagedPdf.isFile) {
-                    if (!stagedPdf.renameTo(pdf)) throw IOException("PDF 복구본을 저장하지 못했어요.")
+                    if (!stagedPdf.renameTo(pdf)) throw CodedIOException(ErrorCode.BAK_539)
                     createdPdf = true
                 }
                 if (stagedAttachments.isDirectory) {
-                    if (!stagedAttachments.renameTo(attachments)) throw IOException("첨부 파일을 저장하지 못했어요.")
+                    if (!stagedAttachments.renameTo(attachments)) throw CodedIOException(ErrorCode.BAK_540)
                     createdAttachments = true
                 }
                 if (stagedRecordings.isDirectory) {
-                    if (!recordings.isDirectory && !recordings.mkdir()) throw IOException("녹음 폴더를 준비하지 못했어요.")
-                    if (!stagedRecordings.renameTo(audio)) throw IOException("녹음 파일을 저장하지 못했어요.")
+                    if (!recordings.isDirectory && !recordings.mkdir()) throw CodedIOException(ErrorCode.TRN_523)
+                    if (!stagedRecordings.renameTo(audio)) throw CodedIOException(ErrorCode.TRN_520)
                     createdRecordings = true
                 }
                 val slots = stagedInk.listFiles().orEmpty().map { "ink/${it.nameWithoutExtension.toInt()}.json" }
@@ -1174,18 +1179,18 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         val tag = strongTag(response.tag)
         try {
             val json = JSONObject(String(response.data, StandardCharsets.UTF_8))
-            if (json.getInt("version") != 1) throw IOException("새 동기화 형식이에요. Penbrim을 업데이트해 주세요.")
+            if (json.getInt("version") != 1) throw CodedIOException(ErrorCode.BAK_002)
             val rows = json.getJSONArray("entries")
-            if (rows.length() > ENTRY_MAX) throw IOException("클라우드 기록이 너무 많아요. 새 전용 폴더를 사용해 주세요.")
+            if (rows.length() > ENTRY_MAX) throw CodedIOException(ErrorCode.BAK_509)
             return Index(true, tag, List(rows.length()) { i ->
                 val item = rows.getJSONObject(i)
                 val entry = Entry(item.getString("id"), item.getString("host"), item.getString("sha256"))
                 if (!ID.matches(entry.id) || !DEVICE.matches(entry.host) || !HASH.matches(entry.hash))
-                    throw IOException("클라우드 색인이 손상됐어요.")
+                    throw CodedIOException(ErrorCode.BAK_541)
                 entry
             })
         } catch (_: org.json.JSONException) {
-            throw IOException("클라우드 색인을 읽지 못했어요.")
+            throw CodedIOException(ErrorCode.BAK_542)
         }
     }
 
@@ -1199,15 +1204,15 @@ class CloudNotebooks(context: Context, private val storage: LocalNotebooks,
         name.none { it == '/' || it == '\\' || it.isISOControl() }
 
     private fun decodeInk(records: JSONArray): List<Stroke> {
-        if (records.length() > 100_000) throw IOException("필기 획이 너무 많아요.")
+        if (records.length() > 100_000) throw CodedIOException(ErrorCode.EDT_025)
         var total = 0
         for (i in 0 until records.length()) {
             val record = records.getJSONArray(i)
             val x = record.getJSONArray(3)
             total += x.length()
-            if (total > 750_000) throw IOException("필기 좌표가 너무 많아요.")
+            if (total > 750_000) throw CodedIOException(ErrorCode.BAK_020)
             fun finite(value: Double, bound: Double) {
-                if (!value.isFinite() || kotlin.math.abs(value) > bound) throw IOException("필기 좌표가 올바르지 않아요.")
+                if (!value.isFinite() || kotlin.math.abs(value) > bound) throw CodedIOException(ErrorCode.CHT_527)
             }
             kr.penlens.domain.Tool.valueOf(record.getString(0))
             record.getInt(1)

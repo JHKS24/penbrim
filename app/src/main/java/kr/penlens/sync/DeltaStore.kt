@@ -13,6 +13,8 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
 import java.util.zip.ZipInputStream
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val scope: String, private val sealed: Boolean = true) {
     val directory = context.filesDir.resolve("sync-v2/$scope").apply { mkdirs() }
@@ -57,7 +59,7 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
     fun file(ref: DeltaFormat.Ref, folder: RemoteFolder? = null): File {
         val path = blobs.resolve(ref.sha256)
         if (path.isFile && path.length() == ref.size) return path
-        val remote = folder ?: throw IOException("증분 백업의 로컬 파일이 없어요. 다시 받아 주세요.")
+        val remote = folder ?: throw CodedIOException(ErrorCode.BAK_547)
         val temp = blobs.resolve(".${ref.sha256}.${UUID.randomUUID()}.part")
         try {
             remote.download(ref.name, temp, ref.size)
@@ -94,7 +96,7 @@ internal class DeltaStore(val context: Context, val storage: LocalNotebooks, val
         it.isFile && it.name == "penlens-tutor-v1.json" && local(id).manifest?.byPath?.containsKey("attach/${it.name}") != true
     }
     fun capture(id: String, generation: Int): Capture {
-        if (DriveOnlyNotes(context).has(id)) throw IOException("Drive에만 둔 노트는 먼저 받아 주세요.")
+        if (DriveOnlyNotes(context).has(id)) throw CodedIOException(ErrorCode.CHT_540)
         synchronized(NotebookChanges.lock) { NoteRecordings(context).recover(id) }
         val previous = local(id)
         val currentGeneration = NotebookChanges.revision(context.filesDir, id)

@@ -5,6 +5,8 @@ import kr.penlens.provider.ApiConfig
 import kr.penlens.provider.ApiProblem
 import kr.penlens.provider.ApiRequest
 import kr.penlens.provider.ModelApi
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
 
 internal enum class AssistScope(val label: String) {
     AREA("선택 영역"), PAGE("현재 쪽"), NOTE("노트 전체"), TEXT("직접 입력")
@@ -34,12 +36,12 @@ internal object NoteAssist {
     private data class Job(val instruction: String, val source: String)
 
     fun validate(request: AssistRequest) {
-        if (request.text.isBlank()) throw ApiProblem("작업할 원문을 입력해 주세요.")
+        if (request.text.isBlank()) throw ApiProblem(ErrorCode.CHT_535.line())
         if (request.text.length > MAX_SOURCE_CHARS) {
-            throw ApiProblem("원문은 한 번에 8,000자까지 처리할 수 있어요. 범위를 줄여 주세요.")
+            throw ApiProblem(ErrorCode.CHT_536.line())
         }
         if (request.action == AssistAction.TRANSLATE && !languageName.matches(request.targetLanguage.orEmpty().trim())) {
-            throw ApiProblem("번역할 언어 이름을 입력해 주세요.")
+            throw ApiProblem(ErrorCode.CHT_537.line())
         }
     }
 

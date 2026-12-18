@@ -5,6 +5,8 @@ import kr.penlens.sync.DeltaFormat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.requireCoded
 
 internal object ConversationWire {
     const val NAME = "penlens-conversations-v1.json"
@@ -93,7 +95,7 @@ internal object ConversationWire {
 
     fun decode(bytes: ByteArray, active: String?): ConversationSpace {
         val value = JSONObject(bytes.toString(Charsets.UTF_8))
-        require(value.getInt("version") == 1) { "지원하지 않는 AI 대화 기록 형식이에요." }
+        requireCoded(value.getInt("version") == 1, ErrorCode.CHT_089)
         val turns = mutableMapOf<String, MutableList<Turn>>()
         val rows = value.getJSONObject("turns")
         for (id in rows.keys()) {

@@ -92,7 +92,7 @@
     try {
       var url = new URL(value);
       if (!url.username && !url.password) sources.set(index, utils.escapeHtml(url.href));
-    } catch (_) { }
+    } catch (_) { return; }
   });
   md.renderer.rules.text = function (tokens, idx) {
     return utils.escapeHtml(tokens[idx].content).replace(/(\d+)/g, function (whole, index) {

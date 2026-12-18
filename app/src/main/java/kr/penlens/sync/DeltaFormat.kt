@@ -7,6 +7,8 @@ import java.io.IOException
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.util.UUID
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal typealias DeltaClock = Map<String, Long>
 
@@ -67,8 +69,8 @@ internal object DeltaFormat {
         fun bytes() = canonical(JSONObject().put("version", 2).put("minReader", 2).put("catalog", "immutable-rows")
             .put("owner", owner).put("legacy", legacy?.json() ?: JSONObject.NULL))
     }
-    class Unsupported : IOException("이 백업은 더 새로운 동기화 버전이 필요해요. 앱을 업데이트해 주세요.")
-    fun bad(): Nothing = throw IOException("증분 백업의 형식 또는 파일 검증에 실패했어요. 기존 노트를 유지했어요.")
+    class Unsupported : CodedIOException(ErrorCode.BAK_543)
+    fun bad(): Nothing = throw CodedIOException(ErrorCode.BAK_544)
     fun integer(value: Any?, low: Long = 1, high: Long = MAX_COUNTER): Long {
         val n = when (value) { is Int -> value.toLong(); is Long -> value; else -> bad() }
         if (n !in low..high) bad()

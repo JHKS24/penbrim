@@ -54,7 +54,7 @@ public enum OpenAIKeepLength: String, Codable, Sendable { case days30, untilDele
         let folder = request.pdfCacheDirectory ?? pdfCacheDirectory
         return await Task.detached {
             ChatPDF.reusableURL(provider: request.provider, page: page, order: request.pdfPageOrder, window: request.contextWindow,
-                                cacheKey: key, continuing: continuing, folder: folder, content: content)
+                                cacheKey: key, continuing: continuing, folder: folder, pictured: request.image != nil, content: content)
         }.value
     }
     public func ask(_ request: ChatAsk) -> AsyncThrowingStream<ChatEvent, Error> {

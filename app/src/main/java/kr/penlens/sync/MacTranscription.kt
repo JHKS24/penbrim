@@ -8,6 +8,9 @@ import kr.penlens.storage.NoteRecordings
 import kr.penlens.storage.NotebookChanges
 import kr.penlens.storage.RecordingNames
 import java.io.IOException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.requireCoded
 
 class MacTranscription(context: Context, private val connected: () -> Boolean = {
     context.getSharedPreferences("penlens_connections_v1", Context.MODE_PRIVATE).getString("pref.drive.id", "").orEmpty().isNotBlank()
@@ -25,13 +28,13 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
     @Volatile var onImported: ((noteId: String, item: NoteRecordings.Item, attachment: String) -> Unit)? = null
     fun available(): Boolean = connected()
     fun request(noteId: String, item: NoteRecordings.Item, language: String) = synchronized(lock) {
-        require(available()) { "Mac 전사를 요청하려면 Google Drive 백업을 연결해 주세요." }
+        requireCoded(available(), ErrorCode.TRN_544)
         require(item.noteId == noteId && TranscriptionProtocol.language(language))
-        require(recordings.register(noteId, item.file) != null) { "녹음 파일이 없어요." }
+        requireCoded(recordings.register(noteId, item.file) != null, ErrorCode.TRN_532)
         val key = key(scope(), noteId, item.file.name)
-        require(prefs.getString(key, null)?.let { it != "-" } == true || prefs.all.count {
+        requireCoded(prefs.getString(key, null)?.let { it != "-" } == true || prefs.all.count {
             it.key.startsWith("request/${scope()}/") && it.value != "-"
-        } < TranscriptionProtocol.MAX_ENTRIES) { "Mac 전사 요청이 너무 많아요." }
+        } < TranscriptionProtocol.MAX_ENTRIES, ErrorCode.TRN_545)
         val request = TranscriptionProtocol.Request(noteId, item.file.name, language, System.currentTimeMillis(), host())
         commit(key, TranscriptionProtocol.encodeRequests(listOf(request)).toString(Charsets.UTF_8))
         kr.penlens.storage.NotebookChanges.wakeSync(context.filesDir)
@@ -56,7 +59,7 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
     }
     private fun key(scope: String, id: String, recording: String) = "request/$scope/$id/$recording"
     private fun commit(key: String, value: String) {
-        if (!prefs.edit().putString(key, value).commit()) throw IOException("전사 요청을 저장하지 못했어요.")
+        if (!prefs.edit().putString(key, value).commit()) throw CodedIOException(ErrorCode.TRN_546)
     }
     internal fun exchange(folder: RemoteFolder, scope: String, onPublished: (String) -> Unit = {}): Int = SyncGate.run {
         synchronized(lock) {
@@ -64,7 +67,7 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
             prefs.all.filterKeys { it.startsWith("request//") }.forEach { (k, v) ->
                 edit.putString(k.replaceFirst("request//", "request/$scope/"), v as String).remove(k)
             }
-            if (!edit.commit()) throw IOException("전사 요청을 저장하지 못했어요.")
+            if (!edit.commit()) throw CodedIOException(ErrorCode.TRN_546)
         }
         var imported = 0
         val completed = prefs.all.filterKeys { it.startsWith("receipt/$scope/") }.values.flatMap {
@@ -79,7 +82,7 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
             val reply = folder.get(name, TranscriptionProtocol.MAX_BYTES.toLong())
             if (reply.code == 404) continue
             val result = try { TranscriptionProtocol.result(reply.data, name) }
-                catch (e: Exception) { throw IOException("Mac 전사 결과 파일이 올바르지 않아요.", e) }
+                catch (e: Exception) { throw CodedIOException(ErrorCode.TRN_547, cause = e) }
             val (item, attachment) = synchronized(NotebookChanges.lock) publication@{
                 if (storage.notebooks().none { it.id == note.id } ||
                     java.io.File(context.filesDir, "drive-only/${note.id}.json").exists()) return@publication null
@@ -126,7 +129,7 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
                 if (verify.toSet() == merged.toSet()) return@run imported
             }
         }
-        throw IOException("다른 태블릿이 전사 요청을 바꾸고 있어요. 다시 동기화해 주세요.")
+        throw CodedIOException(ErrorCode.TRN_548)
     }
 
     internal fun migrate(from: RemoteFolder, to: RemoteFolder, transition: String): List<String> = SyncGate.run {
@@ -142,8 +145,8 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
             if (source.code == 404) continue
             TranscriptionProtocol.result(source.data, name)
             val existing = to.get(name, TranscriptionProtocol.MAX_BYTES.toLong())
-            if (existing.code == 404 && to.putIndex(name, source.data, null) == 412) throw IOException("전사 파일을 옮기는 중 다른 기기가 변경했어요.")
-            if (existing.code != 404 && !existing.data.contentEquals(source.data)) throw IOException("암호화 전환 중 서로 다른 전사 파일을 발견했어요. 동기화한 뒤 다시 시도해 주세요.")
+            if (existing.code == 404 && to.putIndex(name, source.data, null) == 412) throw CodedIOException(ErrorCode.TRN_549)
+            if (existing.code != 404 && !existing.data.contentEquals(source.data)) throw CodedIOException(ErrorCode.TRN_550)
             copied += name
         }
         if (request.code != 404) {
@@ -159,7 +162,7 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
         fun rows(key: String) = prefs.getString("$prefix/$key", null)?.let { TranscriptionProtocol.requests(it.toByteArray(Charsets.UTF_8)) }
         fun encoded(rows: List<TranscriptionProtocol.Request>) = TranscriptionProtocol.encodeRequests(rows).toString(Charsets.UTF_8)
         fun checked(edit: android.content.SharedPreferences.Editor) {
-            if (!edit.commit()) throw IOException("전사 요청의 암호화 전환 상태를 저장하지 못했어요.")
+            if (!edit.commit()) throw CodedIOException(ErrorCode.TRN_551)
         }
         fun finishPlan() = checked(prefs.edit()
             .putString("$prefix/source", checkNotNull(prefs.getString("$prefix/plan-source", null)))
@@ -209,7 +212,7 @@ class MacTranscription(context: Context, private val connected: () -> Boolean = 
             finishPlan()
             return
         }
-        throw IOException("다른 태블릿이 전사 요청을 바꾸고 있어요. 다시 동기화해 주세요.")
+        throw CodedIOException(ErrorCode.TRN_548)
     }
     companion object { private val lock = Any() }
 }

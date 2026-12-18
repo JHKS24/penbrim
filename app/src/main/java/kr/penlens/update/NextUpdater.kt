@@ -20,6 +20,12 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.Executors
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.checkCoded
+import kr.penlens.error.line
+import kr.penlens.R
+import kr.penlens.ui.ErrorShown
 
 internal class NextUpdater(
     private val activity: Activity,
@@ -43,7 +49,7 @@ internal class NextUpdater(
     private var lastSyncSuccess = (AutoSync.state as? AutoSync.State.Idle)?.lastSuccess
     private data class Ready(val update: GitHubRelease.Update, val path: File)
     private val installer get() = activity.packageManager.packageInstaller
-    internal var latestStatus = "Penbrim 공개 릴리스에서 확인해요."
+    internal var latestStatus = activity.getString(R.string.next_update_from_release)
         private set
     init {
         work.execute {
@@ -69,7 +75,7 @@ internal class NextUpdater(
         val saved = GitHubRelease.stored(repo)
         val entered = token.trim()
         if (entered.isNotEmpty()) GitHubRelease.validateToken(entered)
-        check(installation == null && !stagingInstall) { "설치가 끝난 뒤 변경해 주세요." }
+        checkCoded(installation == null && !stagingInstall, ErrorCode.UPD_506)
         ++generation
         ready?.path?.delete()
         ready = null
@@ -81,7 +87,7 @@ internal class NextUpdater(
         creds.setValue(REPO, saved)
         creds.setValue(AUTO, if (automatic) "1" else "0")
         creds.setValue(LAST, "0")
-        latestStatus = "업데이트 설정을 저장했어요."
+        latestStatus = activity.getString(R.string.next_update_saved)
     }
 
     fun resume() {
@@ -111,7 +117,7 @@ internal class NextUpdater(
         if (disposed || (interactive && !foreground)) return
         if (interactive && confirmation != null) { offerManual(); return }
         if (installation != null || stagingInstall || checking) {
-            if (interactive) status("업데이트를 처리 중이에요.", true)
+            if (interactive) status(activity.getString(R.string.next_update_busy), true)
             return
         }
         if (ready != null && !interactive) {
@@ -120,7 +126,7 @@ internal class NextUpdater(
         }
         val repo = currentRepo
         if (repo.isBlank()) {
-            if (interactive) status("GitHub 저장소를 먼저 저장하세요.", true)
+            if (interactive) status(activity.getString(R.string.next_update_repo_first), true)
             return
         }
         if (!interactive && !foreground &&
@@ -134,19 +140,19 @@ internal class NextUpdater(
         val token = creds.secret(TOKEN)
         val job = generation
         checking = true
-        status("GitHub 업데이트를 확인하고 있어요.", false)
+        status(activity.getString(R.string.next_update_checking), false)
         work.execute {
             var temp: File? = null
             val result = runCatching {
                 val latest = GitHubRelease.fetch(repo, token) ?: return@runCatching ResultStatus(null,
-                    "안정 릴리스가 없어요. 비공개 저장소면 토큰 권한을 확인하세요.")
+                    activity.getString(R.string.next_update_no_release))
                 val installed = installed()
-                if (latest.code <= installed.longVersionCode) return@runCatching ResultStatus(null, "최신 버전을 사용 중이에요.")
+                if (latest.code <= installed.longVersionCode) return@runCatching ResultStatus(null, activity.getString(R.string.next_update_latest))
                 val destination = File.createTempFile("penlens-next-update-", ".apk", activity.cacheDir)
                 temp = destination
                 GitHubRelease.download(repo, token, latest, destination)
                 verifyArchive(destination, latest)
-                ResultStatus(Ready(latest, destination), "GitHub에서 ${latest.version}을 받았어요. APK를 검증했어요.")
+                ResultStatus(Ready(latest, destination), activity.getString(R.string.next_update_downloaded, latest.version))
             }
             val produced = result.getOrNull()?.candidate
             if (produced == null) temp?.delete()
@@ -155,11 +161,11 @@ internal class NextUpdater(
                 if (disposed || job != generation) { produced?.path?.delete(); return@callback }
                 val outcome = result.getOrNull()
                 ready = outcome?.candidate
-                status(outcome?.message ?: "업데이트를 확인하거나 검증하지 못했어요. 저장소와 연결을 확인하세요.", interactive && foreground)
+                status(outcome?.message ?: failure(ErrorCode.UPD_512), interactive && foreground)
                 if (foreground && produced != null) {
                     if (interactive) offerManual()
                     else if (activity.packageManager.canRequestPackageInstalls()) windowReady()
-                    else status("GitHub에서 ${produced.update.version}을 받았어요. 설정에서 설치를 허용하세요.", true)
+                    else status(activity.getString(R.string.next_update_allow_install, produced.update.version), true)
                 }
             }
         }
@@ -171,46 +177,46 @@ internal class NextUpdater(
         if (!foreground || disposed || modal?.isShowing == true) return
         val confirm = confirmation
         if (confirm != null) {
-            if (!safe()) { status("노트와 녹음을 닫은 뒤 업데이트를 설치하세요.", true); return }
-            modal = PenDialog.Builder(activity).setTitle("Android 설치 확인")
-                .setMessage("Android에서 최종 설치 확인이 필요해요.")
-                .setNegativeButton("나중에") { _, _ -> pauseAutomaticInstall = true }
-                .setNeutralButton("설치 취소") { _, _ ->
+            if (!safe()) { status(activity.getString(R.string.next_update_close_first), true); return }
+            modal = PenDialog.Builder(activity).setTitle(activity.getString(R.string.next_update_confirm_title))
+                .setMessage(activity.getString(R.string.next_update_confirm_message))
+                .setNegativeButton(activity.getString(R.string.next_update_later)) { _, _ -> pauseAutomaticInstall = true }
+                .setNeutralButton(activity.getString(R.string.next_update_cancel_install)) { _, _ ->
                     pauseAutomaticInstall = true
                     confirmation = null
                     val id = installation
                     installation = null
                     if (id != null) runCatching { installer.abandonSession(id) }
                 }
-                .setPositiveButton("설치 확인") { _, _ ->
+                .setPositiveButton(activity.getString(R.string.next_update_confirm)) { _, _ ->
                     if (!safe()) return@setPositiveButton
                     confirmation = null
                     runCatching { activity.startActivity(confirm) }.onFailure {
                         installation = null
-                        status("설치 확인 화면을 열지 못했어요.", true)
+                        status(failure(ErrorCode.UPD_513), true)
                     }
                 }.show()
             return
         }
         val item = ready ?: return
-        if (!safe()) { status("노트와 녹음을 닫은 뒤 업데이트를 설치하세요.", true); return }
+        if (!safe()) { status(activity.getString(R.string.next_update_close_first), true); return }
         val allowed = activity.packageManager.canRequestPackageInstalls()
-        modal = PenDialog.Builder(activity).setTitle("Penbrim ${item.update.version}")
-            .setMessage(if (allowed) "필기는 유지되고 앱이 다시 시작될 수 있어요."
-            else "Android 설정에서 Penbrim의 앱 설치를 허용해야 해요.")
-            .setNegativeButton("나중에", null)
-            .setPositiveButton(if (allowed) "설치" else "설정 열기") { _, _ ->
+        modal = PenDialog.Builder(activity).setTitle(activity.getString(R.string.next_update_version_title, item.update.version))
+            .setMessage(activity.getString(if (allowed) R.string.next_update_keeps_ink
+            else R.string.next_update_allow_needed))
+            .setNegativeButton(activity.getString(R.string.next_update_later), null)
+            .setPositiveButton(activity.getString(if (allowed) R.string.next_update_install else R.string.next_update_open_settings)) { _, _ ->
                 modal = null
                 if (allowed) main.postDelayed({
                     if (activity.hasWindowFocus()) stage(item)
-                    else if (foreground && !disposed) status("앱이 비어 있을 때 설치를 다시 시작하세요.", true)
+                    else if (foreground && !disposed) status(activity.getString(R.string.next_update_restart_when_idle), true)
                 }, 350L)
                 else {
                     waitingForPermission = true
                     runCatching {
                         activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             Uri.fromParts("package", activity.packageName, null)))
-                    }.onFailure { waitingForPermission = false; status("설치 권한 설정을 열지 못했어요.", true) }
+                    }.onFailure { waitingForPermission = false; status(failure(ErrorCode.UPD_514), true) }
                 }
             }.show()
     }
@@ -245,7 +251,7 @@ internal class NextUpdater(
                 val id = staged.getOrNull()
                 if (id == null) {
                     pauseAutomaticInstall = true
-                    if (!disposed) status("설치 준비에 실패했어요.", true)
+                    if (!disposed) status(failure(ErrorCode.UPD_515), true)
                     return@callback
                 }
                 if (!foreground || disposed || !safe() || ready !== item || !activity.hasWindowFocus()) {
@@ -254,8 +260,8 @@ internal class NextUpdater(
                 }
                 installation = id
                 UpdateInstallReceiver.callback = ::installStatus
-                modal = PenDialog.Builder(activity).setTitle("Penbrim 업데이트")
-                    .setMessage("Android 설치를 확인하고 있어요.").setCancelable(false).show()
+                modal = PenDialog.Builder(activity).setTitle(activity.getString(R.string.next_update_dialog_title))
+                    .setMessage(activity.getString(R.string.next_update_installing)).setCancelable(false).show()
                 runCatching {
                     val intent = Intent(activity, UpdateInstallReceiver::class.java).putExtra(UpdateInstallReceiver.OWN_SESSION, id)
                     val result = PendingIntent.getBroadcast(activity, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
@@ -266,7 +272,7 @@ internal class NextUpdater(
                     installation = null
                     pauseAutomaticInstall = true
                     runCatching { installer.abandonSession(id) }
-                    status("Android 설치를 시작하지 못했어요.", true)
+                    status(failure(ErrorCode.UPD_516), true)
                 }
                 main.postDelayed({
                     if (installation == id && confirmation == null) {
@@ -275,7 +281,7 @@ internal class NextUpdater(
                         modal = null
                         val active = runCatching { installer.getSessionInfo(id) }.getOrNull()
                         if (active == null) installation = null
-                        status("설치 상태를 확인하지 못했어요.", foreground)
+                        status(failure(ErrorCode.UPD_517), foreground)
                     }
                 }, 45_000L)
             }
@@ -292,7 +298,7 @@ internal class NextUpdater(
                 confirmation = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 if (confirmation == null) {
                     installation = null
-                    status("Android 설치 확인을 받지 못했어요.", foreground)
+                    status(failure(ErrorCode.UPD_518), foreground)
                 } else if (foreground && safe()) offerManual()
             }
             PackageInstaller.STATUS_SUCCESS -> {
@@ -305,7 +311,7 @@ internal class NextUpdater(
                 installation = null
                 confirmation = null
                 pauseAutomaticInstall = true
-                status("설치가 취소됐거나 Android에서 완료하지 못했어요.", foreground)
+                status(failure(ErrorCode.UPD_519), foreground)
             }
         }
     }
@@ -324,21 +330,23 @@ internal class NextUpdater(
         activity.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
 
     private fun signing(info: PackageInfo): List<String> {
-        val signer = info.signingInfo?.apkContentsSigners ?: throw IOException("서명이 없어요.")
+        val signer = info.signingInfo?.apkContentsSigners ?: throw CodedIOException(ErrorCode.UPD_507)
         return signer.map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).toHex() }.sorted()
-            .also { if (it.size != 1) throw IOException("서명 형식이 맞지 않아요.") }
+            .also { if (it.size != 1) throw CodedIOException(ErrorCode.UPD_508) }
     }
 
     private fun verifyArchive(file: File, update: GitHubRelease.Update) {
         val installed = installed()
         val info = activity.packageManager.getPackageArchiveInfo(file.path,
             PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
-            ?: throw IOException("APK를 읽지 못했어요.")
+            ?: throw CodedIOException(ErrorCode.UPD_509)
         if (file.length() != update.size || installed.packageName != GitHubRelease.PACKAGE ||
             info.packageName != installed.packageName || info.longVersionCode != update.code ||
             info.longVersionCode <= installed.longVersionCode || info.versionName != update.version ||
-            signing(info) != signing(installed)) throw IOException("업데이트의 서명, 패키지, 버전이 맞지 않아요.")
+            signing(info) != signing(installed)) throw CodedIOException(ErrorCode.UPD_510)
     }
+
+    private fun failure(code: ErrorCode) = ErrorShown.line(activity, code.line())
 
     private fun status(message: String, notify: Boolean) {
         latestStatus = message

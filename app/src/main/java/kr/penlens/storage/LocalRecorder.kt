@@ -17,6 +17,8 @@ import kr.penlens.audio.PcmChunk
 import kr.penlens.audio.PcmQueue
 import kr.penlens.audio.PcmSink
 import java.util.concurrent.TimeUnit
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 class LocalRecorder(private val context: Context) {
     enum class Outcome { COMPLETE, PARTIAL, FAILED }
@@ -89,14 +91,14 @@ class LocalRecorder(private val context: Context) {
     private fun initialize(run: Run) {
         val startup = kr.penlens.audio.RecordingSessions.timer.schedule({
             if (!run.published && !run.cancelled) {
-                run.fail(IOException("녹음 시작이 늦어지고 있어요. 다시 시작해 주세요.")); stopRun(run)
+                run.fail(CodedIOException(ErrorCode.TRN_521)); stopRun(run)
             }
         }, 10, TimeUnit.SECONDS)
         try {
             kr.penlens.audio.RecordingRuntime.begin(context, run.id)
-            if (run.cancelled) throw IOException("녹음 시작을 취소했어요.")
+            if (run.cancelled) throw CodedIOException(ErrorCode.TRN_522)
             val folder = run.source.parentFile!!
-            if (!folder.isDirectory && !folder.mkdirs()) throw IOException("녹음 폴더를 준비하지 못했어요.")
+            if (!folder.isDirectory && !folder.mkdirs()) throw CodedIOException(ErrorCode.TRN_523)
             var stamp = run.source.nameWithoutExtension.toLong()
             val owner = reservations.getValue(run)
             while (true) {
@@ -107,17 +109,17 @@ class LocalRecorder(private val context: Context) {
                 stamp++
             }
             run.power = kr.penlens.audio.RecordingPower(context) {
-                run.fail(IOException("녹음이 한동안 진행되지 않았어요.")); stopRun(run)
+                run.fail(CodedIOException(ErrorCode.TRN_524)); stopRun(run)
             }
-            if (run.cancelled) throw IOException("녹음 시작을 취소했어요.")
+            if (run.cancelled) throw CodedIOException(ErrorCode.TRN_522)
             val encoding = Encoding(run.source, { error -> run.fail(error); stopRun(run) }, run.id) { run.power?.progress() }
             run.encoding = encoding
             val hold = capture.acquire(encoding)
             run.lease = hold
-            if (run.cancelled) throw IOException("녹음 시작을 취소했어요.")
+            if (run.cancelled) throw CodedIOException(ErrorCode.TRN_522)
             encoding.failure?.let { throw it }
             synchronized(this) {
-                if (active !== run || run.cancelled) throw IOException("녹음 시작을 취소했어요.")
+                if (active !== run || run.cancelled) throw CodedIOException(ErrorCode.TRN_522)
                 since = encoding.firstSampleNanos / 1_000_000
                 run.published = true
             }
@@ -125,7 +127,7 @@ class LocalRecorder(private val context: Context) {
             kr.penlens.audio.RecordingRuntime.phase(run.id, "RECORDING")
             encoding.started()
         } catch (e: Exception) {
-            run.error = run.error ?: IOException("녹음을 시작할 수 없어요.", e)
+            run.error = run.error ?: CodedIOException(ErrorCode.TRN_525, cause = e)
             synchronized(this) { if (active === run) { active = null; since = null } }
             if (!run.cancelled) stopRun(run)
         } finally { startup.cancel(false); run.initialized.countDown() }
@@ -169,7 +171,7 @@ class LocalRecorder(private val context: Context) {
             } finally { run.callbackDone.countDown() }
         }
         val timeout = kr.penlens.audio.RecordingSessions.timer.schedule({
-            val error = IOException("녹음 마무리가 늦어지고 있어요. 남은 소리는 다음에 복구할 수 있어요.")
+            val error = CodedIOException(ErrorCode.TRN_526)
             kr.penlens.audio.RecordingSessions.workers.execute { deliver(SessionResult(run.id, Outcome.PARTIAL, null, run.source, run.error ?: error,
                 run.encoding?.submittedSamples ?: 0, (run.encoding?.submittedSamples ?: 0) * 1000 / SAMPLE_RATE)) }
         }, 15, TimeUnit.SECONDS)
@@ -188,7 +190,7 @@ class LocalRecorder(private val context: Context) {
                     val duration = audio.millisAt(audio.count)
                     val mux = runCatching { AacMuxer.finish(run.source, run.target) }
                     val file = mux.getOrNull()
-                    val problem = error ?: mux.exceptionOrNull()?.let { IOException("녹음을 저장하지 못했어요.", it) }
+                    val problem = error ?: mux.exceptionOrNull()?.let { CodedIOException(ErrorCode.TRN_527, cause = it) }
                     if (problem != null) run.fail(problem)
                     val outcome = if (file != null && problem == null && run.published) Outcome.COMPLETE
                         else if (run.source.length() > 0) Outcome.PARTIAL else Outcome.FAILED
@@ -198,7 +200,7 @@ class LocalRecorder(private val context: Context) {
                     if (outcome == Outcome.COMPLETE && synchronized(run) { run.result?.outcome == Outcome.COMPLETE }) run.source.delete()
                 }
             } catch (error: Exception) {
-                val problem = IOException("녹음 마무리를 끝내지 못했어요. 남은 소리는 기기에 보관해 두었어요.", error)
+                val problem = CodedIOException(ErrorCode.TRN_528, cause = error)
                 run.fail(problem)
                 deliver(SessionResult(run.id, if (run.source.length() > 0) Outcome.PARTIAL else Outcome.FAILED,
                     null, run.source.takeIf { it.exists() }, run.error, run.encoding?.submittedSamples ?: 0, 0))
@@ -280,7 +282,7 @@ class LocalRecorder(private val context: Context) {
                 beforeEncodeForTest?.invoke()
                 while (true) {
                     if (queue.closed && deadline == Long.MAX_VALUE) deadline = SystemClock.elapsedRealtime() + 10_000
-                    if (SystemClock.elapsedRealtime() > deadline) throw IOException("녹음 인코더가 응답하지 않아요.")
+                    if (SystemClock.elapsedRealtime() > deadline) throw CodedIOException(ErrorCode.TRN_529)
                     if (!inputEnded) {
                         if (pending == null) { pending = queue.poll(10); offset = 0 }
                         val chunk = pending
@@ -332,10 +334,10 @@ class LocalRecorder(private val context: Context) {
                     }
                     if (end) break
                 }
-            } catch (e: Exception) { report(IOException("녹음을 저장하지 못했어요.", e)) }
+            } catch (e: Exception) { report(CodedIOException(ErrorCode.TRN_527, cause = e)) }
             finally {
                 queue.finish()
-                runCatching { try { output.fd.sync() } finally { output.close() } }.onFailure { report(IOException("녹음을 저장하지 못했어요.", it)) }
+                runCatching { try { output.fd.sync() } finally { output.close() } }.onFailure { report(CodedIOException(ErrorCode.TRN_527, cause = it)) }
                 runCatching { codec.stop() }
                 runCatching { codec.release() }
                 done.countDown()

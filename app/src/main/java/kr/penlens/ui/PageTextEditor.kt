@@ -218,7 +218,7 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
                 e.isEnabled = true
                 frame?.visibility = View.VISIBLE
                 if (!held) refocus()
-                host.toast(result.exceptionOrNull()?.message ?: ui.context.getString(R.string.ui_could_not_save_the_text))
+                host.toast(result.exceptionOrNull()?.shown(ui.context) ?: ui.context.getString(R.string.ui_could_not_save_the_text))
             }
         }
     }
@@ -236,7 +236,7 @@ internal class PageTextEditor(private val ui: Ui, val layer: FrameLayout, privat
         host.save(s.slot, block, s.role, block.bounds, "", RichText.PLAIN) { result ->
             busy = false
             host.hide(s.slot, null)
-            result.onFailure { host.toast(it.message ?: ui.context.getString(R.string.ui_could_not_delete_the_text_box)) }
+            result.onFailure { host.toast(it.shown(ui.context) ?: ui.context.getString(R.string.ui_could_not_delete_the_text_box)) }
             done?.invoke(result.isSuccess)
         }
         host.changed()

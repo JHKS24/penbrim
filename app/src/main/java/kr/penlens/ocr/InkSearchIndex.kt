@@ -13,6 +13,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.max
+import kr.penlens.error.ErrorLog
 
 internal class InkSearchIndex(cacheDir: File) {
     class Read(val line: InkLines.Line, val candidates: List<String>)
@@ -52,7 +53,7 @@ internal class InkSearchIndex(cacheDir: File) {
                     if (reads != null) {
                         memory[key] = sign to reads
                         val text = encode(sign, reads)
-                        disk.execute { runCatching { file.parentFile?.mkdirs(); file.writeText(text) } }
+                        disk.execute { ErrorLog.attempt("InkSearchIndex.write") { file.parentFile?.mkdirs(); file.writeText(text) } }
                     }
                     done(reads)
                 }

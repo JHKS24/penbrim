@@ -10,6 +10,8 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 class LocalNotebooks(context: Context) : NotebookStore {
     private val context = context.applicationContext
@@ -110,16 +112,16 @@ class LocalNotebooks(context: Context) : NotebookStore {
     internal fun publishPageLayout(old: Notebook, next: Notebook, newSlot: Int, preparedInk: String?) = synchronized(lock) {
         val books = notebooks()
         val current = books.firstOrNull { it.id == old.id }
-            ?: throw IOException("노트 정보를 다시 열어 주세요.")
+            ?: throw CodedIOException(ErrorCode.EDT_530)
         if (current.pages != old.pages || current.kind != old.kind || old.id != next.id)
-            throw IOException("노트가 변경됐어요. 다시 열어 주세요.")
+            throw CodedIOException(ErrorCode.EDT_538)
         val all = books.filter { it.id != next.id } + next
         val editor = prefs.edit().putString("library", encodeLibrary(all))
         if (newSlot != current.pages || next.pages != current.pages + 1 || inkStore.exists(next.id, newSlot))
-            throw IOException("새 쪽에 기존 필기가 있어 변경하지 않았어요.")
+            throw CodedIOException(ErrorCode.EDT_539)
         if (preparedInk != null) editor.putString("${next.id}/$newSlot", preparedInk)
         NotebookChanges.willChange(root, next.id, "notebook.json", "ink/$newSlot.json", "attach/penlens-page-order-v1.json")
-        if (!editor.commit()) throw IOException("쪽 정보를 이 기기에 저장하지 못했어요.")
+        if (!editor.commit()) throw CodedIOException(ErrorCode.EDT_540)
         cache = all
         cacheGeneration = libraryGeneration.incrementAndGet()
         DocumentTextRevisions.order(next.id)
@@ -130,7 +132,7 @@ class LocalNotebooks(context: Context) : NotebookStore {
 
     internal fun confirmPageLayout() = synchronized(lock) {
         if (!prefs.edit().putString("library", encodeLibrary(notebooks())).commit())
-            throw IOException("쪽 정보를 이 기기에 저장하지 못했어요.")
+            throw CodedIOException(ErrorCode.EDT_540)
     }
 
     internal fun hasInkRecord(id: String, slot: Int) = inkStore.exists(id, slot)
@@ -172,7 +174,7 @@ class LocalNotebooks(context: Context) : NotebookStore {
         val temp = File(files, ".$id.pdf.part")
         try {
             temp.outputStream().use { out -> input.copyTo(out); out.fd.sync() }
-            if (temp.length() < 5) throw IOException("빈 PDF 파일이에요.")
+            if (temp.length() < 5) throw CodedIOException(ErrorCode.EDT_541)
             synchronized(lock) {
                 NotebookChanges.willChange(root, id, "source.pdf")
                 Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
@@ -203,8 +205,8 @@ class LocalNotebooks(context: Context) : NotebookStore {
         val copies = NotebookStage.Copies()
         val source = try { synchronized(lock) {
             NoteRecordings(context).recover(id)
-            val book = notebooks().firstOrNull { it.id == id } ?: throw IOException("노트를 찾지 못했어요.")
-            if (DocumentTextRevisions.requiresRecovery(id)) throw IOException("노트 저장을 마친 뒤 다시 동기화해 주세요.")
+            val book = notebooks().firstOrNull { it.id == id } ?: throw CodedIOException(ErrorCode.CHT_017)
+            if (DocumentTextRevisions.requiresRecovery(id)) throw CodedIOException(ErrorCode.EDT_542)
             val dir = File(parent, "note-${java.util.UUID.randomUUID()}").apply { mkdirs() }
             try {
                 val revisions = linkedMapOf<String, String>()

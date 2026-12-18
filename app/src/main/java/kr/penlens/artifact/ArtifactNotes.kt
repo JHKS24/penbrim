@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import kotlin.math.roundToLong
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal data class ArtifactPoint(val x: Float, val y: Float)
 internal data class ArtifactInkStyle(val color: Int, val width: Float) {
@@ -34,23 +36,23 @@ internal object ArtifactNoteCodec {
 
     fun encode(notes: ArtifactNotes): String {
         if (!valid(notes.scrollX) || !valid(notes.scrollY) || notes.strokes.size > MAX_STROKES)
-            throw IOException("아티팩트 필기 또는 위치를 저장할 수 없어요.")
+            throw CodedIOException(ErrorCode.CHT_518)
         var count = 0
         val strokes = JSONArray()
         val highlights = JSONArray()
         val styles = JSONArray()
         for ((index, stroke) in notes.strokes.withIndex()) {
             val points = JSONArray()
-            if (stroke.points.isEmpty()) throw IOException("빈 필기 획이 있어요.")
+            if (stroke.points.isEmpty()) throw CodedIOException(ErrorCode.CHT_519)
             for (p in stroke.points) {
                 if (++count > MAX_POINTS || !valid(p.x) || !valid(p.y))
-                    throw IOException("아티팩트 필기의 저장 한도를 넘었어요.")
+                    throw CodedIOException(ErrorCode.CHT_520)
                 points.put((p.x * 1_000.0).roundToLong()).put((p.y * 1_000.0).roundToLong())
             }
             strokes.put(points)
             if (stroke.highlighter) highlights.put(index)
             stroke.style?.let {
-                if (!it.valid()) throw IOException("필기 스타일이 올바르지 않아요.")
+                if (!it.valid()) throw CodedIOException(ErrorCode.CHT_521)
                 styles.put(JSONArray().put(index).put(it.color).put(it.width.toDouble()))
             }
         }
@@ -64,49 +66,49 @@ internal object ArtifactNoteCodec {
     fun decode(raw: String): ArtifactNotes {
         try {
             val data = JSONObject(raw)
-            if (data.getInt("version") != 1) throw IOException("지원하지 않는 아티팩트 필기 형식이에요.")
+            if (data.getInt("version") != 1) throw CodedIOException(ErrorCode.CHT_522)
             val x = data.getDouble("x").toFloat()
             val y = data.getDouble("y").toFloat()
             val lines = data.getJSONArray("strokes")
             if (!valid(x) || !valid(y) || lines.length() > MAX_STROKES)
-                throw IOException("아티팩트 필기 또는 위치가 올바르지 않아요.")
+                throw CodedIOException(ErrorCode.CHT_523)
             val highlights = mutableSetOf<Int>()
             if (data.has("highlights")) {
                 val entries = data.getJSONArray("highlights")
-                if (entries.length() > lines.length()) throw IOException("형광펜 정보가 올바르지 않아요.")
+                if (entries.length() > lines.length()) throw CodedIOException(ErrorCode.CHT_524)
                 for (i in 0 until entries.length()) {
                     val index = entries.getInt(i)
                     if (index !in 0 until lines.length() || !highlights.add(index))
-                        throw IOException("형광펜 정보가 올바르지 않아요.")
+                        throw CodedIOException(ErrorCode.CHT_524)
                 }
             }
             val styles = mutableMapOf<Int, ArtifactInkStyle>()
             if (data.has("styles")) {
                 val entries = data.getJSONArray("styles")
-                if (entries.length() > lines.length()) throw IOException("필기 스타일이 올바르지 않아요.")
+                if (entries.length() > lines.length()) throw CodedIOException(ErrorCode.CHT_521)
                 for (i in 0 until entries.length()) {
                     val row = entries.getJSONArray(i)
-                    val index = row.opt(0) as? Int ?: throw IOException("필기 스타일이 올바르지 않아요.")
-                    val color = row.opt(1) as? Int ?: throw IOException("필기 색이 올바르지 않아요.")
-                    val width = (row.opt(2) as? Number)?.toFloat() ?: throw IOException("필기 굵기가 올바르지 않아요.")
+                    val index = row.opt(0) as? Int ?: throw CodedIOException(ErrorCode.CHT_521)
+                    val color = row.opt(1) as? Int ?: throw CodedIOException(ErrorCode.CHT_525)
+                    val width = (row.opt(2) as? Number)?.toFloat() ?: throw CodedIOException(ErrorCode.CHT_526)
                     val style = ArtifactInkStyle(color, width)
                     if (row.length() != 3 || index !in 0 until lines.length() || !style.valid() || styles.put(index, style) != null)
-                        throw IOException("필기 스타일이 올바르지 않아요.")
+                        throw CodedIOException(ErrorCode.CHT_521)
                 }
             }
             var count = 0
             return ArtifactNotes(x, y, List(lines.length()) { i ->
                 val line = lines.getJSONArray(i)
-                if (line.length() < 2 || line.length() % 2 != 0) throw IOException("필기 좌표가 올바르지 않아요.")
+                if (line.length() < 2 || line.length() % 2 != 0) throw CodedIOException(ErrorCode.CHT_527)
                 ArtifactStroke(List(line.length() / 2) { j ->
                     val px = (line.getLong(2 * j) / 1000.0).toFloat()
                     val py = (line.getLong(2 * j + 1) / 1000.0).toFloat()
-                    if (++count > MAX_POINTS || !valid(px) || !valid(py)) throw IOException("필기 한도를 넘었어요.")
+                    if (++count > MAX_POINTS || !valid(px) || !valid(py)) throw CodedIOException(ErrorCode.CHT_528)
                     ArtifactPoint(px, py)
                 }, i in highlights, styles[i])
             })
         } catch (_: org.json.JSONException) {
-            throw IOException("아티팩트 필기 또는 위치를 읽지 못했어요.")
+            throw CodedIOException(ErrorCode.CHT_529)
         }
     }
 }

@@ -4,6 +4,11 @@ import android.content.Context
 import kr.penlens.provider.Credentials
 import kr.penlens.provider.GoogleDriveAuth
 import kr.penlens.ui.MainActivity
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
+import kr.penlens.error.ErrorText
+
+private val REAUTHORIZE = setOf(ErrorCode.DRV_501, ErrorCode.DRV_502, ErrorCode.DRV_561)
 
 internal class SyncConnection(context: Context) {
     private val credentials = Credentials(context.applicationContext)
@@ -25,9 +30,8 @@ internal class SyncConnection(context: Context) {
             val source = auth.tokens(credentials.value("drive.account"))
             val tokens = object : DriveTokens {
                 override fun token(): String = try { source.token() } catch (error: java.io.IOException) {
-                    val message = error.message.orEmpty()
-                    if ("다시 연결" in message || "로그인" in message || "권한을 받지 못" in message)
-                        throw SyncAuthorizationRequired(message)
+                    val line = ErrorText.of(error)
+                    if (line != null && line.code in REAUTHORIZE) throw SyncAuthorizationRequired(line)
                     throw error
                 }
                 override fun refused(token: String) = source.refused(token)
@@ -38,7 +42,7 @@ internal class SyncConnection(context: Context) {
         val user = credentials.value("webdav.user")
         if (url.isBlank() || user.isBlank()) return null
         val password = credentials.secret("webdav.password")?.takeIf { it.isNotBlank() }
-            ?: throw SyncAuthorizationRequired("WebDAV 앱 비밀번호를 다시 저장해 주세요.")
+            ?: throw SyncAuthorizationRequired(ErrorCode.DRV_529.line())
         return WebDavConfig(url, user, password)
     }
 

@@ -1,6 +1,8 @@
 package kr.penlens.storage
 
 import java.io.IOException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 internal class DocumentTextSnapshots(private val budgetBytes: Long = 8L * 1024 * 1024) {
     data class Page(val slot: Int, val number: Int, val text: String)
     data class Snapshot(val revision: DocumentTextRevisions.Revision, val recordingId: Any, val pages: List<Page>)
@@ -8,7 +10,7 @@ internal class DocumentTextSnapshots(private val budgetBytes: Long = 8L * 1024 *
         val pdf: Map<Int, String>, val bytes: Long)
     private val entries = LinkedHashMap<String, Entry>(16, .75f, true)
     private var bytes = 0L
-    class Obsolete : IOException("쪽 내용이 바뀌어 다시 확인하고 있어요.")
+    class Obsolete : CodedIOException(ErrorCode.EDT_532)
     fun load(id: String, recordingId: Any, order: List<Int>,
         allTyped: () -> Map<Int, String>, slotTyped: (Int) -> String,
         pdfText: () -> Map<Int, String> = { emptyMap() },

@@ -19,6 +19,12 @@ import kr.penlens.audio.PcmQueue
 import kr.penlens.audio.PcmResampler
 import kr.penlens.audio.PcmSink
 import kr.penlens.audio.pcmBytes
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorLog
+import kr.penlens.error.ErrorText
 
 class OpenAiLiveSpeech internal constructor(
     private val capture: PcmFeed,
@@ -37,7 +43,7 @@ class OpenAiLiveSpeech internal constructor(
 
     @Synchronized override fun start(languages: List<String>, listener: LiveSpeech.Listener, hints: List<String>) {
         if (current != null) return
-        if (!capture.permitted) { post { listener.state(LiveSpeech.State.UNAVAILABLE, "마이크 권한이 필요해요.") }; return }
+        if (!capture.permitted) { post { listener.state(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_610.line()) }; return }
         val run = Run(languages.map { it.substringBefore('-').lowercase(Locale.ROOT) }.filter { it.isNotBlank() }.distinct().ifEmpty { listOf("ko") }, listener, keywords(hints))
         current = run
         post { listener.state(LiveSpeech.State.STARTING) }
@@ -55,8 +61,8 @@ class OpenAiLiveSpeech internal constructor(
         var committedAt = 0L
         var resolved = false
     }
-    private class Fatal(val state: LiveSpeech.State, val detail: String) : IOException()
-    private class ProgressProblem(message: String) : IOException(message)
+    private class Fatal(val state: LiveSpeech.State, val detail: ErrorLine) : IOException()
+    private class ProgressProblem(line: ErrorLine) : CodedIOException(line)
     private class NetworkEvent(val message: WebSocketClient.Message)
 
     private inner class Run(val languages: List<String>, val listener: LiveSpeech.Listener, initialHints: List<String>) : PcmSink {
@@ -82,7 +88,7 @@ class OpenAiLiveSpeech internal constructor(
         private val incomingBytes = java.util.concurrent.atomic.AtomicLong()
         @Volatile private var connecting: ConnectionAttempt? = null
         private val terminated = java.util.concurrent.atomic.AtomicBoolean()
-        private fun terminal(state: LiveSpeech.State, detail: String?) {
+        private fun terminal(state: LiveSpeech.State, detail: ErrorLine?) {
             if (!terminated.compareAndSet(false, true)) return
             post {
                 synchronized(this@OpenAiLiveSpeech) { if (current === this) current = null }
@@ -106,26 +112,26 @@ class OpenAiLiveSpeech internal constructor(
 
         fun work() {
             var result = LiveSpeech.State.STOPPED
-            var detail: String? = null
+            var detail: ErrorLine? = null
             val guard = Executors.newSingleThreadScheduledExecutor { Thread(it, "penlens-speech-timeout").apply { isDaemon = true } }
             guard.scheduleAtFixedRate({
                 if (now() - writingAt > 10_000 || (stopping && now() - stoppedAt > 10_000)) {
                     connecting?.close(); socket?.abort()
-                    if (stopping) terminal(LiveSpeech.State.STOPPED, "마지막 음성 구간을 모두 확인하지 못했어요.")
+                    if (stopping) terminal(LiveSpeech.State.STOPPED, ErrorCode.TRN_616.line())
                 }
             }, 1, 1, TimeUnit.SECONDS)
             try {
                 if (stopping) return
                 try { lease = capture.acquire(this) }
-                catch (_: Exception) { throw Fatal(LiveSpeech.State.UNAVAILABLE, "마이크 소리를 읽을 수 없어요.") }
+                catch (_: Exception) { throw Fatal(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_611.line()) }
                 if (stopping) { lease?.close(); lease = null; if (audio.empty) return }
                 var failures = 0
                 while (true) {
                     if (pending.any { !it.resolved && now() - it.committedAt >= turnDeadlineMillis })
-                        throw ProgressProblem("음성 구간의 글이 제때 도착하지 않았어요. 빠진 구간이 있어요.")
-                    if (captureError != null) throw Fatal(LiveSpeech.State.UNAVAILABLE, "마이크 소리를 읽을 수 없어요.")
-                    val token = key()?.trim()?.takeIf { it.isNotEmpty() } ?: throw Fatal(LiveSpeech.State.FAILED, KEY_ERROR)
-                    var connectionProblem: String? = null
+                        throw ProgressProblem(ErrorCode.TRN_507.line())
+                    if (captureError != null) throw Fatal(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_611.line())
+                    val token = key()?.trim()?.takeIf { it.isNotEmpty() } ?: throw Fatal(LiveSpeech.State.FAILED, ErrorCode.TRN_612.line())
+                    var connectionProblem: ErrorLine? = null
                     try {
                         val attempt = ConnectionAttempt()
                         synchronized(this) {
@@ -141,25 +147,26 @@ class OpenAiLiveSpeech internal constructor(
                         connected(connection)
                         break
                     } catch (e: Fatal) { throw e }
-                    catch (e: ProgressProblem) { connectionProblem = e.message }
+                    catch (e: ProgressProblem) { connectionProblem = ErrorText.of(e) }
                     catch (e: WebSocketClient.UpgradeException) {
-                        if (e.status == 401 || e.status == 403) throw Fatal(LiveSpeech.State.FAILED, KEY_ERROR)
-                        if (e.status in 400..499 && e.status != 429) throw Fatal(LiveSpeech.State.FAILED, "OpenAI 실시간 전사에 연결할 수 없어요.")
-                    } catch (_: Exception) {
+                        if (e.status == 401 || e.status == 403) throw Fatal(LiveSpeech.State.FAILED, ErrorCode.TRN_612.line())
+                        if (e.status in 400..499 && e.status != 429) throw Fatal(LiveSpeech.State.FAILED, ErrorCode.TRN_613.line())
+                    } catch (e: Exception) {
+                        ErrorLog.swallowed(e, "OpenAiLiveSpeech.connect")
                     } finally {
                         connecting?.close(); connecting = null
                         socket?.abort(); socket = null
                     }
                     finishKnownTurns()
                     if (stopping) break
-                    post { if (!terminated.get()) listener.state(LiveSpeech.State.RECONNECTING, listOfNotNull(connectionProblem, "음성 연결을 다시 시도하고 있어요. 확인하지 못한 구간은 다시 보내지 않아요.").joinToString(" ")) }
+                    post { if (!terminated.get()) listener.state(LiveSpeech.State.RECONNECTING, connectionProblem) }
                     val until = now() + minOf(8_000L, 400L shl failures.coerceAtMost(5))
                     failures++
                     while (!stopping && now() < until) Thread.sleep(50)
                     if (stopping) break
                 }
             } catch (e: Fatal) { result = e.state; detail = e.detail }
-            catch (_: Exception) { result = LiveSpeech.State.FAILED; detail = "실시간 음성 인식을 계속할 수 없어요." }
+            catch (_: Exception) { result = LiveSpeech.State.FAILED; detail = ErrorCode.TRN_615.line() }
             finally {
                 lease?.close(); lease = null
                 audio.finish(); audio.clear()
@@ -191,8 +198,8 @@ class OpenAiLiveSpeech internal constructor(
                             is WebSocketClient.Message.Binary -> message.bytes.size
                             else -> 128
                         }
-                        if (incomingBytes.addAndGet(bytes.toLong()) + earlyBytes > 8L * 1024 * 1024) throw ProgressProblem("음성 응답이 너무 많이 쌓였어요.")
-                        if (!events.offer(NetworkEvent(message))) throw IOException("Too many speech events")
+                        if (incomingBytes.addAndGet(bytes.toLong()) + earlyBytes > 8L * 1024 * 1024) throw ProgressProblem(ErrorCode.TRN_508.line())
+                        if (!events.offer(NetworkEvent(message))) throw CodedIOException(ErrorCode.TRN_580)
                         if (message is WebSocketClient.Message.Closed) break
                     }
                 } catch (e: Exception) { readError.set(e); connection.abort() }
@@ -232,7 +239,7 @@ class OpenAiLiveSpeech internal constructor(
                     if (turnBytes < 4_800) batch.write(ByteArray(4_800 - turnBytes))
                     flush()
                     turnBytes = 0
-                    if (pending.size >= 32) throw ProgressProblem("확인하지 못한 음성 구간이 너무 많이 쌓였어요.")
+                    if (pending.size >= 32) throw ProgressProblem(ErrorCode.TRN_509.line())
                     turn.ordinal = ordinal++; turn.committedAt = now()
                     pending.addLast(turn)
                     active = null
@@ -240,8 +247,8 @@ class OpenAiLiveSpeech internal constructor(
                 }
                 while (true) {
                     if (pending.any { !it.resolved && now() - it.committedAt >= turnDeadlineMillis })
-                        throw ProgressProblem("음성 구간의 글이 제때 도착하지 않았어요. 빠진 구간이 있어요.")
-                    if (captureError != null) throw Fatal(LiveSpeech.State.UNAVAILABLE, "마이크 소리를 읽을 수 없어요.")
+                        throw ProgressProblem(ErrorCode.TRN_507.line())
+                    if (captureError != null) throw Fatal(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_611.line())
                     if (stopping && now() - stoppedAt > 10_000) break
                     var event = events.poll()
                     while (event != null) {
@@ -253,7 +260,7 @@ class OpenAiLiveSpeech internal constructor(
                             else -> 128L
                         })
                         when (message) {
-                            is WebSocketClient.Message.Closed -> throw IOException("Speech connection closed")
+                            is WebSocketClient.Message.Closed -> throw CodedIOException(ErrorCode.TRN_581)
                             is WebSocketClient.Message.Text -> {
                                 val json = JSONObject(message.text)
                                 when (json.optString("type")) {
@@ -266,11 +273,11 @@ class OpenAiLiveSpeech internal constructor(
                                         val code = error.optString("code")
                                         val status = error.optInt("status", error.optInt("status_code", json.optInt("status", json.optInt("status_code", 0))))
                                         if (status == 401 || status == 403 || error.optString("type") == "authentication_error" || code in listOf("401", "403", "invalid_api_key", "authentication_error", "permission_denied", "insufficient_permissions"))
-                                            throw Fatal(LiveSpeech.State.FAILED, KEY_ERROR)
+                                            throw Fatal(LiveSpeech.State.FAILED, ErrorCode.TRN_612.line())
                                         if (ready && waitingHint != null && (error.optString("event_id").isEmpty() || error.optString("event_id") == waitingHint)) {
                                             canUpdateHints = false; waitingHint = null
-                                        } else if (code in listOf("server_error", "rate_limit_exceeded")) throw IOException("Speech server temporarily unavailable")
-                                        else throw Fatal(LiveSpeech.State.FAILED, "OpenAI 실시간 전사 요청을 처리하지 못했어요.")
+                                        } else if (code in listOf("server_error", "rate_limit_exceeded")) throw CodedIOException(ErrorCode.TRN_582)
+                                        else throw Fatal(LiveSpeech.State.FAILED, ErrorCode.TRN_614.line())
                                     }
                                     else -> transcript(json)
                                 }
@@ -281,7 +288,7 @@ class OpenAiLiveSpeech internal constructor(
                     }
                     readError.get()?.let { throw it }
                     if (!ready) {
-                        if (now() - opened > 10_000) throw IOException("Speech setup timed out")
+                        if (now() - opened > 10_000) throw CodedIOException(ErrorCode.TRN_583)
                         Thread.sleep(10); continue
                     }
                     if (canUpdateHints && waitingHint == null && hints != sentHints) {
@@ -316,7 +323,7 @@ class OpenAiLiveSpeech internal constructor(
                         try { connection.ping() } finally { writingAt = Long.MAX_VALUE }
                         lastPing = now()
                     }
-                    if (now() - lastReceived > 30_000) throw IOException("Speech connection timed out")
+                    if (now() - lastReceived > 30_000) throw CodedIOException(ErrorCode.TRN_584)
                 }
                 writingAt = now()
                 try { connection.close() } finally { writingAt = Long.MAX_VALUE }
@@ -346,12 +353,12 @@ class OpenAiLiveSpeech internal constructor(
                         transcript(saved)
                     }
                 }
-                if (acknowledgements.size > 32) throw ProgressProblem("음성 구간 순서를 확인하지 못했어요.")
+                if (acknowledgements.size > 32) throw ProgressProblem(ErrorCode.TRN_510.line())
                 return
             }
             val turn = items[id] ?: run {
                 if (early.values.sumOf { it.size } >= 256 || earlyBytes + event.toString().toByteArray(Charsets.UTF_8).size > 8L * 1024 * 1024)
-                    throw ProgressProblem("음성 응답이 너무 많이 쌓였어요.")
+                    throw ProgressProblem(ErrorCode.TRN_508.line())
                 early.getOrPut(id) { mutableListOf() }.add(event)
                 earlyBytes += event.toString().toByteArray(Charsets.UTF_8).size
                 return
@@ -360,7 +367,7 @@ class OpenAiLiveSpeech internal constructor(
             when (type) {
                 "conversation.item.input_audio_transcription.delta" -> {
                     val delta = event.optString("delta")
-                    if ((turn.text + delta).toByteArray(Charsets.UTF_8).size > 256 * 1024) throw ProgressProblem("음성 구간의 글이 너무 길어요.")
+                    if ((turn.text + delta).toByteArray(Charsets.UTF_8).size > 256 * 1024) throw ProgressProblem(ErrorCode.TRN_511.line())
                     turn.text += delta
                     if (turn.ordinal >= displayedOrdinal) {
                         displayed = turn; displayedOrdinal = turn.ordinal
@@ -370,12 +377,12 @@ class OpenAiLiveSpeech internal constructor(
                 }
                 "conversation.item.input_audio_transcription.completed" -> {
                     val text = if (event.has("transcript")) event.optString("transcript").trim() else turn.text.trim()
-                    if (text.toByteArray(Charsets.UTF_8).size > 256 * 1024) throw ProgressProblem("음성 구간의 글이 너무 길어요.")
+                    if (text.toByteArray(Charsets.UTF_8).size > 256 * 1024) throw ProgressProblem(ErrorCode.TRN_511.line())
                     finishTurn(turn, text)
                 }
                 "conversation.item.input_audio_transcription.failed" -> {
                     finishTurn(turn, turn.text.trim())
-                    throw ProgressProblem("OpenAI가 이 음성 구간을 받아쓰지 못했어요. 빠진 구간이 있어요.")
+                    throw ProgressProblem(ErrorCode.TRN_512.line())
                 }
             }
         }
@@ -410,7 +417,6 @@ class OpenAiLiveSpeech internal constructor(
 
     companion object {
         internal const val LIVE_MODEL = "gpt-live-transcribe"
-        private const val KEY_ERROR = "OpenAI API 키를 확인해 주세요."
         internal fun keywords(words: List<String>): List<String> = words.map { it.replace(Regex("[<>\\r\\n]"), " ").trim() }
             .filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }.take(50)
 

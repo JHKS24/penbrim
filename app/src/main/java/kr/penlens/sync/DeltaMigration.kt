@@ -3,6 +3,8 @@ package kr.penlens.sync
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class DeltaMigration(private val source: RemoteFolder, private val destination: RemoteFolder, private val directory: File) {
     fun run(): List<String> {
@@ -91,7 +93,7 @@ internal class DeltaMigration(private val source: RemoteFolder, private val dest
                     val r = DeltaFormat.row(body.readBytes()); properties["plGroup"] = DeltaFormat.group(r.id, r.host)
                 }
                 val code = destination.putObject(name, body, properties, directory.resolve("$name.upload"))
-                if (code !in listOf(200, 201, 204, 412)) throw IOException("증분 백업의 암호화 전환을 마치지 못했어요.")
+                if (code !in listOf(200, 201, 204, 412)) throw CodedIOException(ErrorCode.BAK_546)
             }
             destination.download(name, verified, limit)
             if (verified.length() != body.length() || DeltaFormat.hash(verified) != hash) DeltaFormat.bad()
@@ -175,7 +177,7 @@ internal class DeltaMigration(private val source: RemoteFolder, private val dest
                 if (destination.putIndex(name, bytes, existing?.tag) == 412) throw CloudNotebooks.Contention()
             } else {
                 val code = destination.putObject(name, body, properties, directory.resolve("plain-$name.upload"))
-                if (code !in listOf(200, 201, 204, 412)) throw IOException("Could not publish plain backup.")
+                if (code !in listOf(200, 201, 204, 412)) throw CodedIOException(ErrorCode.BAK_556)
             }
             val check = destination.get(name, bytes.size.toLong())
             if (check.code != 200 || !check.data.contentEquals(bytes)) DeltaFormat.bad()

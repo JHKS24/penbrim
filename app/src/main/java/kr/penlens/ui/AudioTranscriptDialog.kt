@@ -21,7 +21,7 @@ internal object AudioTranscriptDialog {
              save: (suggestedName: String, text: String) -> Unit) {
         val validation = runCatching { AudioTranscription.validateRecording(audio) }
         if (validation.isFailure) {
-            tell(activity, (validation.exceptionOrNull() as? AudioTranscription.Failure)?.message ?: activity.getString(R.string.ui_could_not_open_the_recording))
+            tell(activity, (validation.exceptionOrNull() as? AudioTranscription.Failure)?.shown(activity) ?: activity.getString(R.string.ui_could_not_open_the_recording))
             return
         }
         val keyAvailable = runCatching { AudioTranscription.validKey(openAiApiKey()?.trim().orEmpty()) }.getOrDefault(false)
@@ -56,7 +56,7 @@ internal object AudioTranscriptDialog {
                 if (activity.isFinishing || activity.isDestroyed || !progress.isShowing) return@runOnUiThread
                 progress.dismiss()
                 result.onSuccess { rendered(activity, audio, it, save) }.onFailure {
-                    tell(activity, (it as? AudioTranscription.Failure)?.message ?: activity.getString(R.string.ui_could_not_transcribe_the_recording))
+                    tell(activity, (it as? AudioTranscription.Failure)?.shown(activity) ?: activity.getString(R.string.ui_could_not_transcribe_the_recording))
                 }
             }
         }, "penlens-audio-transcribe").apply { isDaemon = true }.start()

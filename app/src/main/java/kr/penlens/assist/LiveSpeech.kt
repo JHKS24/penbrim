@@ -1,5 +1,7 @@
 package kr.penlens.assist
 
+import kr.penlens.error.ErrorLine
+
 interface LiveSpeech {
     fun start(languages: List<String>, listener: Listener, hints: List<String> = emptyList())
 
@@ -14,7 +16,7 @@ interface LiveSpeech {
 
         fun final(text: String, startMillis: Long, endMillis: Long, language: String? = null)
 
-        fun state(state: State, detail: String? = null)
+        fun state(state: State, detail: ErrorLine? = null)
     }
 
     enum class State { STARTING, LISTENING, RECONNECTING, STOPPED, UNAVAILABLE, FAILED }

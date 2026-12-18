@@ -10,11 +10,16 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.UUID
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.line
 
 internal object SamsungNoteImport {
-    data class Imported(val notebook: Notebook, val strokes: Int, val warnings: Set<String>, val reopened: Boolean = false)
+    data class Imported(val notebook: Notebook, val strokes: Int, val warnings: List<ErrorLine>, val reopened: Boolean = false)
 
     fun read(context: Context, storage: LocalNotebooks, uri: Uri, name: String, folder: String, external: Boolean = false): Imported {
         val stage = Files.createTempDirectory(context.cacheDir.toPath(), "samsung-note-").toFile()
@@ -24,7 +29,7 @@ internal object SamsungNoteImport {
             val safeName = name.substringAfterLast('/').substringAfterLast('\\').filterNot { it.isISOControl() }
             val title = RecordingNames.safeTitle(safeName.replace(Regex("(?i)\\.sdocx$"), "").ifBlank { "삼성 노트" })
             val archive = File(attachments, "${System.currentTimeMillis()}-${title}.sdocx")
-            val input = context.contentResolver.openInputStream(uri) ?: throw IOException("선택한 파일을 열지 못했어요.")
+            val input = context.contentResolver.openInputStream(uri) ?: throw CodedIOException(ErrorCode.EDT_556)
             val digest = if (external) java.security.MessageDigest.getInstance("SHA-256") else null
             input.use { source ->
                 archive.outputStream().use { output ->
@@ -34,7 +39,7 @@ internal object SamsungNoteImport {
                         val n = source.read(buffer)
                         if (n < 0) break
                         size += n
-                        if (size > 192L * 1024 * 1024) throw IOException("192MB를 넘는 삼성 노트 파일이에요.")
+                        if (size > 192L * 1024 * 1024) throw CodedIOException(ErrorCode.EDT_557)
                         digest?.update(buffer, 0, n)
                         output.write(buffer, 0, n)
                     }
@@ -45,17 +50,18 @@ internal object SamsungNoteImport {
             if (key != null) {
                 val existing = views.getString(key, null)
                 storage.notebooks().firstOrNull { it.id == existing && it.id !in storage.trashed() }?.let {
-                    return Imported(it, 0, emptySet(), reopened = true)
+                    return Imported(it, 0, emptyList(), reopened = true)
                 }
             }
-            val warnings = linkedSetOf<String>()
+            val warnings = LinkedHashMap<String, ErrorLine>()
+            fun warn(line: ErrorLine) { warnings.putIfAbsent(line.korean, line) }
             val skipped = sortedMapOf<Int, Int>()
             var strokes = 0
             var extraObjects = 0
             val pdf = PdfDocument()
             val backing = File(stage, "source.pdf")
             val document = try {
-                val pages = ZipFile(archive).use { zip ->
+                val pages = try { ZipFile(archive) } catch (e: ZipException) { throw CodedIOException(ErrorCode.EDT_597, cause = e) }.use { zip ->
                     SamsungNoteObjects(zip, attachments).use { objects ->
                         SamsungNoteReader.read(zip, objects::documentBody) { slot, data, page ->
                             objects.beginPage(slot, data, page.width, page.height)
@@ -73,24 +79,27 @@ internal object SamsungNoteImport {
                             } finally { pdf.finishPage(sheet) }
                             if (page.strokes.isNotEmpty()) File(ink, "$slot.pli").writeBytes(InkCodec.encode(page.strokes))
                             strokes += page.strokes.size
-                        }.also { extraObjects = objects.importedObjects; warnings.addAll(objects.warnings) }
+                        }.also { extraObjects = objects.importedObjects; objects.warnings.forEach(::warn) }
                     }
                 }
                 backing.outputStream().use(pdf::writeTo)
                 pages
             } finally { pdf.close() }
             if (skipped.isNotEmpty()) {
-                val labels = mapOf(1 to "필기", 2 to "글상자", 3 to "사진", 7 to "도형", 8 to "선", 10 to "음성",
-                    13 to "웹 콘텐츠", 14 to "그림", 15 to "필기")
-                warnings += "지원하지 않는 개체 " + skipped.entries.joinToString { (type, count) -> "${labels[type] ?: "유형 $type"} ${count}개" }
+                val labels = mapOf(1 to ErrorCode.EDT_616, 2 to ErrorCode.EDT_617, 3 to ErrorCode.EDT_618, 7 to ErrorCode.EDT_619,
+                    8 to ErrorCode.EDT_620, 10 to ErrorCode.EDT_621, 13 to ErrorCode.EDT_622, 14 to ErrorCode.EDT_623, 15 to ErrorCode.EDT_616)
+                val known = linkedMapOf<ErrorCode, Int>()
+                for ((type, count) in skipped) labels[type]?.let { known[it] = (known[it] ?: 0) + count }
+                known.forEach { (code, count) -> warn(code.line(count)) }
+                for ((type, count) in skipped) if (type !in labels) warn(ErrorCode.EDT_624.line(type, count))
             }
             if (strokes == 0 && extraObjects == 0 && warnings.isNotEmpty()) {
-                throw IOException("이 문서의 내용을 변환하지 못했어요.\n" + warnings.joinToString("\n"))
+                throw CodedIOException(ErrorCode.EDT_558, warnings.keys.joinToString("\n"))
             }
             val book = Notebook(UUID.randomUUID().toString(), document.title.ifBlank { title }, Kind.PDF, folder, document.pages, modified = System.currentTimeMillis())
             storage.publishImported(book, backing, ink, attachments)
             if (key != null) views.edit().putString(key, book.id).apply()
-            return Imported(book, strokes, warnings)
+            return Imported(book, strokes, warnings.values.toList())
         } finally { stage.deleteRecursively() }
     }
 }

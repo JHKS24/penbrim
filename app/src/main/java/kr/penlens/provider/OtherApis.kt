@@ -6,6 +6,9 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URI
 import java.util.UUID
+import kr.penlens.error.CodedIllegalArgumentException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.requireCoded
 
 internal data class OtherApi(val id: String, val name: String, val baseUrl: String, val kind: String) {
     val local: Boolean get() = OtherApis.isLocal(baseUrl)
@@ -39,15 +42,15 @@ internal object OtherApis {
     fun key(credentials: Credentials, id: String): String = credentials.secret("api.other.$id").orEmpty()
 
     fun save(credentials: Credentials, api: OtherApi, key: String?) {
-        require(ID.matches(api.id)) { "연결 이름을 다시 만들어 주세요." }
-        val name = api.name.trim().take(40).ifEmpty { throw IllegalArgumentException("연결 이름을 적어 주세요.") }
+        requireCoded(ID.matches(api.id), ErrorCode.CHT_562)
+        val name = api.name.trim().take(40).ifEmpty { throw CodedIllegalArgumentException(ErrorCode.CHT_031) }
         val url = address(api.baseUrl)
         val saved = api.copy(name = name, baseUrl = url)
         val before = all(credentials)
         val list = if (before.any { it.id == api.id }) before.map { if (it.id == api.id) saved else it } else before + saved
         if (key == null) credentials.forgetSecret("api.other.${api.id}")
         else if (key.isNotBlank()) {
-            require(key.length in 8..600 && key.none { it.isWhitespace() || it.isISOControl() }) { "API 키를 공백 없이 넣어 주세요." }
+            requireCoded(key.length in 8..600 && key.none { it.isWhitespace() || it.isISOControl() }, ErrorCode.CHT_032)
             credentials.setSecret("api.other.${api.id}", key)
         }
         credentials.setValue(LIST, encode(list))
@@ -68,12 +71,12 @@ internal object OtherApis {
     }
 
     fun address(raw: String): String {
-        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: throw IllegalArgumentException("주소 형식을 확인해 주세요.")
+        val uri = runCatching { URI(raw.trim()) }.getOrNull() ?: throw CodedIllegalArgumentException(ErrorCode.CHT_092)
         val scheme = uri.scheme?.lowercase()
-        val host = uri.host ?: throw IllegalArgumentException("주소에 서버 이름이 없어요.")
-        require(scheme == "https" || scheme == "http") { "https:// 또는 http://로 시작하는 주소를 넣어 주세요." }
-        require(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null) { "주소 뒤의 ?나 #는 빼 주세요." }
-        require(scheme == "https" || isLocalHost(host)) { "http 주소는 같은 네트워크의 서버만 쓸 수 있어요. 인터넷 주소는 https로 넣어 주세요." }
+        val host = uri.host ?: throw CodedIllegalArgumentException(ErrorCode.CHT_563)
+        requireCoded(scheme == "https" || scheme == "http", ErrorCode.CHT_093)
+        requireCoded(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null, ErrorCode.CHT_094)
+        requireCoded(scheme == "https" || isLocalHost(host), ErrorCode.CHT_095)
         val port = if (uri.port == -1) "" else ":${uri.port}"
         val path = (uri.rawPath ?: "").trimEnd('/')
         return "$scheme://${if (host.contains(':') && !host.startsWith("[")) "[$host]" else host}$port$path"

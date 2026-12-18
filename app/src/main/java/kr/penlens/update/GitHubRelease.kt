@@ -7,6 +7,9 @@ import java.io.InputStream
 import java.net.URI
 import java.util.Locale
 import javax.net.ssl.HttpsURLConnection
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.requireCoded
 
 internal object GitHubRelease {
     const val PACKAGE = "kr.penlens.next"
@@ -26,9 +29,7 @@ internal object GitHubRelease {
 
     fun repository(raw: String): String {
         val cleaned = raw.trim().removePrefix("https://github.com/").trimEnd('/').removeSuffix(".git")
-        require(repoPattern.matches(cleaned) && cleaned.substringAfter('/') !in setOf(".", "..")) {
-            "GitHub 저장소를 owner/repo 형식으로 입력하세요."
-        }
+        requireCoded(repoPattern.matches(cleaned) && cleaned.substringAfter('/') !in setOf(".", ".."), ErrorCode.UPD_501)
         return cleaned
     }
 
@@ -42,7 +43,7 @@ internal object GitHubRelease {
     }
 
     fun validateToken(token: String) {
-        require(fineGrained.matches(token)) { "읽기 전용 GitHub fine-grained 토큰을 입력하세요." }
+        requireCoded(fineGrained.matches(token), ErrorCode.UPD_502)
     }
 
     fun fetch(repository: String, token: String?): Update? {
@@ -127,8 +128,8 @@ internal object GitHubRelease {
                         uri = target
                     }
                     404 -> if (noRelease) return null else throw invalid()
-                    401, 403 -> throw IOException("GitHub 저장소 접근 권한이나 요청 한도를 확인하세요.")
-                    else -> throw IOException("GitHub 업데이트에 연결하지 못했어요. ($status)")
+                    401, 403 -> throw CodedIOException(ErrorCode.UPD_503)
+                    else -> throw CodedIOException(ErrorCode.UPD_504, status)
                 }
             } finally {
                 conn.disconnect()
@@ -148,6 +149,6 @@ internal object GitHubRelease {
         }
     }
 
-    private fun invalid() = IOException("업데이트 정보 또는 APK 검증에 실패했어요.")
+    private fun invalid() = CodedIOException(ErrorCode.UPD_505)
     internal fun ByteArray.toHex() = joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
 }

@@ -19,6 +19,9 @@ import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kr.penlens.error.CodedEOFException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 class DriveSeal(val id: String, internal val key: ByteArray) {
     init { require(KEYRING_ID.matches(id) && key.size == 32) }
@@ -32,9 +35,9 @@ class DriveSeal(val id: String, internal val key: ByteArray) {
     }
 }
 
-class DriveLocked : IOException("이 Google Drive 백업은 암호화돼 있어요. 설정에서 동기화 암호를 넣어 주세요.")
+class DriveLocked : CodedIOException(ErrorCode.ENC_501)
 
-class DriveUnsealed : IOException("다른 기기에서 Drive 암호화를 껐거나 암호화한 백업을 지웠어요. 설정에서 확인해 주세요.")
+class DriveUnsealed : CodedIOException(ErrorCode.ENC_502)
 
 internal val KEYRING_ID = Regex("[0-9a-f]{32}")
 
@@ -85,9 +88,9 @@ internal class Keyring(val id: String, val iterations: Int, val salt: ByteArray,
                 ring.iterations !in 100_000..10_000_000 || ring.salt.size !in 16..64 || ring.nonce.size != 12 ||
                 ring.wrapped.size != 48) throw IOException()
             ring
-        } catch (_: JSONException) { throw IOException("Drive 암호화 정보가 손상됐어요.") }
-          catch (_: IllegalArgumentException) { throw IOException("Drive 암호화 정보가 손상됐어요.") }
-          catch (_: IOException) { throw IOException("Drive 암호화 정보가 손상됐어요.") }
+        } catch (_: JSONException) { throw CodedIOException(ErrorCode.ENC_001) }
+          catch (_: IllegalArgumentException) { throw CodedIOException(ErrorCode.ENC_001) }
+          catch (_: IOException) { throw CodedIOException(ErrorCode.ENC_001) }
     }
 }
 
@@ -150,14 +153,14 @@ internal object SyncCrypto {
             left -= size
             out.write(cipher(Cipher.ENCRYPT_MODE, fileKey, remote, index++, left == 0L).doFinal(buffer, 0, size))
         } while (left > 0)
-        if (input.read() != -1) throw IOException("암호화하는 동안 파일이 바뀌었어요.")
+        if (input.read() != -1) throw CodedIOException(ErrorCode.ENC_503)
     }
 
     fun open(input: InputStream, length: Long, out: OutputStream, key: ByteArray, remote: String, limit: Long) {
-        if (length < HEADER + TAG || length > sealedSize(limit)) throw IOException("암호화한 백업 파일의 크기가 맞지 않아요.")
+        if (length < HEADER + TAG || length > sealedSize(limit)) throw CodedIOException(ErrorCode.ENC_004)
         val head = ByteArray(HEADER)
         readFully(input, head, HEADER)
-        if (!head.copyOfRange(0, 4).contentEquals(MAGIC)) throw IOException("암호화한 백업 파일이 아니에요.")
+        if (!head.copyOfRange(0, 4).contentEquals(MAGIC)) throw CodedIOException(ErrorCode.ENC_005)
         val fileKey = SecretKeySpec(hkdf(key, head.copyOfRange(4, HEADER), "penlens file v1"), "AES")
         val buffer = ByteArray(CHUNK + TAG)
         var left = length - HEADER
@@ -165,12 +168,12 @@ internal object SyncCrypto {
         while (true) {
             val last = left <= CHUNK + TAG
             val size = (if (last) left else (CHUNK + TAG).toLong()).toInt()
-            if (size < TAG) throw IOException("암호화한 백업 파일이 잘렸어요.")
+            if (size < TAG) throw CodedIOException(ErrorCode.ENC_504)
             readFully(input, buffer, size)
             try {
                 out.write(cipher(Cipher.DECRYPT_MODE, fileKey, remote, index++, last).doFinal(buffer, 0, size))
             } catch (_: GeneralSecurityException) {
-                throw IOException("암호화한 백업 파일을 열지 못했어요. 파일이 바뀌었거나 다른 열쇠로 암호화됐어요.")
+                throw CodedIOException(ErrorCode.ENC_006)
             }
             left -= size
             if (last) break
@@ -204,7 +207,7 @@ internal object SyncCrypto {
         var read = 0
         while (read < size) {
             val n = input.read(buffer, read, size - read)
-            if (n < 0) throw EOFException("암호화한 백업 파일이 잘렸어요.")
+            if (n < 0) throw CodedEOFException(ErrorCode.ENC_504)
             read += n
         }
     }

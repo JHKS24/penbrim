@@ -10,6 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object AIShareFormat {
     const val SECRET = "penlens-ai-secret.json"
@@ -21,7 +23,7 @@ internal object AIShareFormat {
     private const val ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     fun secret(): String = buildString { repeat(16) { append(ALPHABET[random.nextInt(ALPHABET.length)]) } }
     fun validSecret(value: String) = value.matches(Regex("[A-Za-z0-9]{16}"))
-    fun bad(): Nothing = throw IOException("AI 연결 정보를 읽지 못했어요.")
+    fun bad(): Nothing = throw CodedIOException(ErrorCode.CHT_005)
     fun parse(bytes: ByteArray): JSONObject {
         if (bytes.isEmpty() || bytes.size > LIMIT) bad()
         return try { JSONObject(bytes.toString(Charsets.UTF_8)) } catch (_: Exception) { bad() }
@@ -142,7 +144,7 @@ internal object AIShareFormat {
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
             cipher.updateAAD("penlens-ai-connections-v1".toByteArray(Charsets.UTF_8))
             return cipher.doFinal(encrypted)
-        } catch (_: Exception) { throw IOException("공유 AI 연결의 암호화를 확인하지 못했어요.") }
+        } catch (_: Exception) { throw CodedIOException(ErrorCode.CHT_006) }
     }
 }
 
@@ -162,7 +164,7 @@ internal class AIShareExchange(private val local: AIShareLocal, private val now:
                 if (objects != null) return objects.filter { it.name == folder.remoteName(name) }
                     .sortedWith(compareBy({ it.created }, { it.id })).map { item ->
                         val reply = folder.getObject(item, AIShareFormat.LIMIT)
-                        if (reply.code != 200) throw IOException("공유 AI 연결이 바뀌었어요. 다시 시도해 주세요.")
+                        if (reply.code != 200) throw CodedIOException(ErrorCode.BAK_501)
                         item to reply.data
                     }
                 val reply = folder.get(name, AIShareFormat.LIMIT)
@@ -190,7 +192,7 @@ internal class AIShareExchange(private val local: AIShareLocal, private val now:
             var device = local.document().device
             for ((_, envelope) in connections) {
                 val decoded = decryptors.firstNotNullOfOrNull { secret -> runCatching { AIShareFormat.document(AIShareFormat.decrypt(envelope, secret)) }.getOrNull() }
-                    ?: throw IOException("공유 AI 연결의 암호화를 확인하지 못했어요.")
+                    ?: throw CodedIOException(ErrorCode.CHT_006)
                 remote = AIShareFormat.merge(remote, decoded.values); device = decoded.device
             }
             val owned = local.document().values.filterKeys { it in local.owned() }
@@ -213,7 +215,7 @@ internal class AIShareExchange(private val local: AIShareLocal, private val now:
             secrets.drop(1).forEach { folder.deleteObject(it.first) }
             return
         }
-        throw IOException("다른 기기가 AI 연결을 바꾸고 있어요. 잠시 뒤 다시 시도해 주세요.")
+        throw CodedIOException(ErrorCode.CHT_008)
     }
 }
 
@@ -250,11 +252,11 @@ internal object AIShareHooks {
             val merged = AIShareFormat.Document("태블릿", fields)
             val body = AIShareFormat.encrypt(AIShareFormat.bytes(merged.json()), selected)
             if (destination.putIndex(AIShareFormat.CONNECTIONS, body, newConnections.firstOrNull()?.first?.tag) == 412)
-                throw IOException("AI 연결이 바뀌었어요. 다시 시도해 주세요.")
+                throw CodedIOException(ErrorCode.BAK_502)
             if (AIShareFormat.document(AIShareFormat.decrypt(destination.get(AIShareFormat.CONNECTIONS, AIShareFormat.LIMIT).data, selected)).values != fields) AIShareFormat.bad()
         }
         if (destination.putIndex(AIShareFormat.SECRET, all.first().second, newSecrets.firstOrNull()?.first?.tag) == 412)
-            throw IOException("AI 연결이 바뀌었어요. 다시 시도해 주세요.")
+            throw CodedIOException(ErrorCode.BAK_502)
         if (!destination.get(AIShareFormat.SECRET, AIShareFormat.LIMIT).data.contentEquals(all.first().second)) AIShareFormat.bad()
         return AIShareFormat.names.toList()
     }

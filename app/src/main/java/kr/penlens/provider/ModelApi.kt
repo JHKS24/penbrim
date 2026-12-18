@@ -15,6 +15,11 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
 import java.net.HttpURLConnection
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
+import kr.penlens.error.Coded
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorText
 
 internal data class ApiConfig(
     val provider: Provider,
@@ -84,11 +89,19 @@ internal data class ChatAnswer(val paragraphs: List<String>, val responseId: Str
                                val model: String? = null)
 internal data class ApiResponse(val code: Int, val json: JSONObject, val requestId: String? = null)
 internal class ApiProblem(
-    message: String,
+    line: ErrorLine,
+    val suffix: String = "",
     val code: String? = null,
     val recoveryUrl: String? = null,
     val requestId: String? = null
-) : IOException(message)
+) : IOException(line.korean + suffix), Coded {
+    constructor(message: String, code: String? = null, recoveryUrl: String? = null, requestId: String? = null) :
+        this(ErrorText.app(message), "", code, recoveryUrl, requestId)
+    override val errorCode = line.code
+    override val errorArguments = line.arguments
+    override val errorSuffix = line.suffix + suffix
+    override val errorForeign = line.foreign
+}
 internal object ModelApi {
     private const val OPENAI = "https://api.openai.com/v1"
     private const val CLAUDE = "https://api.anthropic.com/v1"
@@ -151,13 +164,13 @@ internal object ModelApi {
         Provider.OPENAI, Provider.CHATGPT -> OPENAI
         Provider.CLAUDE -> CLAUDE
         Provider.GEMINI -> GEMINI
-        Provider.COMPATIBLE -> throw ApiProblem("연결 주소를 찾지 못했어요. 설정에서 연결을 확인해 주세요.")
+        Provider.COMPATIBLE -> throw ApiProblem(ErrorCode.CHT_554.line())
     }
 
     private fun headers(provider: Provider, key: String): Map<String, String> {
         if (provider == Provider.COMPATIBLE && key.isEmpty()) return emptyMap()
         if (key.isBlank() || key.any { it.isWhitespace() || it.isISOControl() }) {
-            throw ApiProblem("공백이나 줄바꿈 없이 API 키를 입력해 주세요.")
+            throw ApiProblem(ErrorCode.CHT_039.line())
         }
         return when (provider) {
             Provider.OPENAI, Provider.CHATGPT -> mapOf("Authorization" to "Bearer $key")
@@ -170,10 +183,10 @@ internal object ModelApi {
 
     private fun validId(id: String) = id != "." && id != ".." && id.matches(VALID_ID)
     private fun requireId(id: String) {
-        if (!validId(id)) throw ApiProblem("모델 ID 형식을 확인해 주세요.")
+        if (!validId(id)) throw ApiProblem(ErrorCode.CHT_049.line())
     }
     private fun otherModel(config: ApiConfig): String =
-        OtherApis.split(config.model)?.second ?: throw ApiProblem("다른 API의 모델을 다시 골라 주세요.")
+        OtherApis.split(config.model)?.second ?: throw ApiProblem(ErrorCode.CHT_555.line())
     private fun otherBase(config: ApiConfig): String =
         config.baseUrl?.let { runCatching { OtherApis.address(it) }.getOrNull() } ?: baseUrl(Provider.COMPATIBLE)
     private fun requireModel(config: ApiConfig) { if (config.provider == Provider.COMPATIBLE) otherModel(config) else requireId(config.model) }
@@ -216,7 +229,7 @@ internal object ModelApi {
             val response = send(ApiRequest(url, requestHeaders, JSONObject()), "GET")
             if (response.code !in 200..299) throw failure(response, provider = provider)
             val catalogKey = if (provider == Provider.CHATGPT || provider == Provider.GEMINI) "models" else "data"
-            val rows = response.json.optJSONArray(catalogKey) ?: throw ApiProblem("모델 목록 형식을 확인하지 못했어요.")
+            val rows = response.json.optJSONArray(catalogKey) ?: throw ApiProblem(ErrorCode.CHT_041.line())
             for (i in 0 until rows.length()) {
                 val row = rows.optJSONObject(i) ?: continue
                 val model = parseModel(provider, row) ?: continue
@@ -236,11 +249,11 @@ internal object ModelApi {
             }
             val valid = if (provider == Provider.GEMINI) next.matches(PAGE_TOKEN) else validId(next)
             if (!valid || !cursors.add(next)) {
-                throw ApiProblem("모델 목록의 다음 페이지를 확인하지 못했어요.")
+                throw ApiProblem(ErrorCode.CHT_043.line())
             }
             cursor = next
         }
-        throw ApiProblem("모델 목록을 모두 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+        throw ApiProblem(ErrorCode.CHT_044.line())
     }
 
     fun listOther(api: OtherApi, key: String): List<ApiModel> = listOtherWith(api, key, ::exchange)
@@ -249,7 +262,7 @@ internal object ModelApi {
         val response = send(ApiRequest("${OtherApis.address(api.baseUrl)}/models", headers(Provider.COMPATIBLE, key), JSONObject()), "GET")
         if (response.code !in 200..299) throw failure(response, provider = Provider.COMPATIBLE)
         val rows = response.json.optJSONArray("data") ?: response.json.optJSONArray("models")
-            ?: throw ApiProblem("모델 목록 형식을 확인하지 못했어요. 주소가 /v1까지 들어갔는지 확인해 주세요.")
+            ?: throw ApiProblem(ErrorCode.CHT_046.line())
         val models = (0 until rows.length()).mapNotNull { i ->
             val row = rows.optJSONObject(i) ?: return@mapNotNull null
             val id = (row.optStringValue("id") ?: row.optStringValue("name"))?.takeIf { OtherApis.MODEL.matches(it) } ?: return@mapNotNull null
@@ -456,15 +469,15 @@ internal object ModelApi {
         requireModel(config)
         val metadata = metadata(config.provider, config.model)
         if (webSearch && !ModelCapabilities.supportsWebSearch(config.provider, config.model, metadata)) {
-            throw ApiProblem("이 모델의 웹 검색 지원을 확인하지 못했어요. 다른 모델을 선택하거나 웹 검색을 꺼 주세요.")
+            throw ApiProblem(ErrorCode.CHT_067.line())
         }
         val instruction = instructionOverride ?: if (webSearch) INSTRUCTION + WEB_INSTRUCTION else INSTRUCTION
         if (imageJpeg != null && metadata?.imageInput == false && config.provider != Provider.COMPATIBLE) {
-            throw ApiProblem("이 모델은 이미지 입력을 지원하지 않아요. 다른 모델을 선택해 주세요.")
+            throw ApiProblem(ErrorCode.CHT_556.line())
         }
         if (imageJpeg != null && config.provider == Provider.CHATGPT &&
             !ModelCapabilities.seesPictures(config.provider, config.model, metadata)) {
-            throw ApiProblem("이 ChatGPT 모델의 이미지 입력 지원을 확인하지 못했어요. 다른 모델을 골라 주세요.")
+            throw ApiProblem(ErrorCode.CHT_069.line())
         }
         val availableEfforts = ModelCapabilities.efforts(config.provider, config.model, metadata)
         val effort = config.effort.takeIf { it in availableEfforts }
@@ -544,7 +557,7 @@ internal object ModelApi {
             (width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1), true)
         try {
             val bytes = ByteArrayOutputStream()
-            if (!resized.compress(Bitmap.CompressFormat.JPEG, 86, bytes)) throw ApiProblem("선택 영역 이미지를 준비하지 못했어요.")
+            if (!resized.compress(Bitmap.CompressFormat.JPEG, 86, bytes)) throw ApiProblem(ErrorCode.CHT_066.line())
             return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
         } finally { if (resized !== bitmap) resized.recycle() }
     }
@@ -593,26 +606,26 @@ internal object ModelApi {
         requireModel(config)
         val metadata = metadata(config.provider, config.model)
         if (chat.webSearch && !ModelCapabilities.supportsWebSearch(config.provider, config.model, metadata)) {
-            throw ApiProblem("이 모델의 웹 검색 지원을 확인하지 못했어요. 다른 모델을 선택하거나 웹 검색을 꺼 주세요.")
+            throw ApiProblem(ErrorCode.CHT_067.line())
         }
         val pictured = chat.imageJpeg != null || chat.pictures.isNotEmpty()
         if ((pictured || chat.pdf != null || chat.files.isNotEmpty()) && metadata?.imageInput == false && config.provider != Provider.COMPATIBLE) {
-            throw ApiProblem("이 모델은 이미지와 PDF를 받지 않아요. 다른 모델을 선택해 주세요.")
+            throw ApiProblem(ErrorCode.CHT_068.line())
         }
         if (pictured && config.provider == Provider.CHATGPT &&
             !ModelCapabilities.seesPictures(config.provider, config.model, metadata)) {
-            throw ApiProblem("이 ChatGPT 모델의 이미지 입력 지원을 확인하지 못했어요. 다른 모델을 골라 주세요.")
+            throw ApiProblem(ErrorCode.CHT_069.line())
         }
         if (chat.files.isNotEmpty() && config.provider == Provider.COMPATIBLE) {
-            throw ApiProblem("이 연결은 PDF를 받지 않아요. 첨부한 PDF를 빼거나 다른 AI를 골라 주세요.")
+            throw ApiProblem(ErrorCode.CHT_070.line())
         }
         val keep = chat.keepOnServer && chat.allowServerStore && config.provider == Provider.OPENAI
         val history = chat.history
         val pdf = if (config.provider == Provider.COMPATIBLE) null else chat.pdf
-        if (pdf != null && pdf.file.length() !in 1..pdfLimit(config.provider)) throw ApiProblem("노트 PDF가 너무 커서 보낼 수 없어요.")
+        if (pdf != null && pdf.file.length() !in 1..pdfLimit(config.provider)) throw ApiProblem(ErrorCode.CHT_071.line())
         if (chat.files.any { it.file.length() < 1 } ||
             chat.files.sumOf { it.file.length() } + (pdf?.file?.length() ?: 0) > pdfLimit(config.provider)) {
-            throw ApiProblem("첨부한 PDF가 너무 커서 보낼 수 없어요. 노트 PDF와 합쳐 ${pdfLimit(config.provider) / (1024 * 1024)}MB까지 보낼 수 있어요.")
+            throw ApiProblem(ErrorCode.CHT_072.line(pdfLimit(config.provider) / (1024 * 1024)))
         }
         val fileTokens = chat.files.map { it to "penlens-attachment-" + UUID.randomUUID() }
         fun more(prefix: String) = fileTokens.map { (file, token) -> Attachment(token, file.file, prefix) }
@@ -621,6 +634,7 @@ internal object ModelApi {
         val maxTokens = ModelCapabilities.outputBudget(config.provider, availableEfforts, effort, metadata)
         val token = pdf?.let { "penlens-attachment-" + UUID.randomUUID() }
         val extra = buildList {
+            pdf?.coverage?.changed?.let(::add)
             if (chat.memos.isNotBlank()) add(chat.memos)
             chat.tutorDirections?.let { add("Directions for this question:\n" + it) }
             if (chat.webSearch) add(WEB_INSTRUCTION.trim())
@@ -841,14 +855,14 @@ internal object ModelApi {
         if (config.provider == Provider.CHATGPT) {
             requireId(config.model)
             if (listModels(Provider.CHATGPT, config.key).none { it.id == config.model }) {
-                throw ApiProblem("현재 ChatGPT 계정에서 이 모델을 사용할 수 없어요. 모델 목록을 새로 불러와 주세요.")
+                throw ApiProblem(ErrorCode.CHT_557.line())
             }
             return
         }
         if (config.provider == Provider.COMPATIBLE) {
-            val (id, _) = OtherApis.split(config.model) ?: throw ApiProblem("다른 API의 모델을 다시 골라 주세요.")
+            val (id, _) = OtherApis.split(config.model) ?: throw ApiProblem(ErrorCode.CHT_555.line())
             val api = OtherApi(id, "", otherBase(config), "custom")
-            if (listOther(api, config.key).none { it.id == config.model }) throw ApiProblem("이 연결에서 그 모델을 찾지 못했어요. 모델 목록을 새로 불러와 주세요.")
+            if (listOther(api, config.key).none { it.id == config.model }) throw ApiProblem(ErrorCode.CHT_558.line())
             return
         }
         val requestHeaders = headers(config.provider, config.key)
@@ -856,7 +870,7 @@ internal object ModelApi {
         val request = ApiRequest("${baseUrl(config.provider)}/models/${encode(config.model)}", requestHeaders, JSONObject())
         val response = exchange(request, "GET")
         if (response.code !in 200..299) throw failure(response, provider = config.provider)
-        val model = parseModel(config.provider, response.json) ?: throw ApiProblem("모델 정보를 확인하지 못했어요.")
+        val model = parseModel(config.provider, response.json) ?: throw ApiProblem(ErrorCode.CHT_559.line())
         synchronized(this) {
             if (config.provider == Provider.CLAUDE) claudeMetadata = claudeMetadata + mapOf(config.model to model, model.id to model)
             if (config.provider == Provider.GEMINI) geminiMetadata = geminiMetadata + mapOf(config.model to model, model.id to model)
@@ -920,13 +934,13 @@ internal object ModelApi {
     ): List<String> {
         val output = mutableListOf<String>()
         val citations = Citations()
-        var searchIssue: String? = null
+        var searchIssue: ErrorCode? = null
         if (provider == Provider.OPENAI || provider == Provider.CHATGPT) {
             val messages = body.optJSONArray("output") ?: JSONArray()
             for (i in 0 until messages.length()) {
                 val message = messages.optJSONObject(i) ?: continue
                 if (webSearch && message.optString("type") == "web_search_call" && message.optString("status") == "failed") {
-                    searchIssue = "일부 웹 검색을 완료하지 못했어요."
+                    searchIssue = ErrorCode.CHT_129
                 }
                 val content = message.optJSONArray("content") ?: continue
                 for (j in 0 until content.length()) {
@@ -957,7 +971,7 @@ internal object ModelApi {
             }
             val blocked = body.optJSONObject("promptFeedback")?.optStringValue("blockReason") != null ||
                 candidate?.optString("finishReason").orEmpty() in GEMINI_BLOCKED
-            if (blocked) searchIssue = "Gemini가 이 질문에는 답하지 않았어요. 질문이나 보내는 범위를 바꿔 다시 물어 주세요."
+            if (blocked) searchIssue = ErrorCode.CHT_575
         } else {
             val content = body.optJSONArray("content") ?: JSONArray()
             for (i in 0 until content.length()) {
@@ -966,7 +980,7 @@ internal object ModelApi {
                     val result = part.optJSONObject("content")
                     if (result?.optString("type") == "web_search_tool_result_error") {
                         searchIssue = if (result.optString("error_code") == "max_uses_exceeded")
-                            "웹 검색 횟수 한도에 도달했어요." else "일부 웹 검색을 완료하지 못했어요."
+                            ErrorCode.CHT_130 else ErrorCode.CHT_129
                     }
                 }
                 if (part.optString("type") == "text") {
@@ -975,22 +989,22 @@ internal object ModelApi {
                 }
             }
             if (webSearch && body.optString("stop_reason") == "pause_turn") {
-                searchIssue = "웹 검색이 중간에 멈췄어요. 질문을 좁혀 다시 시도해 주세요."
+                searchIssue = ErrorCode.CHT_131
             }
         }
         val paragraphs = output.joinToString("\n\n").trim('\n', '\r').takeIf(String::isNotBlank)?.split("\n\n").orEmpty()
         val limited = outputLimited(provider, body)
         if (requireComplete && limited) {
-            throw ApiProblem("결과가 출력 한도에서 잘렸어요. 원문 범위를 줄여 다시 시도해 주세요.")
+            throw ApiProblem(ErrorCode.CHT_560.line())
         }
         if (paragraphs.isEmpty()) {
-            throw ApiProblem(searchIssue ?: if (limited) "응답 한도에 도달했어요. 추론 강도를 낮추거나 질문을 나눠 주세요."
-                else "제공자가 표시할 응답을 반환하지 않았어요.")
+            throw ApiProblem((searchIssue ?: if (limited) ErrorCode.CHT_132
+                else ErrorCode.CHT_133).line())
         }
         return buildList {
             addAll(paragraphs)
             if (limited) add("응답이 출력 한도에서 잘렸어요.")
-            searchIssue?.let(::add)
+            searchIssue?.let { add(it.korean) }
             if (webSearch) {
                 val sections = citations.sections()
                 if (sections.isNotEmpty()) {
@@ -1012,7 +1026,7 @@ internal object ModelApi {
     private fun exchange(r: ApiRequest, method: String, onPartial: ((String) -> Unit)? = null,
                          stop: java.util.concurrent.CompletableFuture<Unit>? = null): ApiResponse {
         val target = URL(r.url)
-        if (target.protocol != "https" && !(target.protocol == "http" && OtherApis.isLocalHost(target.host))) throw ApiProblem("이 주소로는 보낼 수 없어요.")
+        if (target.protocol != "https" && !(target.protocol == "http" && OtherApis.isLocalHost(target.host))) throw ApiProblem(ErrorCode.CHT_561.line())
         val conn = target.openConnection() as HttpURLConnection
         stop?.thenRunAsync { conn.disconnect() }
         try {
@@ -1096,7 +1110,7 @@ internal object ModelApi {
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
-            if (bytes.size() + n > 2 * 1024 * 1024) throw ApiProblem("서버 응답이 너무 커요.")
+            if (bytes.size() + n > 2 * 1024 * 1024) throw ApiProblem(ErrorCode.CHT_034.line())
             bytes.write(buf, 0, n)
         }
         return bytes.toByteArray()
@@ -1104,48 +1118,48 @@ internal object ModelApi {
 
     private val GEMINI_BLOCKED = setOf("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY", "LANGUAGE")
 
-    private fun geminiFailure(r: ApiResponse): String? {
+    private fun geminiFailure(r: ApiResponse): ErrorCode? {
         val error = r.json.optJSONObject("error")
         val details = error?.optJSONArray("details")
         val reasons = (0 until (details?.length() ?: 0)).mapNotNull { details?.optJSONObject(it)?.optStringValue("reason") }
         return when {
             "API_KEY_INVALID" in reasons || r.code == 401 || (r.code == 400 && error?.optString("message").orEmpty().contains("API key", true)) ->
-                "Gemini API 키가 유효하지 않아요. 설정에서 다시 확인해 주세요."
-            r.code == 429 -> "Gemini 사용 한도에 도달했어요. 잠시 뒤 다시 묻거나 Google AI Studio에서 한도를 확인해 주세요."
-            r.code == 403 -> "이 키로는 이 Gemini 모델을 쓸 수 없어요. Google AI Studio에서 키의 프로젝트를 확인해 주세요."
+                ErrorCode.CHT_576
+            r.code == 429 -> ErrorCode.CHT_577
+            r.code == 403 -> ErrorCode.CHT_578
             r.code == 400 && error?.optString("status") == "FAILED_PRECONDITION" ->
-                "이 계정에서는 Gemini API를 쓸 수 없어요. Google AI Studio에서 결제와 사용 지역을 확인해 주세요."
+                ErrorCode.CHT_579
             else -> null
         }
     }
 
     private fun failure(r: ApiResponse, webSearch: Boolean = false, provider: Provider? = null, pdf: Boolean = false): ApiProblem {
         if (provider == Provider.CHATGPT) return ChatGptPlanSse.failure(r.json, r.code, r.requestId)
-        if (provider == Provider.GEMINI) geminiFailure(r)?.let { return ApiProblem(it, requestId = r.requestId) }
+        if (provider == Provider.GEMINI) geminiFailure(r)?.let { return ApiProblem(it.line(), requestId = r.requestId) }
         if (provider == Provider.COMPATIBLE) {
             val said = (r.json.optJSONObject("error")?.opt("message") ?: r.json.opt("detail") ?: r.json.opt("error")) as? String
             val line = said?.lineSequence()?.firstOrNull()?.trim()?.take(160)?.takeIf(String::isNotEmpty)
             val what = when (r.code) {
-                401 -> "API 키가 맞지 않아요."
-                402 -> "크레딧이나 잔액이 모자라요."
-                404 -> "주소나 모델을 찾지 못했어요. 주소가 /v1까지 들어갔는지 확인해 주세요."
-                429 -> "요청 한도에 도달했어요. 잠시 뒤 다시 물어 주세요."
-                in 500..599 -> "서버 오류예요 (${r.code})."
-                else -> "연결이 실패했어요 (HTTP ${r.code})."
+                401 -> ErrorCode.CHT_098.line()
+                402 -> ErrorCode.CHT_099.line()
+                404 -> ErrorCode.CHT_100.line()
+                429 -> ErrorCode.CHT_101.line()
+                in 500..599 -> ErrorCode.CHT_102.line(r.code)
+                else -> ErrorCode.CHT_103.line(r.code)
             }
-            return ApiProblem(if (line != null) "$what 서버: $line" else what, requestId = r.requestId)
+            return ApiProblem(what, if (line != null) " 서버: $line" else "", requestId = r.requestId)
         }
         return ApiProblem(when (r.code) {
-        400 -> if (webSearch) "웹 검색 요청이 거부됐어요. 제공자의 웹 검색 설정과 선택한 모델을 확인해 주세요."
-            else if (pdf) "요청이 거부됐어요. 노트 PDF가 이 모델에 너무 클 수 있어요. 입력칸 위 노트 PDF 칩을 끄고 다시 물어 주세요."
-            else "요청이 거부됐어요. 모델의 이미지 입력 지원과 추론 설정을 확인해 주세요."
-        401 -> "API 키가 유효하지 않아요. 설정에서 다시 확인해 주세요."
-        403 -> "이 키에 모델 사용 권한이 없어요."
-        404 -> "모델을 찾을 수 없어요. 설정에서 모델 ID를 확인해 주세요."
-        413 -> "보낼 내용이 너무 커요. 입력칸 위 노트 PDF 칩을 끄고 다시 물어 주세요."
-        429 -> "제공자 한도에 도달했어요. 요청 한도나 크레딧을 확인해 주세요."
-        in 500..599 -> "제공자 서버 오류예요 (${r.code}). 잠시 뒤 다시 시도해 주세요."
-        else -> "제공자 연결이 실패했어요 (HTTP ${r.code})."
+        400 -> if (webSearch) ErrorCode.CHT_119.line()
+            else if (pdf) ErrorCode.CHT_120.line()
+            else ErrorCode.CHT_121.line()
+        401 -> ErrorCode.CHT_122.line()
+        403 -> ErrorCode.CHT_123.line()
+        404 -> ErrorCode.CHT_124.line()
+        413 -> ErrorCode.CHT_125.line()
+        429 -> ErrorCode.CHT_126.line()
+        in 500..599 -> ErrorCode.CHT_127.line(r.code)
+        else -> ErrorCode.CHT_128.line(r.code)
         }, requestId = r.requestId)
     }
 }

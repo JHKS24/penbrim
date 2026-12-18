@@ -18,6 +18,8 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object InkCodec {
     private const val MAGIC = 0x504C4931
@@ -54,9 +56,9 @@ internal object InkCodec {
     }
 
     fun decode(file: File): List<Stroke> = DataInputStream(BufferedInputStream(file.inputStream(), 64 * 1024)).use { input ->
-        if (input.readInt() != MAGIC) throw IOException("필기 파일 형식이 아니에요.")
+        if (input.readInt() != MAGIC) throw CodedIOException(ErrorCode.EDT_533)
         val count = input.readInt()
-        if (count !in 0..MAX_STROKES) throw IOException("필기 획 수가 올바르지 않아요.")
+        if (count !in 0..MAX_STROKES) throw CodedIOException(ErrorCode.EDT_534)
         var total = 0
         val strokes = List(count) {
             val tool = runCatching { Tool.valueOf(input.readUTF()) }.getOrDefault(Tool.PEN)
@@ -65,11 +67,11 @@ internal object InkCodec {
             val width = input.readFloat()
             val n = input.readInt()
             total += n
-            if (n !in 0..MAX_POINTS || total > MAX_POINTS || !width.isFinite()) throw IOException("필기 좌표가 너무 많아요.")
+            if (n !in 0..MAX_POINTS || total > MAX_POINTS || !width.isFinite()) throw CodedIOException(ErrorCode.BAK_020)
             val points = ArrayList<Point>(n)
             repeat(n) {
                 val x = input.readFloat(); val y = input.readFloat(); val p = input.readFloat()
-                if (!x.isFinite() || !y.isFinite() || !p.isFinite()) throw IOException("필기 좌표가 올바르지 않아요.")
+                if (!x.isFinite() || !y.isFinite() || !p.isFinite()) throw CodedIOException(ErrorCode.CHT_527)
                 points.add(Point(x, y, p))
             }
             Stroke(tool, color, width, points, brush)
@@ -194,7 +196,7 @@ internal class InkStore(private val root: File, private val legacy: android.cont
     private fun writeNow(id: String, slot: Int, strokes: List<Stroke>) {
         val target = file(id, slot)
         val parent = target.parentFile!!
-        if (!parent.isDirectory && !parent.mkdirs()) throw IOException("필기 폴더를 만들지 못했어요.")
+        if (!parent.isDirectory && !parent.mkdirs()) throw CodedIOException(ErrorCode.EDT_535)
         val temp = File(parent, "$slot.pli.tmp")
         try {
             FileOutputStream(temp).use { out ->
@@ -218,8 +220,8 @@ internal class InkStore(private val root: File, private val legacy: android.cont
         }
         val done = java.util.concurrent.CountDownLatch(1)
         writer.execute { done.countDown() }
-        if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) throw IOException("필기를 저장하는 데 시간이 오래 걸려요.")
-        if (synchronized(lock) { failed.any { it in pending && (id == null || it.startsWith("$id/")) } }) throw IOException("필기를 저장하지 못했어요.", lastError)
+        if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) throw CodedIOException(ErrorCode.EDT_536)
+        if (synchronized(lock) { failed.any { it in pending && (id == null || it.startsWith("$id/")) } }) throw CodedIOException(ErrorCode.EDT_537, cause = lastError)
     }
 
     fun hasPending(): Boolean = synchronized(lock) { pending.isNotEmpty() || scheduled.isNotEmpty() }
@@ -252,7 +254,7 @@ internal class InkStore(private val root: File, private val legacy: android.cont
         }
         val done = java.util.concurrent.CountDownLatch(1)
         writer.execute { done.countDown() }
-        if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) throw IOException("필기를 저장하는 데 시간이 오래 걸려요.")
+        if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) throw CodedIOException(ErrorCode.EDT_536)
     }
 
     fun deleteNote(id: String) {

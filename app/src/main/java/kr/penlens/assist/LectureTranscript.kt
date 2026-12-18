@@ -14,6 +14,11 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.checkCoded
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorText
+import kr.penlens.error.line
 
 internal data class Piece(val startMillis: Long, val endMillis: Long, val text: String)
 
@@ -69,7 +74,7 @@ internal object TranscriptFile {
         check(it.startMillis == ref.start && it.endMillis == ref.end)
     }
     private fun shard(file: File, piece: Piece, tail: Boolean, publish: (File, ByteArray) -> Unit = ::atomic): Ref {
-        check(valid(piece)) { "전사 구간의 글이 너무 길거나 시각이 올바르지 않아요." }
+        checkCoded(valid(piece), ErrorCode.TRN_505)
         val bytes = encoded(piece); check(bytes.size <= SHARD_BYTES)
         val folder = shards(file); check(folder.isDirectory || folder.mkdirs())
         val ref = Ref(piece.startMillis, piece.endMillis, java.util.UUID.randomUUID().toString() + ".json", tail)
@@ -89,7 +94,7 @@ internal object TranscriptFile {
     }
     @Synchronized fun append(file: File, previous: List<Ref>, piece: Piece, tail: Boolean = false): List<Ref> {
         val current = if (file.exists()) metadata(file, false) else {
-            check(previous.isEmpty()) { "저장한 전사 목록을 찾지 못했어요." }; emptyList()
+            checkCoded(previous.isEmpty(), ErrorCode.TRN_506); emptyList()
         }
         current.filter { it !in previous }.forEach { load(file, it) }
         val ref = shard(file, piece, tail)
@@ -253,7 +258,7 @@ internal class LiveTranscript(
             queue.none { it.chunk == k }) queue.addLast(job(k))
         for (job in (queue + delayed.values).toList()) if (materialize(job) == null) {
             queue.remove(job); delayed.remove(job.chunk)
-            finishJob(job, Result.failure(IOException(CUT_FAILED)))
+            finishJob(job, Result.failure(CodedIOException(CUT_FAILED)))
         }
         waiters.toList().forEach { if (it.outstanding.isEmpty()) settle(it) }
         pump()
@@ -322,7 +327,7 @@ internal class LiveTranscript(
                 continue
             }
             val file = materialize(job)
-            if (file == null) { finishJob(job, Result.failure(IOException(CUT_FAILED))); continue }
+            if (file == null) { finishJob(job, Result.failure(CodedIOException(CUT_FAILED))); continue }
             running[job.chunk] = job
             network.execute {
                 val result = runCatching { send(file) }
@@ -429,7 +434,7 @@ internal class LiveTranscript(
         val heard = pieces.isNotEmpty() || tail != null
         val result = if (heard || w.failed.isEmpty()) Result.success(Snapshot(pieces, tail, end, w.failed.toList(),
                 (storageProblem ?: lastError).takeIf { w.failed.isNotEmpty() || undurable.isNotEmpty() }))
-            else Result.failure(AudioTranscription.Failure(lastError ?: "녹음을 글로 바꾸지 못했어요."))
+            else Result.failure(AudioTranscription.Failure(lastError?.let(ErrorText::line) ?: ErrorCode.TRN_609.line()))
         runCatching { w.ready(result) }
     }
 
@@ -442,7 +447,7 @@ internal class LiveTranscript(
         private const val RETRY_MILLIS = 20_000L
         private const val TAIL = -1
         private val REFUSED = setOf(401, 403)
-        private const val CUT_FAILED = "녹음 구간을 준비하지 못했어요."
+        private val CUT_FAILED = ErrorCode.TRN_567
     }
 }
 

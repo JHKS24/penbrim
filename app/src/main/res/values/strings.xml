@@ -18,4 +18,5 @@
     <string name="sync_allow_mobile">모바일 데이터로 동기화 허용</string>
     <string name="sync_wait_wifi">Wi-Fi 대기 중</string>
     <string name="sync_wait_wifi_hint">Wi-Fi 대기 중이에요. 지금 동기화하려면 백업 설정에서 ‘모바일 데이터로 동기화 허용’을 켜세요.</string>
+    <string name="ui_server_said">서버</string>
 </resources>

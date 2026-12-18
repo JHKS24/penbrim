@@ -209,7 +209,7 @@ internal class NoteChatPanel(
             if (token != suggestToken || disposed) return@suggest
             suggesting = false
             result.onSuccess { suggested = it; suggestFailure = if (it.isEmpty()) context.getString(R.string.label_no_reply_received) else null }
-                .onFailure { suggestFailure = it.message.orEmpty(); suggestKey = null }
+                .onFailure { suggestFailure = it.shown(context).orEmpty(); suggestKey = null }
             paintSuggest?.invoke()
         }
         if (!sent) { suggesting = false; suggestKey = null; paintSuggest?.invoke() }
@@ -634,7 +634,7 @@ internal class NoteChatPanel(
                 toast(context.getString(R.string.ai_compact_working))
                 tools.compact(chosen, owner) { result ->
                     compacting = false
-                    result.onFailure { toast(it.message ?: context.getString(R.string.label_no_reply_received)) }
+                    result.onFailure { toast(it.shown(context) ?: context.getString(R.string.label_no_reply_received)) }
                     if (!disposed) refresh()
                 }
             }
@@ -678,7 +678,7 @@ internal class NoteChatPanel(
         if (busy || asking) { toast(context.getString(R.string.ui_waiting_for_the_previous_reply)); return }
         if (activeSpace().current.turns.isEmpty()) { focusInput(); return }
         runCatching { newConversation() }.onSuccess { showSession(); focusInput() }
-            .onFailure { toast(it.message ?: context.getString(R.string.chat2_new_chat_failed)) }
+            .onFailure { toast(it.shown(context) ?: context.getString(R.string.chat2_new_chat_failed)) }
     }
 
     private fun effortName(): String? {
@@ -815,7 +815,7 @@ internal class NoteChatPanel(
         fun card() = stack().apply { background = shape(Palette.paper, 14, Palette.border); clipToOutline = true }
         fun divider(parent: LinearLayout) = add(parent, View(context).apply { setBackgroundColor(Palette.border) }, FILL, 1)
         fun change(work: () -> Unit, after: () -> Unit) =
-            runCatching(work).onSuccess { after() }.onFailure { toast(it.message ?: context.getString(R.string.ui_could_not_save)) }
+            runCatching(work).onSuccess { after() }.onFailure { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_save)) }
         if (!memos) {
             val list = card()
             space.conversations.forEachIndexed { i, c ->
@@ -1286,7 +1286,7 @@ internal class NoteChatPanel(
                     if (turn.files.isNotEmpty()) turnFiles(turn.files)
                     if (turn.id == target) anchor = question
                 }
-                val state = listOf(ConversationUi.status(context, turn), turn.error.orEmpty()).filter(String::isNotBlank).joinToString(" · ")
+                val state = listOf(ConversationUi.status(context, turn), turn.error?.let { ErrorShown.stored(context, it) }.orEmpty()).filter(String::isNotBlank).joinToString(" · ")
                 if (state.isNotEmpty()) add(history, text(state, 13, Palette.muted), FILL, WRAP, bottom = 8)
                 if (turn.answer.isEmpty()) return@forEachIndexed
                 if (turn.status == "pending") {
@@ -1802,7 +1802,7 @@ internal class NoteChatPanel(
         prepare({ text -> if (!disposed && owner.sending === waiting) { owner.status = text; if (session === owner) paintMessages?.invoke() } }) { result ->
             if (disposed || owner.sending !== waiting) return@prepare
             owner.sending = null; owner.status = null
-            result.onFailure { owner.failure = it.message ?: context.getString(R.string.label_could_not_transcribe_the_lecture_recording) }
+            result.onFailure { owner.failure = it.shown(context) ?: context.getString(R.string.label_could_not_transcribe_the_lecture_recording) }
             refresh()
             result.onSuccess { ready ->
                 val withText = shareNote && describe != null && ready.pages.isNotBlank()
@@ -1929,7 +1929,7 @@ internal class NoteChatPanel(
             inFlight.remove("$ownerKey/$id")
             owner.sending = null
             if (result.isFailure && !owner.deleted) {
-                owner.failure = result.exceptionOrNull()?.message ?: context.getString(R.string.label_no_reply_received)
+                owner.failure = result.exceptionOrNull()?.shown(context) ?: context.getString(R.string.label_no_reply_received)
                 if (owner.draft.isBlank() && (typed || request.lecture == null)) putBack(owner, old, id, ownerKey)
                 saveDraft(id, owner.draft, ownerKey)
             } else { owner.replyTo = null; owner.attached.removeAll(request.attachments) }

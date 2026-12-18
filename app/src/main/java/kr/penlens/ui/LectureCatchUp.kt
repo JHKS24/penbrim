@@ -163,7 +163,7 @@ internal class LectureCatchUp(
             if (snapshot == null) {
                 placing = false
                 if (result.exceptionOrNull() !is kr.penlens.storage.DocumentTextSnapshots.Obsolete)
-                    tell(result.exceptionOrNull()?.message ?: activity.getString(R.string.lecture_page_text_error))
+                    tell(result.exceptionOrNull()?.shown(activity) ?: activity.getString(R.string.lecture_page_text_error))
                 placeAgain?.let { placeAgain = null; if (!kr.penlens.storage.DocumentTextRevisions.current(book.id).pending) locate(it) }
                 return@load
             }
@@ -241,7 +241,7 @@ internal class LectureCatchUp(
             }) { result ->
                 main.post {
                     if (transcript === live || transcript == null) preparing = false
-                    result.getOrNull()?.takeIf { it.gaps.isNotEmpty() }?.let { tell(activity.getString(R.string.lecture_gaps) + (it.problem?.let { p -> " $p" } ?: "")) }
+                    result.getOrNull()?.takeIf { it.gaps.isNotEmpty() }?.let { tell(activity.getString(R.string.lecture_gaps) + (it.problem?.let { p -> " " + ErrorShown.stored(activity, p) } ?: "")) }
                     heard = result; both()
                 }
             }

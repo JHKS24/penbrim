@@ -10,6 +10,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class NotePaper(private val documents: File) {
     constructor(context: Context) : this(File(context.applicationContext.filesDir,"documents"))
@@ -97,7 +99,7 @@ internal class NotePaper(private val documents: File) {
         if(Files.isSymbolicLink(dir.toPath()) || Files.isSymbolicLink(documents.toPath())) throw bad()
         return dir
     }
-    private fun bad() = IOException("노트 용지 설정을 읽거나 저장하지 못했어요.")
+    private fun bad() = CodedIOException(ErrorCode.EDT_543)
     companion object {
         const val NAME = "penlens-note-paper-v1.txt"
         const val SIZE_NAME = "penlens-note-size-v1.txt"

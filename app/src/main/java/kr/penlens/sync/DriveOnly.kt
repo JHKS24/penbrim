@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 class DriveOnlyNotes(context: Context) {
     data class Record(val id: String, val hash: String, val scope: String, val pages: Int, val at: Long, val snapshot: Int = 1,
@@ -90,7 +92,7 @@ class DriveOnlyNotes(context: Context) {
 
     internal fun write(record: Record, cover: ByteArray?) {
         require(ID.matches(record.id) && HASH.matches(record.hash) && HASH.matches(record.scope))
-        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("기록 폴더를 만들지 못했어요.")
+        if (!dir.isDirectory && !dir.mkdirs()) throw CodedIOException(ErrorCode.BAK_554)
         if (cover != null) place(dir.resolve("${record.id}.png"), cover) else dir.resolve("${record.id}.png").delete()
         val json = JSONObject().put("version", record.snapshot).put("id", record.id).put("sha256", record.hash)
             .put("scope", record.scope).put("pages", record.pages).put("at", record.at)
@@ -102,7 +104,7 @@ class DriveOnlyNotes(context: Context) {
     internal fun clear(id: String) {
         if (!ID.matches(id)) return
         val record = dir.resolve("$id.json")
-        if (record.exists() && !record.delete()) throw IOException("기록을 지우지 못했어요.")
+        if (record.exists() && !record.delete()) throw CodedIOException(ErrorCode.BAK_555)
         dir.resolve("$id.png").delete()
     }
 

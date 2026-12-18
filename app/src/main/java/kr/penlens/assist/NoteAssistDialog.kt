@@ -23,9 +23,30 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import kr.penlens.domain.Provider
+import kr.penlens.R
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
+import kr.penlens.ui.ErrorShown
+import kr.penlens.ui.shown
 
 internal object NoteAssistDialog {
     private val languages = listOf("한국어", "영어", "일본어", "중국어", "직접 입력")
+    private val languageNames = listOf(R.string.assist_lang_korean, R.string.assist_lang_english, R.string.assist_lang_japanese,
+        R.string.assist_lang_chinese, R.string.assist_lang_other)
+
+    private fun scopeName(scope: AssistScope) = when (scope) {
+        AssistScope.AREA -> R.string.assist_scope_area
+        AssistScope.PAGE -> R.string.assist_scope_page
+        AssistScope.NOTE -> R.string.assist_scope_note
+        AssistScope.TEXT -> R.string.assist_scope_text
+    }
+
+    private fun actionName(action: AssistAction) = when (action) {
+        AssistAction.TRANSLATE -> R.string.assist_do_translate
+        AssistAction.SUMMARIZE -> R.string.assist_do_summarize
+        AssistAction.PROOFREAD -> R.string.assist_do_proofread
+        AssistAction.FORMAT -> R.string.assist_do_format
+    }
 
     fun show(
         context: Context,
@@ -39,9 +60,9 @@ internal object NoteAssistDialog {
         val sources = scopes.distinct().ifEmpty { listOf(AssistScope.TEXT) }
         val services = providers.distinct()
         if (services.isEmpty()) {
-            PenDialog.Builder(context).setTitle("노트 도우미")
-                .setMessage("설정에서 OpenAI, ChatGPT 또는 Claude를 연결해야 사용할 수 있어요.")
-                .setPositiveButton("닫기", null).show()
+            PenDialog.Builder(context).setTitle(context.getString(R.string.ai_menu_assist))
+                .setMessage(context.getString(R.string.assist_needs_provider))
+                .setPositiveButton(context.getString(R.string.c_close), null).show()
             return
         }
         val main = Handler(Looper.getMainLooper())
@@ -69,28 +90,28 @@ internal object NoteAssistDialog {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = change()
             }
         }
-        caption("범위")
-        val scope = options("원문 범위", sources.map(AssistScope::label))
+        caption(context.getString(R.string.assist_scope))
+        val scope = options(context.getString(R.string.assist_scope_d), sources.map { context.getString(scopeName(it)) })
         scope.setSelection(sources.indexOf(initialScope).coerceAtLeast(0))
-        caption("작업")
-        val action = options("노트 작업", AssistAction.entries.map(AssistAction::label))
-        val languageCaption = caption("번역 대상 언어")
-        val language = options("번역 대상 언어", languages)
+        caption(context.getString(R.string.assist_action))
+        val action = options(context.getString(R.string.assist_action_d), AssistAction.entries.map { context.getString(actionName(it)) })
+        val languageCaption = caption(context.getString(R.string.assist_language))
+        val language = options(context.getString(R.string.assist_language), languageNames.map(context::getString))
         language.setSelection(1)
         val other = EditText(context).apply {
-            hint = "언어 이름"
-            contentDescription = "번역 대상 언어 직접 입력"
+            hint = context.getString(R.string.assist_language_hint)
+            contentDescription = context.getString(R.string.assist_language_d)
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
             visibility = View.GONE
         }.also { form.addView(it, LinearLayout.LayoutParams(-1, -2)) }
-        caption("전송할 제공자")
-        val provider = options("AI 제공자", services.map(Provider::label))
+        caption(context.getString(R.string.assist_provider))
+        val provider = options(context.getString(R.string.assist_provider_d), services.map(Provider::label))
         val disclosure = caption("", false)
-        val previewLabel = caption("원문 미리보기(전송 전에 고칠 수 있어요)")
+        val previewLabel = caption(context.getString(R.string.assist_preview))
         val preview = EditText(context).apply {
-            hint = "작업할 텍스트"
-            contentDescription = "전송할 원문 미리보기"
+            hint = context.getString(R.string.assist_preview_hint)
+            contentDescription = context.getString(R.string.assist_preview_d)
             textSize = 15f
             minLines = 3
             maxLines = 7
@@ -103,8 +124,8 @@ internal object NoteAssistDialog {
         }
         val status = caption("", false).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val scroll = ScrollView(context).apply { isFillViewport = true; addView(form) }
-        val dialog = PenDialog.Builder(context).setTitle("노트 도우미").setWidth(PenDialog.ROOMY).setView(scroll)
-            .setNegativeButton("닫기", null).setPositiveButton("원문 전송 및 실행", null).create()
+        val dialog = PenDialog.Builder(context).setTitle(context.getString(R.string.ai_menu_assist)).setWidth(PenDialog.ROOMY).setView(scroll)
+            .setNegativeButton(context.getString(R.string.c_close), null).setPositiveButton(context.getString(R.string.assist_run), null).create()
 
         var currentScope: AssistScope? = null
         var scopeSerial = 0
@@ -117,7 +138,7 @@ internal object NoteAssistDialog {
             language.visibility = if (showLanguage) View.VISIBLE else View.GONE
             other.visibility = if (showLanguage && language.selectedItemPosition == languages.lastIndex) View.VISIBLE else View.GONE
             val chosen = services.getOrNull(provider.selectedItemPosition) ?: services.first()
-            disclosure.text = "실행하면 아래 원문을 ${chosen.label}에 전송해요. 이미지는 보내지 않고 원본도 바꾸지 않아요."
+            disclosure.text = context.getString(R.string.assist_disclosure, chosen.label)
             previewLabel.visibility = View.VISIBLE
             progress.visibility = if (loading || sending) View.VISIBLE else View.GONE
             preview.isEnabled = !loading && !sending
@@ -131,7 +152,7 @@ internal object NoteAssistDialog {
             val requestSerial = ++scopeSerial
             preview.setText("")
             loading = chosen != AssistScope.TEXT
-            status.text = if (loading) "원문을 준비하는 중이에요…" else ""
+            status.text = if (loading) context.getString(R.string.assist_loading) else ""
             updateControls()
             if (chosen == AssistScope.TEXT) return
             val callback: (Result<String>) -> Unit = { result ->
@@ -141,11 +162,11 @@ internal object NoteAssistDialog {
                         result.fold(
                             onSuccess = { value ->
                                 preview.setText(value)
-                                status.text = if (value.isBlank()) "인식한 텍스트가 없어요. 직접 입력할 수 있어요."
+                                status.text = if (value.isBlank()) context.getString(R.string.assist_nothing_read)
                                 else if (value.length > NoteAssist.MAX_SOURCE_CHARS)
-                                    "현재 ${value.length}자예요. 실행하려면 8,000자 이하로 줄여 주세요." else ""
+                                    context.getString(R.string.assist_too_long, value.length) else ""
                             },
-                            onFailure = { error -> status.text = error.message ?: "원문을 준비하지 못했어요." }
+                            onFailure = { error -> status.text = error.shown(context) ?: ErrorShown.line(context, ErrorCode.CHT_582.line()) }
                         )
                         updateControls()
                     }
@@ -172,9 +193,9 @@ internal object NoteAssistDialog {
                 else languages.getOrElse(language.selectedItemPosition) { "영어" }
             val request = AssistRequest(selected, preview.text.toString(), target)
             try { NoteAssist.validate(request) }
-            catch (error: Exception) { status.text = error.message; return@setOnClickListener }
+            catch (error: Exception) { status.text = error.shown(context); return@setOnClickListener }
             sending = true
-            status.text = "${currentProvider.label}에서 처리 중이에요…"
+            status.text = context.getString(R.string.assist_working, currentProvider.label)
             updateControls()
             val callback: (Result<String>) -> Unit = { result ->
                 main.post {
@@ -182,12 +203,12 @@ internal object NoteAssistDialog {
                         sending = false
                         result.fold(
                             onSuccess = { text ->
-                                status.text = "결과를 준비했어요."
+                                status.text = context.getString(R.string.assist_ready)
                                 updateControls()
-                                showResult(context, selected.label, text, onInsert)
+                                showResult(context, context.getString(actionName(selected)), text, onInsert)
                             },
                             onFailure = { error ->
-                                status.text = error.message ?: "요청을 완료하지 못했어요."
+                                status.text = error.shown(context) ?: ErrorShown.line(context, ErrorCode.CHT_583.line())
                                 updateControls()
                             })
                     }
@@ -208,16 +229,16 @@ internal object NoteAssistDialog {
             setPadding(pad, pad / 2, pad, pad)
         }
         val scroll = ScrollView(context).apply { addView(text) }
-        PenDialog.Builder(context).setTitle("${actionLabel} 결과").setWidth(PenDialog.ROOMY).setView(scroll)
-            .setNegativeButton("닫기", null)
-            .setPositiveButton("복사") { _, _ ->
+        PenDialog.Builder(context).setTitle(context.getString(R.string.assist_result_title, actionLabel)).setWidth(PenDialog.ROOMY).setView(scroll)
+            .setNegativeButton(context.getString(R.string.c_close), null)
+            .setPositiveButton(context.getString(R.string.assist_copy)) { _, _ ->
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 if (clipboard != null) {
-                    val clip = ClipData.newPlainText("노트 도우미 결과", result)
+                    val clip = ClipData.newPlainText(context.getString(R.string.assist_clip_label), result)
                     clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                     clipboard.setPrimaryClip(clip)
-                    Toast.makeText(context, "결과를 복사했어요.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, context.getString(R.string.assist_copied), Toast.LENGTH_SHORT).show()
                 }
-            }.apply { if (onInsert != null) setNeutralButton("페이지에 넣기") { _, _ -> onInsert(result) } }.show()
+            }.apply { if (onInsert != null) setNeutralButton(context.getString(R.string.assist_insert)) { _, _ -> onInsert(result) } }.show()
     }
 }

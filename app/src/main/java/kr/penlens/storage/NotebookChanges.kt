@@ -5,6 +5,8 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object NotebookChanges {
     val lock get() = DocumentTextRevisions.lock
@@ -43,7 +45,7 @@ internal object NotebookChanges {
             revisions[key(root, "path/$id/$path")] = revision
             edit?.putString("path/$id/$path", revision)
         }
-        if (edit?.commit() == false) throw java.io.IOException("변경 기록을 저장하지 못했어요.")
+        if (edit?.commit() == false) throw CodedIOException(ErrorCode.EDT_544)
     }
     fun willPublish(file: File) {
         val parent = file.parentFile ?: return

@@ -11,6 +11,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kr.penlens.error.ErrorLog
 
 internal object ExitReport {
     private const val PREFS = "penlens-exit"
@@ -29,7 +30,7 @@ internal object ExitReport {
         val file = File(context.applicationContext.filesDir, CRASH_FILE)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            runCatching { file.writeText("${System.currentTimeMillis()}\n${thread.name}\n${error.stackTraceToString().take(16_000)}") }
+            ErrorLog.attempt("ExitReport.write") { file.writeText("${System.currentTimeMillis()}\n${thread.name}\n${error.stackTraceToString().take(16_000)}") }
             previous?.uncaughtException(thread, error)
         }
     }
@@ -114,7 +115,7 @@ internal object ExitReport {
             exit.traceInputStream?.let(RecordingDiagnostics::trace)
         }.getOrNull()
         if (!trace.isNullOrBlank()) lines += listOf("", trace.take(MAX_TRACE))
-        runCatching { crash.delete() }
+        ErrorLog.attempt("ExitReport.delete") { crash.delete() }
         return lines.joinToString("\n")
     }
 }

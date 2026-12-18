@@ -5,6 +5,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object UpdateDownload {
     const val MAX_APK = 128L * 1024 * 1024
@@ -16,7 +18,7 @@ internal object UpdateDownload {
         file.outputStream().buffered().use { output ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
-                if (Thread.currentThread().isInterrupted) throw IOException("업데이트가 중단됐어요.")
+                if (Thread.currentThread().isInterrupted) throw CodedIOException(ErrorCode.UPD_511)
                 val count = input.read(buffer)
                 if (count < 0) break
                 total += count
@@ -37,5 +39,5 @@ internal object UpdateDownload {
         throw error
     }
 
-    private fun invalid() = IOException("업데이트 파일의 크기나 SHA-256이 맞지 않아요.")
+    private fun invalid() = CodedIOException(ErrorCode.UPD_018)
 }

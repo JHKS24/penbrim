@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.zip.Inflater
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class PdfIncremental(private val bytes: ByteArray) {
 
@@ -101,31 +103,31 @@ internal class PdfIncremental(private val bytes: ByteArray) {
     init {
         val tail = String(bytes, (bytes.size - 2048).coerceAtLeast(0), bytes.size.coerceAtMost(2048), Charsets.ISO_8859_1)
         val at = tail.lastIndexOf("startxref")
-        if (at < 0) throw IOException("PDF 끝 정보를 찾지 못했어요.")
+        if (at < 0) throw CodedIOException(ErrorCode.EDT_510)
         val p = Parser(bytes, (bytes.size - tail.length + at + 9))
-        lastXref = (p.next() as? Num)?.v?.toLong() ?: throw IOException("PDF 끝 정보가 올바르지 않아요.")
+        lastXref = (p.next() as? Num)?.v?.toLong() ?: throw CodedIOException(ErrorCode.EDT_511)
         var first: Dict? = null
         var stream = false
         var offset: Long? = lastXref
         val seen = HashSet<Long>()
         while (offset != null && seen.add(offset)) {
-            if (offset !in 0 until bytes.size) throw IOException("PDF 상호 참조 위치가 올바르지 않아요.")
+            if (offset !in 0 until bytes.size) throw CodedIOException(ErrorCode.EDT_512)
             val section = readSection(offset.toInt())
             if (first == null) { first = section.first; stream = section.second }
             offset = (section.first["Prev"] as? Num)?.v?.toLong()
         }
-        trailer = first ?: throw IOException("PDF 상호 참조를 읽지 못했어요.")
+        trailer = first ?: throw CodedIOException(ErrorCode.EDT_513)
         lastWasStream = stream
         if (trailer["Encrypt"] != null) throw Encrypted()
-        val root = resolve(trailer["Root"]) as? Dict ?: throw IOException("PDF 문서 루트를 찾지 못했어요.")
-        pageTree = root["Pages"] as? Ref ?: throw IOException("PDF 쪽 목록을 찾지 못했어요.")
+        val root = resolve(trailer["Root"]) as? Dict ?: throw CodedIOException(ErrorCode.EDT_514)
+        pageTree = root["Pages"] as? Ref ?: throw CodedIOException(ErrorCode.EDT_515)
         val list = ArrayList<Pair<Ref, Geometry>>()
         walk(pageTree, null, null, 0, null, HashSet(), list)
-        if (list.isEmpty()) throw IOException("PDF 쪽을 찾지 못했어요.")
+        if (list.isEmpty()) throw CodedIOException(ErrorCode.EDT_516)
         pages = list
     }
 
-    class Encrypted : IOException("암호가 걸린 PDF예요.")
+    class Encrypted : CodedIOException(ErrorCode.EDT_011)
 
     private fun readSection(at: Int): Pair<Dict, Boolean> {
         val p = Parser(bytes, at)
@@ -135,23 +137,23 @@ internal class PdfIncremental(private val bytes: ByteArray) {
             while (true) {
                 p.skipSpace()
                 if (p.peekKeyword("trailer")) { p.pos += 7; break }
-                val start = (p.next() as? Num)?.v?.toInt() ?: throw IOException("PDF 상호 참조표가 올바르지 않아요.")
-                val count = (p.next() as? Num)?.v?.toInt() ?: throw IOException("PDF 상호 참조표가 올바르지 않아요.")
+                val start = (p.next() as? Num)?.v?.toInt() ?: throw CodedIOException(ErrorCode.EDT_517)
+                val count = (p.next() as? Num)?.v?.toInt() ?: throw CodedIOException(ErrorCode.EDT_517)
                 for (i in 0 until count) {
-                    val off = (p.next() as? Num)?.v?.toLong() ?: throw IOException("PDF 상호 참조표가 올바르지 않아요.")
+                    val off = (p.next() as? Num)?.v?.toLong() ?: throw CodedIOException(ErrorCode.EDT_517)
                     val gen = (p.next() as? Num)?.v?.toInt() ?: 0
                     val kind = p.word()
                     val num = start + i
                     if (num !in xref) xref[num] = if (kind == "n") Entry(1, off, gen) else Entry(0, 0, gen)
                 }
             }
-            val dict = p.next() as? Dict ?: throw IOException("PDF 트레일러가 올바르지 않아요.")
+            val dict = p.next() as? Dict ?: throw CodedIOException(ErrorCode.EDT_518)
             (dict["XRefStm"] as? Num)?.v?.toInt()?.let { side -> runCatching { readSection(side) } }
             return dict to false
         }
-        val obj = p.indirect() ?: throw IOException("PDF 상호 참조 스트림이 올바르지 않아요.")
-        val s = obj.second as? Stream ?: throw IOException("PDF 상호 참조 스트림이 올바르지 않아요.")
-        val w = (s.dict["W"] as? Arr)?.items?.map { (it as Num).v.toInt() } ?: throw IOException("PDF 상호 참조 스트림이 올바르지 않아요.")
+        val obj = p.indirect() ?: throw CodedIOException(ErrorCode.EDT_519)
+        val s = obj.second as? Stream ?: throw CodedIOException(ErrorCode.EDT_519)
+        val w = (s.dict["W"] as? Arr)?.items?.map { (it as Num).v.toInt() } ?: throw CodedIOException(ErrorCode.EDT_519)
         val size = (s.dict["Size"] as? Num)?.v?.toInt() ?: 0
         val index = (s.dict["Index"] as? Arr)?.items?.map { (it as Num).v.toInt() } ?: listOf(0, size)
         val data = decode(s)
@@ -213,7 +215,7 @@ internal class PdfIncremental(private val bytes: ByteArray) {
         }
         var data = s.raw
         for (f in filters) {
-            if (f != "FlateDecode") throw IOException("지원하지 않는 PDF 압축($f)이에요.")
+            if (f != "FlateDecode") throw CodedIOException(ErrorCode.EDT_520, f)
             val inf = Inflater()
             inf.setInput(data)
             val out = ByteArrayOutputStream(data.size * 3)
@@ -435,7 +437,7 @@ internal class PdfIncremental(private val bytes: ByteArray) {
                 is Arr -> { w("["); o.items.forEachIndexed { i, x -> if (i > 0) w(" "); put(x) }; w("]") }
                 is Dict -> { w("<<"); o.map.forEach { (k, v) -> put(Name(k)); w(" "); put(v); w(" ") }; w(">>") }
                 is Ref -> w("${o.num} ${o.gen} R")
-                is Stream -> throw IOException("스트림은 직접 값이 될 수 없어요.")
+                is Stream -> throw CodedIOException(ErrorCode.EDT_521)
             }
         }
         put(o)
@@ -517,12 +519,12 @@ internal class PdfIncremental(private val bytes: ByteArray) {
                 }
                 i++
             }
-            throw IOException("PDF 스트림 끝을 찾지 못했어요.")
+            throw CodedIOException(ErrorCode.EDT_522)
         }
 
         fun next(): Obj {
             skipSpace()
-            if (pos >= b.size) throw IOException("PDF가 중간에 끝났어요.")
+            if (pos >= b.size) throw CodedIOException(ErrorCode.EDT_523)
             val c = b[pos].toInt() and 0xFF
             when {
                 c == '/'.code -> {
@@ -542,7 +544,7 @@ internal class PdfIncremental(private val bytes: ByteArray) {
                     val items = ArrayList<Obj>()
                     while (true) {
                         skipSpace()
-                        if (pos >= b.size) throw IOException("PDF 배열이 닫히지 않았어요.")
+                        if (pos >= b.size) throw CodedIOException(ErrorCode.EDT_524)
                         if (b[pos].toInt() == ']'.code) { pos++; break }
                         items += next()
                         fold(items)
@@ -555,7 +557,7 @@ internal class PdfIncremental(private val bytes: ByteArray) {
                     while (true) {
                         skipSpace()
                         if (pos + 1 < b.size && b[pos].toInt() == '>'.code && b[pos + 1].toInt() == '>'.code) { pos += 2; break }
-                        val key = next() as? Name ?: throw IOException("PDF 사전 키가 올바르지 않아요.")
+                        val key = next() as? Name ?: throw CodedIOException(ErrorCode.EDT_525)
                         val first = next()
                         val value = if (first is Num && first.int) {
                             val save = pos

@@ -3,6 +3,8 @@ package kr.penlens.assist
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class AdtsIndex(val file: File) {
     var sampleRate = 0
@@ -142,7 +144,7 @@ internal class AdtsIndex(val file: File) {
 
         fun frame(payload: ByteArray, rateIndex: Int, channels: Int = 1, profile: Int = 1): ByteArray {
             val length = payload.size + 7
-            if (length > MAX_FRAME) throw IOException("frame too large")
+            if (length > MAX_FRAME) throw CodedIOException(ErrorCode.TRN_578)
             val header = byteArrayOf(0xFF.toByte(), 0xF1.toByte(),
                 ((profile shl 6) or (rateIndex shl 2) or (channels shr 2)).toByte(),
                 (((channels and 3) shl 6) or (length shr 11)).toByte(),

@@ -8,6 +8,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
 
 internal class DeltaSync(private val context: Context, private val storage: LocalNotebooks,
                          val folder: RemoteFolder, val scope: String) {
@@ -37,7 +40,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
     fun active(refresh: Boolean = true): Boolean {
         objects = folder.objects(refresh) ?: run {
             if (folder.get(DeltaFormat.FORMAT, DeltaFormat.MAX_CONTROL).code == 200)
-                throw java.io.IOException("이 서버에서 증분 백업의 파일 목록을 읽을 수 없어요. 기존 노트를 유지했어요.")
+                throw CodedIOException(ErrorCode.BAK_548)
             return false
         }
         refreshedAt = System.currentTimeMillis()
@@ -69,7 +72,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
             val cached = cache.resolve(key)
             val bytes = if (cached.isFile) cached.readBytes() else {
                 val reply = folder.getObject(item, DeltaFormat.MAX_ROW)
-                if (reply.code != 200) throw IOException("증분 동기화 행을 받지 못했어요.")
+                if (reply.code != 200) throw CodedIOException(ErrorCode.BAK_549)
                 reply.data
             }
             val candidate = runCatching { DeltaFormat.parse(bytes, DeltaFormat.MAX_ROW) }.getOrNull()
@@ -119,7 +122,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         if (known != null) { if (known.size != size) DeltaFormat.bad(); return }
         val journal = store.outbox.resolve("upload-${ref.sha256}-${ref.generation}-${mode()}.json")
         val code = folder.putObject(ref.name, store.file(ref, folder), mapOf("plType" to type, "plGen" to ref.generation.toString()), journal)
-        if (code !in listOf(200, 201, 204, 412)) throw IOException("증분 백업을 올리지 못했어요.")
+        if (code !in listOf(200, 201, 204, 412)) throw CodedIOException(ErrorCode.BAK_550)
         val confirmed = folder.objects()?.firstOrNull { it.name == remoteName } ?: folder.refreshObject(ref.name) ?: DeltaFormat.bad()
         if (confirmed.size != size) DeltaFormat.bad()
     }
@@ -173,7 +176,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         if (code == 412) {
             val current = folder.get(row.name, DeltaFormat.MAX_ROW)
             if (current.code != 200 || !current.data.contentEquals(row.bytes())) DeltaFormat.bad()
-        } else if (code !in listOf(200, 201, 204)) throw IOException("증분 동기화 게시를 마치지 못했어요.")
+        } else if (code !in listOf(200, 201, 204)) throw CodedIOException(ErrorCode.BAK_551)
         folder.objects()?.firstOrNull { it.name == folder.remoteName(row.name) }?.let { item ->
             val key = DeltaFormat.hash((item.id + "\n" + item.tag + "\n" + item.size).toByteArray(Charsets.UTF_8))
             DeltaStore.atomic(cache.resolve(key), row.bytes())
@@ -546,12 +549,12 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         return storage.notebooks().first { it.id == id }
     }
     fun enable() {
-        objects = folder.objects(true) ?: throw IOException("이 WebDAV 서버는 파일 목록 조회를 지원하지 않아 기존 동기화를 유지해요.")
+        objects = folder.objects(true) ?: throw CodedIOException(ErrorCode.BAK_552)
         if (folder.get(DeltaFormat.FORMAT, DeltaFormat.MAX_CONTROL).code == 200) return
         val journal = store.directory.resolve("switch.json")
         if (!journal.isFile) {
             val catalog = folder.get(DeltaFormat.CATALOG, 8L shl 20)
-            if (catalog.code == 200 && DeltaFormat.parse(catalog.data, 8L shl 20).getInt("version") != 1) throw CloudNotebooks.Contention("전환을 시작한 기기에서 증분 동기화를 마쳐 주세요.")
+            if (catalog.code == 200 && DeltaFormat.parse(catalog.data, 8L shl 20).getInt("version") != 1) throw CloudNotebooks.Contention(ErrorCode.BAK_558.line())
             val deletions = folder.get(DeltaFormat.DELETIONS, 8L shl 20)
             val legacy = if (catalog.code == 200) DeltaFormat.Legacy(store.intern(catalog.data, 1),
                 deletions.takeIf { it.code == 200 }?.let { store.intern(it.data, 1) }, System.currentTimeMillis() + 30L * 86400000) else null
@@ -567,7 +570,7 @@ internal class DeltaSync(private val context: Context, private val storage: Loca
         val f = DeltaFormat.format(DeltaFormat.canonical(o.getJSONObject("format")))
         f.legacy?.let { old -> listOfNotNull(old.catalog, old.deletions).forEach { ref ->
             val code = folder.putObject(ref.name, store.file(ref), mapOf("plType" to "chunk-v2", "plGen" to "1"), store.outbox.resolve("switch-${ref.sha256}.upload"))
-            if (code !in listOf(200, 201, 204, 412)) throw IOException("이전 백업 목록을 보존하지 못했어요.")
+            if (code !in listOf(200, 201, 204, 412)) throw CodedIOException(ErrorCode.BAK_553)
             val received = folder.get(ref.name, ref.size)
             if (received.code != 200 || received.data.size.toLong() != ref.size || DeltaFormat.hash(received.data) != ref.sha256) DeltaFormat.bad()
         } }

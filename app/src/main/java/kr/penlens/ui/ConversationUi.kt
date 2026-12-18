@@ -260,7 +260,7 @@ internal object ConversationUi {
         dialog.setOnDismissListener { onClose?.invoke() }
         fun openAgain(work: () -> Unit) {
             try { work(); dialog.dismiss(); settings(ui,store,id,onClose) }
-            catch (e: Exception) { android.widget.Toast.makeText(ctx,e.message ?: ui.context.getString(R.string.ui_could_not_save),android.widget.Toast.LENGTH_SHORT).show() }
+            catch (e: Exception) { android.widget.Toast.makeText(ctx,e.shown(ctx) ?: ui.context.getString(R.string.ui_could_not_save),android.widget.Toast.LENGTH_SHORT).show() }
         }
         fun confirm(title: String, message: String, action: String, work: () -> Unit) {
             PenDialog.Builder(ctx).setTitle(title).setMessage(message).setNegativeButton(ui.context.getString(R.string.c_cancel), null)

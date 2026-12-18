@@ -77,6 +77,10 @@ import kr.penlens.storage.PageManagement
 import kr.penlens.storage.PageImages
 import kr.penlens.storage.TypedBlocks
 import java.io.IOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorLog
+import kr.penlens.error.ErrorText
 
 class NoteWindowActivity : MainActivity()
 
@@ -414,7 +418,7 @@ open class MainActivity : Activity() {
             driveStatus = null
             if (resultCode != RESULT_OK) { status(this@MainActivity.getString(R.string.label_google_sign_in_canceled)); return }
             runCatching { driveAuth.finish(data) }.fold(
-                { driveAuthorized(it.accessToken, status) }, { status(GoogleDriveAuth.message(it)) })
+                { driveAuthorized(it.accessToken, status) }, { status(ErrorShown.line(this@MainActivity, GoogleDriveAuth.line(it))) })
             return
         }
         if (requestCode == IMPORT_SAMSUNG) {
@@ -464,11 +468,11 @@ open class MainActivity : Activity() {
                 val problems = mutableListOf<String>()
                 val copies = named.mapNotNull { (uri, name) ->
                     runCatching { ChatAttachments.copy(this, uri, name, contentResolver.getType(uri)) }
-                        .onFailure { problems += it.message ?: name }.getOrNull()
+                        .onFailure { problems += it.shown(this@MainActivity) ?: name }.getOrNull()
                 }
                 copies to problems
             }) { result ->
-                val (copies, problems) = result.getOrElse { emptyList<ChatAttachment>() to listOf(it.message.orEmpty()) }
+                val (copies, problems) = result.getOrElse { emptyList<ChatAttachment>() to listOf(it.shown(this@MainActivity).orEmpty()) }
                 if (problems.isNotEmpty()) toast(problems.joinToString("\n"))
                 if (copies.isNotEmpty()) deliver(copies)
             }
@@ -513,7 +517,7 @@ open class MainActivity : Activity() {
             val file = chatExportFile?.let { java.io.File(cacheDir, "exports/$it") }
             chatExportFile = null
             if (file != null && resultCode == RESULT_OK && uri != null) background({
-                val output = contentResolver.openOutputStream(uri, "wt") ?: throw IOException(this@MainActivity.getString(R.string.label_could_not_open_the_save_location))
+                val output = contentResolver.openOutputStream(uri, "wt") ?: throw CodedIOException(ErrorCode.SYS_001, this@MainActivity.getString(R.string.label_could_not_open_the_save_location))
                 output.use { out -> file.inputStream().use { it.copyTo(out) } }
                 file.delete()
             }) { result -> toast(if (result.isSuccess) this@MainActivity.getString(R.string.ui_conversation_exported) else this@MainActivity.getString(R.string.ui_could_not_save_the_conversation_file)) }
@@ -636,7 +640,7 @@ open class MainActivity : Activity() {
                     if (kinds[i] == ImportKind.SAMSUNG) {
                         val name = filename(uri)
                         val added = SamsungNoteImport.read(this, storage, uri, name, folder)
-                        if (added.warnings.isNotEmpty()) warnings += "$name: ${added.warnings.joinToString()}"
+                        if (added.warnings.isNotEmpty()) warnings += "$name: " + added.warnings.joinToString { ErrorShown.plain(this@MainActivity, it) }
                         return@runCatching
                     }
                     val bytes = (contentResolver.openInputStream(uri) ?: throw IOException()).use { it.readBytes() }
@@ -644,7 +648,7 @@ open class MainActivity : Activity() {
                         library.importPdf(titleOf(uri), folder, bytes.inputStream())
                     else mergedImport(listOf(uri), titleOf(uri), folder).first
                 }.onSuccess { done++ }.onFailure { error ->
-                    if (kinds[i] == ImportKind.SAMSUNG) warnings += "${filename(uri)}: ${error.message ?: getString(R.string.fallback_file_read_failed)}"
+                    if (kinds[i] == ImportKind.SAMSUNG) warnings += "${filename(uri)}: ${error.shown(this@MainActivity) ?: getString(R.string.fallback_file_read_failed)}"
                 }
             }
             done to warnings.toList()
@@ -730,11 +734,11 @@ open class MainActivity : Activity() {
                     if (active == null) render()
                     PenDialog.Builder(this).setTitle(this@MainActivity.getString(R.string.imp_title))
                     .setMessage(this@MainActivity.getString(R.string.import_samsung_counts_line, added.notebook.pages, added.strokes) +
-                        added.warnings.joinToString("\n") + this@MainActivity.getString(R.string.import_samsung_original))
+                        added.warnings.joinToString("\n") { ErrorShown.plain(this@MainActivity, it) } + this@MainActivity.getString(R.string.import_samsung_original))
                     .setPositiveButton(this@MainActivity.getString(R.string.imp_open)) { _, _ -> showNote() }.setNegativeButton(this@MainActivity.getString(R.string.c_close), null).show()
                 }
             }, { error ->
-                val message = if (error is SecurityException) this@MainActivity.getString(R.string.label_access_to_the_selected_file_was_denied) else error.message
+                val message = if (error is SecurityException) this@MainActivity.getString(R.string.label_access_to_the_selected_file_was_denied) else error.shown(this@MainActivity)
                 PenDialog.Builder(this).setTitle(this@MainActivity.getString(R.string.ui_could_not_import_the_samsung_note))
                     .setMessage(message ?: this@MainActivity.getString(R.string.ui_choose_a_sdocx_file)).setPositiveButton(this@MainActivity.getString(R.string.c_close), null).show()
             })
@@ -1079,7 +1083,7 @@ open class MainActivity : Activity() {
                     } else storage.restoreFromTrash(book.id)
                 }
             }) { result ->
-                result.fold({ toast(this@MainActivity.getString(R.string.ui_note_restored)) }, { toast(it.message ?: this@MainActivity.getString(R.string.ui_could_not_restore_the_note)) })
+                result.fold({ toast(this@MainActivity.getString(R.string.ui_note_restored)) }, { toast(it.shown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_restore_the_note)) })
                 render()
             }
         }
@@ -1093,7 +1097,7 @@ open class MainActivity : Activity() {
         override fun hasRecovery(id: String) = cloud.hasRecovery(id)
         override fun restoreRecovery(note: Notebook) {
             background({ cloud.restoreRecovery(note.id) }) { result ->
-                result.onSuccess { open(it) }.onFailure { toast(it.message ?: this@MainActivity.getString(R.string.label_could_not_open_the_previous_version)) }
+                result.onSuccess { open(it) }.onFailure { toast(it.shown(this@MainActivity) ?: this@MainActivity.getString(R.string.label_could_not_open_the_previous_version)) }
             }
         }
         override fun duplicate(note: Notebook) = withContent(listOf(note)) { (fresh) ->
@@ -1258,7 +1262,7 @@ open class MainActivity : Activity() {
             kr.penlens.sync.AutoSync.State.WaitingForWifi -> getString(R.string.sync_wait_wifi)
             is kr.penlens.sync.AutoSync.State.Running -> if (state.total > 0) getString(R.string.sync_progress, state.done, state.total) else getString(R.string.ui_syncing)
             is kr.penlens.sync.AutoSync.State.Pending -> resources.getQuantityString(R.plurals.pending_sync_notes, state.notes, state.notes)
-            is kr.penlens.sync.AutoSync.State.Failed -> if (state.needsReconnect) getString(R.string.sync_failed) else getString(R.string.sync_paused_reason, state.message)
+            is kr.penlens.sync.AutoSync.State.Failed -> if (state.needsReconnect) getString(R.string.sync_failed) else getString(R.string.sync_paused_reason, ErrorShown.stored(this@MainActivity, state.message))
             is kr.penlens.sync.AutoSync.State.Idle -> if (state.waitingForClose > 0) resources.getQuantityString(R.plurals.sync_after_close, state.waitingForClose, state.waitingForClose) else null
             else -> null
         }
@@ -1366,7 +1370,7 @@ open class MainActivity : Activity() {
                         driveStatus = null
                         onStatus(this@MainActivity.getString(R.string.label_could_not_open_google_sign_in))
                     }
-                }, { onStatus(GoogleDriveAuth.message(it)) })
+                }, { onStatus(ErrorShown.line(this@MainActivity, GoogleDriveAuth.line(it))) })
             }
             "disconnect" -> {
                 fun disconnect() {
@@ -1389,7 +1393,7 @@ open class MainActivity : Activity() {
                         done(null)
                         if (settings) render()
                         cloudAction("sync") { status -> toast(status); if (settings) render() }
-                    }, { done(it.message?.takeIf { m -> m.contains("요.") } ?: this@MainActivity.getString(R.string.label_could_not_verify_the_sync_passphrase)) })
+                    }, { done(it.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.label_could_not_verify_the_sync_passphrase)) })
                 }
             }
             "encrypt" -> askPassphrase(this@MainActivity.getString(R.string.label_encrypt_drive_backup), confirm = true,
@@ -1451,7 +1455,7 @@ open class MainActivity : Activity() {
             credentials.setValue("drive.crypto", if (driveSeal() != null) "sealed" else "plain")
             if (outcome.isSuccess) credentials.setValue("drive.last", System.currentTimeMillis().toString())
             if (settings) render()
-            toast(outcome.getOrElse { it.message?.takeIf { m -> m.contains("요.") } ?: this@MainActivity.getString(R.string.ui_could_not_finish_the_google_drive_operation) })
+            toast(outcome.getOrElse { it.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_finish_the_google_drive_operation) })
             if (outcome.isSuccess) reopenAfterSync()
             if (syncAfter && outcome.isSuccess) cloudAction("sync") { status -> toast(status); if (settings) render() }
         }
@@ -1497,7 +1501,7 @@ open class MainActivity : Activity() {
         background({ cloud.inspect(target) }) { outcome ->
             cloudBusy = false
             val backup = outcome.getOrElse {
-                toast(it.message?.takeIf { m -> m.contains("요.") } ?: this@MainActivity.getString(R.string.ui_could_not_check_google_drive))
+                toast(it.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_check_google_drive))
                 return@background
             }
             val synced: (String) -> Unit = { status -> toast(status); if (settings) render() }
@@ -1521,7 +1525,7 @@ open class MainActivity : Activity() {
         if (token.isNullOrBlank()) { onStatus(this@MainActivity.getString(R.string.label_google_account_permission_was_not_granted)); return }
         val once = object : DriveTokens {
             override fun token() = token
-            override fun refused(token: String) { throw java.io.IOException(this@MainActivity.getString(R.string.label_google_account_permission_was_not_granted)) }
+            override fun refused(token: String) { throw CodedIOException(ErrorCode.SYS_001, this@MainActivity.getString(R.string.label_google_account_permission_was_not_granted)) }
         }
         cloudBusy = true
         background({ googleDriveAccount(GoogleDriveTarget(once)) }) { outcome ->
@@ -1534,7 +1538,7 @@ open class MainActivity : Activity() {
                 forgetSeal()
                 if (settings) render()
                 firstDriveSync()
-            }, { onStatus(it.message?.takeIf { m -> m.contains("요.") } ?: this@MainActivity.getString(R.string.label_could_not_connect_to_google_drive)) })
+            }, { onStatus(it.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.label_could_not_connect_to_google_drive)) })
         }
     }
 
@@ -1559,7 +1563,7 @@ open class MainActivity : Activity() {
         val slot = runCatching { pageManagement.order(book).firstOrNull() }.getOrNull() ?: 0
         val shape = runCatching { pageShape(book, slot) }.getOrDefault(PaperSize.PORTRAIT.aspect)
         val width = (COVER_HEIGHT * shape).toInt().coerceIn(COVER_WIDTH, COVER_WIDTH * 2)
-        val image = renderPage(book, slot, width, shape) ?: throw IOException(this@MainActivity.getString(R.string.label_could_not_draw_the_cover))
+        val image = renderPage(book, slot, width, shape) ?: throw CodedIOException(ErrorCode.SYS_001, this@MainActivity.getString(R.string.label_could_not_draw_the_cover))
         try { java.io.ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray() }
         finally { image.recycle() }
     }).get(30, java.util.concurrent.TimeUnit.SECONDS)
@@ -1605,11 +1609,11 @@ open class MainActivity : Activity() {
 
     private fun driveOnlyFailure(error: Throwable, cancelled: Boolean): String = when {
         cancelled -> this@MainActivity.getString(R.string.label_download_canceled_the_note_is_still_in_drive)
-        error is CloudNotebooks.DriveOnlyElsewhere || error is CloudNotebooks.DriveOnlyErased -> error.message.orEmpty()
+        error is CloudNotebooks.DriveOnlyElsewhere || error is CloudNotebooks.DriveOnlyErased -> error.shown(this@MainActivity).orEmpty()
         error is java.net.UnknownHostException || error is java.net.ConnectException || error is java.net.NoRouteToHostException -> getString(R.string.label_connect_to_the_internet_to_download_the_note)
         error is java.net.SocketTimeoutException -> this@MainActivity.getString(R.string.label_drive_timed_out_try_the_download_again)
         error is java.net.SocketException -> this@MainActivity.getString(R.string.label_the_connection_was_interrupted_before_the_download_finished)
-        else -> error.message?.takeIf { it.contains("요.") && it.length < 180 } ?: this@MainActivity.getString(R.string.label_could_not_download_the_note_from_drive_try)
+        else -> error.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.label_could_not_download_the_note_from_drive_try)
     }
 
     private fun marked(on: Boolean, was: List<Notebook>) {
@@ -1797,7 +1801,7 @@ open class MainActivity : Activity() {
         override fun models(api: kr.penlens.provider.OtherApi, done: (CatalogView) -> Unit) = withLocalNetwork(api.local) {
             background({ ModelApi.listOther(api, kr.penlens.provider.OtherApis.key(credentials, api.id)) }) { result ->
                 done(result.fold({ CatalogView(it, if (it.isEmpty()) getString(R.string.main2_no_models_on_connection) else getString(R.string.label_connected_models_available, it.size.toString())) },
-                    { CatalogView(message = apiStatus(it)) }))
+                    { CatalogView(message = ErrorShown.stored(this@MainActivity, apiStatus(it))) }))
             }
         }
     }
@@ -1871,7 +1875,7 @@ open class MainActivity : Activity() {
                 }
                 credentials.setValue("chatgpt.host",host)
                 val attempt = try { account.start(host, if (action == "switch") null else old) }
-                    catch (e: ChatGptOAuthException) { done(e.message ?: getString(R.string.label_could_not_start_sign_in)); return }
+                    catch (e: ChatGptOAuthException) { done(e.shown(this@MainActivity) ?: getString(R.string.label_could_not_start_sign_in)); return }
                 oauthAttempt=attempt
                 val version=++oauthSerial
                 try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(attempt.authorizationUrl)).addCategory(Intent.CATEGORY_BROWSABLE)) }
@@ -1896,8 +1900,8 @@ open class MainActivity : Activity() {
                             }
                         }, {getString(R.string.label_could_not_save_the_connection_on_this_device)})
                     },{ e ->
-                        val said = e.message ?: getString(R.string.label_could_not_sign_in_to_chatgpt)
-                        if (action == "relogin" && "일치하지" in said) getString(R.string.main2_relogin_other_account, said) else said
+                        val said = e.shown(this@MainActivity) ?: getString(R.string.label_could_not_sign_in_to_chatgpt)
+                        if (action == "relogin" && ErrorText.of(e)?.code == ErrorCode.CHT_569) getString(R.string.main2_relogin_other_account, said) else said
                     }))
                     if (hasProvider(Provider.CHATGPT) && !settings) loadModels(Provider.CHATGPT,true) {}
                 }
@@ -2177,7 +2181,7 @@ open class MainActivity : Activity() {
                 done(CatalogView(models, if (models.isEmpty()) this@MainActivity.getString(R.string.label_no_models_found_for_this_key) else this@MainActivity.getString(R.string.label_connected_models_available, models.size)))
             }, { cause ->
                 val data = cached?.data.orEmpty()
-                done(CatalogView(data, apiStatus(cause) + if (data.isNotEmpty()) this@MainActivity.getString(R.string.label_showing_the_previous_list) else ""))
+                done(CatalogView(data, ErrorShown.stored(this@MainActivity, apiStatus(cause)) + if (data.isNotEmpty()) this@MainActivity.getString(R.string.label_showing_the_previous_list) else ""))
             })
         }
     }
@@ -2245,7 +2249,8 @@ open class MainActivity : Activity() {
             var answeredConfig = namingSource
             var receivedPartial = false
             val result = runCatching {
-                val pdf = pdfOf?.let { notePdf(it, provider, ModelApi.cacheKey(scope, thread, it.id), cache, history.isNotEmpty(), pageSlot ?: original?.pageSlot) }
+                val image = snapshot?.let(ModelApi::jpeg)
+                val pdf = pdfOf?.let { notePdf(it, provider, ModelApi.cacheKey(scope, thread, it.id), cache, history.isNotEmpty(), pageSlot ?: original?.pageSlot, pictured = image != null) }
                 val attached = ChatAttachments.prepare(attachments)
                 if (attachments.isNotEmpty()) runCatching {
                     var picture = 0
@@ -2269,7 +2274,7 @@ open class MainActivity : Activity() {
                 }
                 val answer = send(ChatRequest(
                     question = prompt, context = keptContext.ifEmpty { null }, memos = memos,
-                    imageJpeg = snapshot?.let(ModelApi::jpeg),
+                    imageJpeg = image,
                     history = history.map { ChatTurn(it.question, it.context, it.answer, it.tutorSessionId) },
                     pdf = pdf?.chat, pictures = attached.pictures, files = attached.files, texts = attached.texts,
                     webSearch = webSearch, cacheKey = ModelApi.cacheKey(scope, thread), promptCache = cache,
@@ -2301,9 +2306,9 @@ open class MainActivity : Activity() {
                 if (saved.isFailure && (isFinishing || isDestroyed)) toast(this@MainActivity.getString(R.string.ui_could_not_save_the_ai_record_on_this_device))
                 else if (saved.isFailure) {
                     PenDialog.Builder(this).setTitle(this@MainActivity.getString(R.string.ui_could_not_save_the_ai_record_on_this_device))
-                        .setMessage(result.getOrNull()?.first?.paragraphs?.joinToString("\n\n") ?: saved.exceptionOrNull()?.message)
+                        .setMessage(result.getOrNull()?.first?.paragraphs?.joinToString("\n\n") ?: saved.exceptionOrNull()?.shown(this@MainActivity))
                         .setPositiveButton(this@MainActivity.getString(R.string.ui_retry_save)) { _, _ ->
-                            runCatching { saveResult() }.onFailure { toast(it.message ?: this@MainActivity.getString(R.string.ui_could_not_save_the_record)) }
+                            runCatching { saveResult() }.onFailure { toast(it.shown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_save_the_record)) }
                         }.setNegativeButton(this@MainActivity.getString(R.string.c_close), null).show()
                 }
                 conversation.finished(turnId)
@@ -2357,7 +2362,7 @@ open class MainActivity : Activity() {
     internal class NotePdf(val chat: ChatPdf?, val skipped: String?, val coverage: kr.penlens.provider.NotePdfCoverage)
 
     internal fun notePdf(book: Notebook, provider: Provider, conversation: String, cache: Boolean, continuing: Boolean = false,
-                         pageSlot: Int? = null, byteLimit: Long = ModelApi.pdfLimit(provider),
+                         pageSlot: Int? = null, pictured: Boolean = true, byteLimit: Long = ModelApi.pdfLimit(provider),
                          pageLimit: Int = ModelApi.pdfPageLimit(provider, ModelApi.contextWindow(provider, modelName(provider)))): NotePdf {
         if (provider == Provider.COMPATIBLE) return NotePdf(null, null,
             kr.penlens.provider.NotePdfCoverage("none", 0, 0, pageManagement.order(book).size, "unsupported"))
@@ -2374,7 +2379,7 @@ open class MainActivity : Activity() {
                     kr.penlens.provider.NotePdfParts.page(slot, if (book.kind == Kind.PDF) sources[slot] ?: slot else null,
                         storage.ink(book.id, slot), picturesBySlot[slot].orEmpty(), typed.page(book.id, slot))
                 })
-            }) { order, target ->
+            }, pictured = pictured) { order, target ->
             val sources = if (book.kind == Kind.PDF)
                 kr.penlens.storage.PdfPageSources.read(kr.penlens.storage.PdfPageSources.fileFor(storage.pdf(book.id))) else emptyMap()
             val drawnStrokes = HashMap<Int, List<Long>>()
@@ -2609,7 +2614,7 @@ open class MainActivity : Activity() {
     }
 
     private fun apiStatus(error: Throwable): String = also {
-        if (error !is ApiProblem && error !is IllegalArgumentException) android.util.Log.w("PenLens", "API call failed: $error")
+        if (error !is ApiProblem && error !is IllegalArgumentException) ErrorLog.swallowed(error, "MainActivity.apiStatus")
     }.let { when {
         error is java.net.SocketException && !localNetworkAllowed() &&
             (error.message.orEmpty().contains("EPERM") || error.message.orEmpty().contains("not permitted", true)) ->
@@ -2620,7 +2625,7 @@ open class MainActivity : Activity() {
         is java.net.ConnectException, is java.net.UnknownHostException, is java.net.NoRouteToHostException ->
             getString(R.string.label_could_not_connect_to_the_provider_check_your)
         is java.io.IOException -> getString(R.string.label_connection_dropped_try_again)
-        else -> { android.util.Log.w("PenLens", "API call failed", error); getString(R.string.label_could_not_handle_the_answer, error.javaClass.simpleName) }
+        else -> { ErrorLog.swallowed(error, "MainActivity.apiStatus.other"); getString(R.string.label_could_not_handle_the_answer, error.javaClass.simpleName) }
     } } }
 
     private fun saveCloud(rawUrl: String, rawUser: String, password: String) {
@@ -2697,7 +2702,7 @@ open class MainActivity : Activity() {
             }
             if (quiet) {
                 outcome.exceptionOrNull()?.let { e ->
-                    e.message?.takeIf { ("다시 연결" in it || e is DriveLocked || e is DriveUnsealed) && !reconnectShown }
+                    e.shownKnown(this@MainActivity)?.takeIf { (ErrorText.of(e)?.code in ErrorShown.reconnect || e is DriveLocked || e is DriveUnsealed) && !reconnectShown }
                 }?.let {
                     reconnectShown = true
                     onStatus(it)
@@ -2710,7 +2715,7 @@ open class MainActivity : Activity() {
             }
             val message = result.getOrElse { error ->
                 if (error is java.net.SocketTimeoutException) getString(R.string.sync_timed_out)
-                else error.message?.takeIf { it.contains("요.") && it.length < 180 }
+                else error.shownKnown(this@MainActivity)
                     ?: if (drive) getString(R.string.sync_google_failed) else getString(R.string.sync_webdav_failed)
             }
             if (redraw) { render(); toast(message) } else onStatus(message)
@@ -2739,7 +2744,7 @@ open class MainActivity : Activity() {
                 is kr.penlens.sync.AutoSync.State.Running, is kr.penlens.sync.AutoSync.State.Pending -> { started = true; null }
                 is kr.penlens.sync.AutoSync.State.Idle -> if ((state.lastSuccess ?: 0L) > before) if (state.waitingForClose > 0) resources.getQuantityString(R.plurals.sync_after_close, state.waitingForClose, state.waitingForClose) else getString(R.string.panel_sync_done) else null
                 is kr.penlens.sync.AutoSync.State.Failed -> if (!started) null
-                    else if (state.needsReconnect) getString(R.string.sync_failed_reconnect) else state.message
+                    else if (state.needsReconnect) getString(R.string.sync_failed_reconnect) else ErrorShown.stored(this@MainActivity, state.message)
                 kr.penlens.sync.AutoSync.State.Off -> if (delivered > 1) getString(R.string.sync_start_failed) else null
                 else -> null
             }
@@ -2871,7 +2876,7 @@ open class MainActivity : Activity() {
                         else toast(this@MainActivity.getString(R.string.label_artifact_copy_saved_to_this_device))
                     } else {
                         val cause = result.exceptionOrNull()
-                        val detail = if (cause is IOException && cause.message?.contains("어요.") == true) cause.message else null
+                        val detail = if (cause is IOException) cause.shownKnown(this@MainActivity) else null
                         toast(detail ?: this@MainActivity.getString(R.string.label_could_not_import_the_file_check_the_format))
                     }
                 }
@@ -2944,7 +2949,7 @@ open class MainActivity : Activity() {
                 try {
                     val saved = artifactStore.addLink(url.text.toString())
                     dialog.dismiss(); openImported(saved, noteId)
-                } catch (error: IOException) { url.error = error.message }
+                } catch (error: IOException) { url.error = error.shown(this@MainActivity) }
             }
         }
         dialog.show()
@@ -3088,7 +3093,7 @@ open class MainActivity : Activity() {
             { provider -> ModelApi.supportsWebSearch(provider, modelName(provider)) },
             { body -> runCatching { conversation.remember("note:${book().id}", body) }
                 .onSuccess { toast(getString(R.string.note_memo_saved)) }
-                .onFailure { toast(it.message ?: this@MainActivity.getString(R.string.label_could_not_save_the_memo)) } }, ocr,
+                .onFailure { toast(it.shown(this@MainActivity) ?: this@MainActivity.getString(R.string.label_could_not_save_the_memo)) } }, ocr,
             { page, point ->
                 recordingTimeline?.mark(page, point?.x, point?.y, android.os.SystemClock.elapsedRealtime())
             },
@@ -3101,7 +3106,7 @@ open class MainActivity : Activity() {
                 }
             },
             { operation, destination, done ->
-                if (recorder.since != null && operation != PageOperation.INSERT) done(Result.failure(IOException(this@MainActivity.getString(R.string.label_finish_the_recording_and_try_again))))
+                if (recorder.since != null && operation != PageOperation.INSERT) done(Result.failure(CodedIOException(ErrorCode.SYS_001, this@MainActivity.getString(R.string.label_finish_the_recording_and_try_again))))
                 else {
                     if (recorder.since == null) releaseAudio()
                     val before = book()
@@ -3177,7 +3182,7 @@ open class MainActivity : Activity() {
                 }
             },
             { slot, restoreAt, done ->
-                if (recorder.since != null) done(Result.failure(IOException(this@MainActivity.getString(R.string.label_finish_the_recording_and_try_again))))
+                if (recorder.since != null) done(Result.failure(CodedIOException(ErrorCode.SYS_001, this@MainActivity.getString(R.string.label_finish_the_recording_and_try_again))))
                 else {
                     val before = book()
                     background({ storage.flush(); pageManagement.hide(before, slot, restoreAt) }, done)
@@ -3340,12 +3345,12 @@ open class MainActivity : Activity() {
                     val scale=minOf(1f,1440f/maxOf(w,h))
                     retriever.getScaledFrameAtTime(ms*1000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST,
                         (w*scale).toInt().coerceAtLeast(1),(h*scale).toInt().coerceAtLeast(1))
-                        ?: throw IOException(this@MainActivity.getString(R.string.video_frame_failed))
+                        ?: throw CodedIOException(ErrorCode.SYS_001, this@MainActivity.getString(R.string.video_frame_failed))
                 } finally { retriever.release() }
             }) { result ->
                 if (dialog.isShowing) result.fold({ askInContext(scope,"내 영상 장면 질문",it,
                     "이 영상의 ${(ms/60000)}분 ${(ms/1000)%60}초 장면에 대해 ", getString(R.string.video_frame_question)) },
-                    { toast(it.message ?: this@MainActivity.getString(R.string.video_unreadable)) })
+                    { toast(it.shown(this@MainActivity) ?: this@MainActivity.getString(R.string.video_unreadable)) })
             }
         },FILL,45,top=4)
         ui.add(body,ui.button(getString(R.string.library_chats),style="outline") { showSessions(scope) },FILL,43,top=4)
@@ -3439,7 +3444,7 @@ open class MainActivity : Activity() {
 
     private fun printNote(book: Notebook) {
         exportToCache(book) { result ->
-            result.onFailure { toast(it.message?.takeIf { s -> s.endsWith("요.") } ?: this@MainActivity.getString(R.string.ui_could_not_create_a_pdf_for_printing)) }
+            result.onFailure { toast(it.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_create_a_pdf_for_printing)) }
             result.onSuccess { file ->
                 val manager = getSystemService(android.print.PrintManager::class.java) ?: return@onSuccess
                 manager.print(book.name, object : android.print.PrintDocumentAdapter() {
@@ -3456,7 +3461,7 @@ open class MainActivity : Activity() {
                                 java.io.FileOutputStream(destination.fileDescriptor).use { input.copyTo(it) }
                             }
                             callback.onWriteFinished(arrayOf(android.print.PageRange.ALL_PAGES))
-                        } catch (e: Exception) { callback.onWriteFailed(e.message) }
+                        } catch (e: Exception) { callback.onWriteFailed(e.shown(this@MainActivity)) }
                     }
                 }, null)
             }
@@ -3465,7 +3470,7 @@ open class MainActivity : Activity() {
 
     private fun shareNote(book: Notebook) {
         exportToCache(book) { result ->
-            result.onFailure { toast(it.message?.takeIf { s -> s.endsWith("요.") } ?: this@MainActivity.getString(R.string.ui_could_not_create_a_pdf_for_sharing)) }
+            result.onFailure { toast(it.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_create_a_pdf_for_sharing)) }
             result.onSuccess { file ->
                 val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.note-files", file)
                 val send = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri)
@@ -3494,7 +3499,7 @@ open class MainActivity : Activity() {
             } finally { temp.delete() }
         }) { result ->
             wait.dismiss()
-            toast(result.fold({ this@MainActivity.getString(R.string.ui_pdf_exported) }, { it.message?.takeIf { s -> s.endsWith("요.") } ?: this@MainActivity.getString(R.string.ui_could_not_export_the_pdf) }))
+            toast(result.fold({ this@MainActivity.getString(R.string.ui_pdf_exported) }, { it.shownKnown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_export_the_pdf) }))
         }
     }
 
@@ -3665,7 +3670,7 @@ open class MainActivity : Activity() {
             this@MainActivity.getString(R.string.label_recording_saved_on_this_device) + (saved?.let { " (${it.name})." } ?: ".")
         kr.penlens.storage.LocalRecorder.Outcome.PARTIAL ->
             if (result.file != null) this@MainActivity.getString(R.string.label_could_not_finish_the_last_part_the_earlier) + (saved?.let { " (${it.name})." } ?: ".")
-            else result.error?.message ?: this@MainActivity.getString(R.string.label_the_recording_is_taking_longer_to_finish_the)
+            else result.error?.shown(this@MainActivity) ?: this@MainActivity.getString(R.string.label_the_recording_is_taking_longer_to_finish_the)
         kr.penlens.storage.LocalRecorder.Outcome.FAILED -> this@MainActivity.getString(R.string.label_could_not_save_the_recording)
     }
 
@@ -3712,7 +3717,7 @@ open class MainActivity : Activity() {
                     finishRecording(announce = true)
                 } else {
                     recording = null
-                    toast(error.message ?: this@MainActivity.getString(R.string.ui_could_not_start_recording))
+                    toast(error.shown(this@MainActivity) ?: this@MainActivity.getString(R.string.ui_could_not_start_recording))
                 }
                 render()
             })

@@ -10,6 +10,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object StoredPageOrder {
     const val NAME = "penlens-page-order-v1.json"
@@ -74,5 +76,5 @@ internal object StoredPageOrder {
         } finally { temporary.delete() }
     }
 
-    private fun damaged() = IOException("쪽 순서 정보를 읽지 못했어요. 기존 노트를 바꾸지 않았어요.")
+    private fun damaged() = CodedIOException(ErrorCode.EDT_571)
 }

@@ -6,6 +6,8 @@ import java.io.IOException
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 internal object SocketDns : SocketResolver {
     override fun resolve(host: String, attempt: ConnectionAttempt, remainingMillis: () -> Int): List<InetAddress> {
         val signal = CancellationSignal()
@@ -22,8 +24,8 @@ internal object SocketDns : SocketResolver {
                 })
             while (!ready.await(minOf(50, remainingMillis()).toLong(), TimeUnit.MILLISECONDS)) attempt.check()
             attempt.check()
-            failure?.let { throw IOException("DNS failed", it) }
-            if (addresses.isEmpty()) throw IOException("No addresses")
+            failure?.let { throw CodedIOException(ErrorCode.TRN_585, cause = it) }
+            if (addresses.isEmpty()) throw CodedIOException(ErrorCode.TRN_586)
             return addresses
         } finally { signal.cancel(); attempt.disown(cancel) }
     }

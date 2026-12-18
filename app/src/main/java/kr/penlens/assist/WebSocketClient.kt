@@ -19,6 +19,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.CodedSocketTimeoutException
+import kr.penlens.error.ErrorCode
 
 internal class WebSocketClient private constructor(
     private val socket: Socket,
@@ -32,7 +35,7 @@ internal class WebSocketClient private constructor(
         data class Closed(val code: Int, val reason: String) : Message()
     }
 
-    class UpgradeException(val status: Int) : IOException("WebSocket upgrade failed ($status)")
+    class UpgradeException(val status: Int) : CodedIOException(ErrorCode.TRN_587, status)
     private val writeLock = Any()
     private val random = SecureRandom()
     @Volatile private var closeSent = false
@@ -45,7 +48,7 @@ internal class WebSocketClient private constructor(
 
     private fun frame(opcode: Int, bytes: ByteArray) = synchronized(writeLock) {
         require(bytes.size <= MAX_MESSAGE && (opcode < 8 || bytes.size <= 125))
-        if (closeSent) throw IOException("WebSocket is closed")
+        if (closeSent) throw CodedIOException(ErrorCode.TRN_588)
         if (opcode == 8) closeSent = true
         output.write(0x80 or opcode)
         when {
@@ -79,21 +82,21 @@ internal class WebSocketClient private constructor(
                 val second = byte(input)
                 val fin = first and 0x80 != 0
                 val opcode = first and 15
-                if (first and 0x70 != 0 || second and 0x80 != 0) throw IOException("Invalid WebSocket flags")
+                if (first and 0x70 != 0 || second and 0x80 != 0) throw CodedIOException(ErrorCode.TRN_589)
                 var size = (second and 127).toLong()
                 if (size == 126L) {
                     size = ((byte(input) shl 8) or byte(input)).toLong()
-                    if (size < 126) throw IOException("Invalid WebSocket length")
+                    if (size < 126) throw CodedIOException(ErrorCode.TRN_590)
                 } else if (size == 127L) {
                     size = 0
                     repeat(8) { i ->
                         val next = byte(input)
-                        if (i == 0 && next and 0x80 != 0) throw IOException("Invalid WebSocket length")
+                        if (i == 0 && next and 0x80 != 0) throw CodedIOException(ErrorCode.TRN_590)
                         size = (size shl 8) or next.toLong()
                     }
-                    if (size <= 65535) throw IOException("Invalid WebSocket length")
+                    if (size <= 65535) throw CodedIOException(ErrorCode.TRN_590)
                 }
-                if (size > MAX_MESSAGE || (opcode >= 8 && (!fin || size > 125))) throw IOException("WebSocket frame too large")
+                if (size > MAX_MESSAGE || (opcode >= 8 && (!fin || size > 125))) throw CodedIOException(ErrorCode.TRN_591)
                 val bytes = ByteArray(size.toInt())
                 var at = 0
                 while (at < bytes.size) {
@@ -103,9 +106,9 @@ internal class WebSocketClient private constructor(
                 }
                 when (opcode) {
                     8 -> {
-                        if (bytes.size == 1) throw IOException("Invalid close frame")
+                        if (bytes.size == 1) throw CodedIOException(ErrorCode.TRN_592)
                         val code = if (bytes.isEmpty()) 1005 else ((bytes[0].toInt() and 255) shl 8) or (bytes[1].toInt() and 255)
-                        if (bytes.isNotEmpty() && !validClose(code)) throw IOException("Invalid close code")
+                        if (bytes.isNotEmpty() && !validClose(code)) throw CodedIOException(ErrorCode.TRN_593)
                         val reason = if (bytes.size > 2) utf8(bytes.copyOfRange(2, bytes.size)) else ""
                         if (!closeSent) frame(8, bytes)
                         abort()
@@ -115,10 +118,10 @@ internal class WebSocketClient private constructor(
                     10 -> return Message.Pong(bytes)
                     0, 1, 2 -> {
                         if (opcode == 0 && fragmentOpcode == 0 || opcode != 0 && fragmentOpcode != 0)
-                            throw IOException("Invalid continuation frame")
+                            throw CodedIOException(ErrorCode.TRN_594)
                         if (opcode != 0) { fragmentOpcode = opcode; fragments = ByteArrayOutputStream() }
                         val message = checkNotNull(fragments)
-                        if (message.size().toLong() + bytes.size > MAX_MESSAGE) throw IOException("WebSocket message too large")
+                        if (message.size().toLong() + bytes.size > MAX_MESSAGE) throw CodedIOException(ErrorCode.TRN_595)
                         message.write(bytes)
                         if (fin) {
                             val type = fragmentOpcode
@@ -127,7 +130,7 @@ internal class WebSocketClient private constructor(
                             return if (type == 1) Message.Text(utf8(whole)) else Message.Binary(whole)
                         }
                     }
-                    else -> throw IOException("Unknown WebSocket opcode")
+                    else -> throw CodedIOException(ErrorCode.TRN_596)
                 }
             }
         } catch (e: IOException) { abort(); throw e }
@@ -158,7 +161,7 @@ internal class WebSocketClient private constructor(
             fun remaining(): Int {
                 attempt.check()
                 val left = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-                if (left <= 0) throw java.net.SocketTimeoutException("Connection deadline")
+                if (left <= 0) throw CodedSocketTimeoutException(ErrorCode.TRN_597)
                 return left.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(1)
             }
             val expiry = deadlines.schedule({ attempt.close() }, timeoutMillis, TimeUnit.MILLISECONDS)
@@ -173,7 +176,7 @@ internal class WebSocketClient private constructor(
             var socket = socketFactory()
             try {
                 attempt.own(socket)
-                val address = resolver.resolve(uri.host, attempt, ::remaining).firstOrNull() ?: throw IOException("No address")
+                val address = resolver.resolve(uri.host, attempt, ::remaining).firstOrNull() ?: throw CodedIOException(ErrorCode.TRN_598)
                 socket.connect(InetSocketAddress(address, port), remaining())
                 socket.soTimeout = remaining()
                 socket.tcpNoDelay = true
@@ -203,26 +206,26 @@ internal class WebSocketClient private constructor(
                 fun line(): String {
                     val bytes = ByteArrayOutputStream()
                     while (true) {
-                        if (--remaining < 0) throw IOException("WebSocket headers too large")
+                        if (--remaining < 0) throw CodedIOException(ErrorCode.TRN_599)
                         socket.soTimeout = remaining()
                         val next = byte(input)
                         if (next == 13) {
-                            if (--remaining < 0 || byte(input) != 10) throw IOException("Invalid HTTP line")
+                            if (--remaining < 0 || byte(input) != 10) throw CodedIOException(ErrorCode.TRN_600)
                             return bytes.toString("US-ASCII")
                         }
                         bytes.write(next)
                     }
                 }
                 val status = line().split(' ', limit = 3)
-                if (status.size < 2 || status[0] != "HTTP/1.1") throw IOException("Invalid WebSocket response")
-                val code = status[1].toIntOrNull() ?: throw IOException("Invalid HTTP status")
+                if (status.size < 2 || status[0] != "HTTP/1.1") throw CodedIOException(ErrorCode.TRN_601)
+                val code = status[1].toIntOrNull() ?: throw CodedIOException(ErrorCode.TRN_602)
                 if (code != 101) throw UpgradeException(code)
                 val response = mutableMapOf<String, String>()
                 while (true) {
                     val line = line()
                     if (line.isEmpty()) break
                     val colon = line.indexOf(':')
-                    if (colon < 1) throw IOException("Invalid HTTP header")
+                    if (colon < 1) throw CodedIOException(ErrorCode.TRN_603)
                     val name = line.substring(0, colon).lowercase()
                     val value = line.substring(colon + 1).trim()
                     response[name] = response[name]?.let { "$it,$value" } ?: value
@@ -232,7 +235,7 @@ internal class WebSocketClient private constructor(
                 if (response["sec-websocket-accept"] != expected || !response["upgrade"].equals("websocket", true) ||
                     response["connection"].orEmpty().split(',').none { it.trim().equals("upgrade", true) } ||
                     response.containsKey("sec-websocket-extensions") || response.containsKey("sec-websocket-protocol"))
-                    throw IOException("Invalid WebSocket upgrade")
+                    throw CodedIOException(ErrorCode.TRN_604)
                 remaining()
                 expiry.cancel(false)
                 attempt.disown(socket)

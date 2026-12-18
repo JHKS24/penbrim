@@ -22,6 +22,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.util.UUID
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class TypedBlocks internal constructor(private val documents: File) {
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "documents"))
@@ -49,12 +51,12 @@ internal class TypedBlocks internal constructor(private val documents: File) {
         requirePage(page)
         val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
         if (!TypedBlock.validText(normalized))
-            throw IOException("텍스트는 유효한 글자 ${TypedBlock.MAX_TEXT_POINTS}자까지 저장할 수 있어요.")
-        if (!TypedBlock.validBounds(bounds)) throw IOException("텍스트가 들어갈 페이지 범위를 확인해 주세요.")
+            throw CodedIOException(ErrorCode.EDT_572, TypedBlock.MAX_TEXT_POINTS)
+        if (!TypedBlock.validBounds(bounds)) throw CodedIOException(ErrorCode.EDT_573)
         val existing = rows(bookId, null)
-        if (existing.size >= MAX_NOTE_ROWS) throw IOException("이 노트에는 더 많은 텍스트 블록을 넣을 수 없어요.")
+        if (existing.size >= MAX_NOTE_ROWS) throw CodedIOException(ErrorCode.EDT_574)
         val samePage = existing.filter { it.page == page }
-        if (samePage.size >= MAX_PAGE_ROWS) throw IOException("이 쪽에는 더 많은 텍스트 블록을 넣을 수 없어요.")
+        if (samePage.size >= MAX_PAGE_ROWS) throw CodedIOException(ErrorCode.EDT_575)
         samePage.forEach { read(it) }
 
         val dir = directory(bookId, create = true)
@@ -62,17 +64,17 @@ internal class TypedBlocks internal constructor(private val documents: File) {
         ensureDirectory(staging)
         val block = TypedBlock(UUID.randomUUID().toString(), page, bounds, normalized, System.currentTimeMillis(),
             rich.normalized(normalized.length), role)
-        if (!block.isValid()) throw IOException("텍스트 블록 정보를 저장하지 못했어요.")
+        if (!block.isValid()) throw CodedIOException(ErrorCode.EDT_576)
         val target = File(dir, filename(block.page, block.id))
         val body = encode(block).toString().toByteArray(Charsets.UTF_8)
-        if (body.size > MAX_ROW_BYTES) throw IOException("텍스트 블록이 너무 커요.")
+        if (body.size > MAX_ROW_BYTES) throw CodedIOException(ErrorCode.EDT_577)
         val temp = File.createTempFile("text-", ".tmp", staging)
         try {
             temp.outputStream().use {
                 it.write(body)
                 it.fd.sync()
             }
-            if (Files.exists(target.toPath(), NOFOLLOW_LINKS)) throw IOException("이미 같은 텍스트 블록이 있어요.")
+            if (Files.exists(target.toPath(), NOFOLLOW_LINKS)) throw CodedIOException(ErrorCode.EDT_578)
             NotebookChanges.willPublish(target)
             Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE)
             DocumentTextRevisions.typed(bookId, page)
@@ -86,13 +88,13 @@ internal class TypedBlocks internal constructor(private val documents: File) {
     fun edit(bookId: String, before: TypedBlock, bounds: Region, text: String, rich: RichText = before.rich): TypedBlock = synchronized(LOCK) {
         requirePage(before.page)
         val row = rows(bookId,before.page).firstOrNull { it.id == before.id }
-            ?: throw IOException("원래 글상자를 찾지 못했어요.")
-        if (read(row) != before) throw IOException("글상자가 변경됐어요. 다시 열어 주세요.")
+            ?: throw CodedIOException(ErrorCode.EDT_579)
+        if (read(row) != before) throw CodedIOException(ErrorCode.EDT_580)
         val normalized = text.replace("\r\n","\n").replace('\r','\n')
         val updated = before.copy(bounds=bounds, text=normalized, rich=rich.normalized(normalized.length))
-        if (!updated.isValid()) throw IOException("글상자의 내용이나 위치를 확인해 주세요.")
+        if (!updated.isValid()) throw CodedIOException(ErrorCode.EDT_034)
         val bytes = encode(updated).toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_ROW_BYTES) throw IOException("텍스트 블록이 너무 커요.")
+        if (bytes.size > MAX_ROW_BYTES) throw CodedIOException(ErrorCode.EDT_577)
         val staging = File(documents, ".page-text-staging")
         ensureDirectory(staging)
         if(updated != before) { StoredPageOrder.atomic(row.file,bytes,staging); DocumentTextRevisions.typed(bookId, before.page); NotebookChanges.changed(documents.parentFile!!, bookId, "attach/${row.file.name}") }
@@ -104,20 +106,20 @@ internal class TypedBlocks internal constructor(private val documents: File) {
         requirePage(before.page); requirePage(page)
         if (page == before.page) return edit(bookId, before, bounds, before.text, before.rich)
         val row = rows(bookId, before.page).firstOrNull { it.id == before.id }
-            ?: throw IOException("원래 글상자를 찾지 못했어요.")
-        if (read(row) != before) throw IOException("글상자가 변경됐어요. 다시 열어 주세요.")
-        if (rows(bookId, page).size >= MAX_PAGE_ROWS) throw IOException("그 쪽에는 더 많은 텍스트 블록을 넣을 수 없어요.")
+            ?: throw CodedIOException(ErrorCode.EDT_579)
+        if (read(row) != before) throw CodedIOException(ErrorCode.EDT_580)
+        if (rows(bookId, page).size >= MAX_PAGE_ROWS) throw CodedIOException(ErrorCode.EDT_581)
         val moved = before.copy(page = page, bounds = bounds)
-        if (!moved.isValid()) throw IOException("글상자의 위치를 확인해 주세요.")
+        if (!moved.isValid()) throw CodedIOException(ErrorCode.EDT_043)
         val bytes = encode(moved).toString().toByteArray(Charsets.UTF_8)
-        if (bytes.size > MAX_ROW_BYTES) throw IOException("텍스트 블록이 너무 커요.")
+        if (bytes.size > MAX_ROW_BYTES) throw CodedIOException(ErrorCode.EDT_577)
         val target = File(directory(bookId, create = true), filename(page, before.id))
         val staging = File(documents, ".page-text-staging")
         ensureDirectory(staging)
         val temp = File.createTempFile("text-", ".tmp", staging)
         try {
             temp.outputStream().use { it.write(bytes); it.fd.sync() }
-            if (Files.exists(target.toPath(), NOFOLLOW_LINKS)) throw IOException("이미 같은 텍스트 블록이 있어요.")
+            if (Files.exists(target.toPath(), NOFOLLOW_LINKS)) throw CodedIOException(ErrorCode.EDT_578)
             NotebookChanges.willPublish(target)
             Files.move(temp.toPath(), target.toPath(), ATOMIC_MOVE)
         } finally { temp.delete() }
@@ -131,10 +133,10 @@ internal class TypedBlocks internal constructor(private val documents: File) {
     fun remove(bookId: String, before: TypedBlock) = synchronized(LOCK) {
         requirePage(before.page)
         val row = rows(bookId,before.page).firstOrNull { it.id == before.id }
-            ?: throw IOException("원래 글상자를 찾지 못했어요.")
-        if (read(row) != before) throw IOException("글상자가 변경됐어요. 다시 열어 주세요.")
+            ?: throw CodedIOException(ErrorCode.EDT_579)
+        if (read(row) != before) throw CodedIOException(ErrorCode.EDT_580)
         NotebookChanges.willPublish(row.file)
-        if (!row.file.delete()) throw IOException("글상자를 지우지 못했어요.")
+        if (!row.file.delete()) throw CodedIOException(ErrorCode.EDT_582)
         DocumentTextRevisions.typed(bookId, before.page); NotebookChanges.changed(documents.parentFile!!, bookId, "attach/${row.file.name}")
     }
 
@@ -151,7 +153,7 @@ internal class TypedBlocks internal constructor(private val documents: File) {
                 if (page != null && index != page) continue
                 val count = (counts[index] ?: 0) + 1
                 if (count > MAX_PAGE_ROWS || found.size >= MAX_NOTE_ROWS)
-                    throw IOException("텍스트 블록이 허용된 개수를 넘었어요.")
+                    throw CodedIOException(ErrorCode.EDT_583)
                 counts[index] = count
                 found.add(Row(index, matched.groupValues[2], item.toFile()))
             }
@@ -160,27 +162,27 @@ internal class TypedBlocks internal constructor(private val documents: File) {
     }
 
     private fun directory(id: String, create: Boolean): File {
-        if (!BOOK_ID.matches(id)) throw IOException("노트 주소를 확인하지 못했어요.")
+        if (!BOOK_ID.matches(id)) throw CodedIOException(ErrorCode.EDT_584)
         val dir = File(documents, "$id-attachments")
         if (create) {
             ensureDirectory(documents)
             ensureDirectory(dir)
         } else if (Files.exists(dir.toPath(), NOFOLLOW_LINKS)) {
             if (Files.isSymbolicLink(documents.toPath()) || !Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS))
-                throw IOException("텍스트 블록 폴더를 확인하지 못했어요.")
+                throw CodedIOException(ErrorCode.EDT_585)
         }
         return dir
     }
 
     private fun ensureDirectory(dir: File) {
         if (!Files.exists(dir.toPath(), NOFOLLOW_LINKS) && !dir.mkdirs() && !dir.isDirectory)
-            throw IOException("텍스트 블록 폴더를 만들지 못했어요.")
+            throw CodedIOException(ErrorCode.EDT_586)
         if (!Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS))
-            throw IOException("텍스트 블록 폴더를 확인하지 못했어요.")
+            throw CodedIOException(ErrorCode.EDT_585)
     }
 
     private fun requirePage(page: Int) {
-        if (page !in 0..TypedBlock.MAX_PAGE) throw IOException("텍스트 블록의 쪽 번호가 올바르지 않아요.")
+        if (page !in 0..TypedBlock.MAX_PAGE) throw CodedIOException(ErrorCode.EDT_587)
     }
 
     private fun read(row: Row): TypedBlock {
@@ -235,7 +237,7 @@ internal class TypedBlocks internal constructor(private val documents: File) {
         it.toLong().takeIf { v -> v.toDouble() == it.toDouble() }
     }
 
-    private fun corruption(row: Row) = IOException("${row.page + 1}쪽에 읽을 수 없는 텍스트 블록이 있어요.")
+    private fun corruption(row: Row) = CodedIOException(ErrorCode.EDT_588, row.page + 1)
 
     private fun encode(block: TypedBlock): JSONObject {
         val plain = block.rich.isPlain && block.role == TextRole.BOX

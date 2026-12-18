@@ -234,7 +234,7 @@ internal class RecordingsUi(
             running = null
             finish()
             if (cancelled || activity.isFinishing || activity.isDestroyed) return@start
-            outcome.onFailure { tell(it.message?.takeIf { m -> m.endsWith("요.") } ?: activity.getString(R.string.ui_could_not_transcribe)) }
+            outcome.onFailure { tell(it.shownKnown(activity) ?: activity.getString(R.string.ui_could_not_transcribe)) }
             outcome.onSuccess { result ->
                 val text = result.text().trim()
                 if (text.isEmpty()) { tell(activity.getString(R.string.ui_no_speech_recognized_try_another_language)); return@onSuccess }

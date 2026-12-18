@@ -21,6 +21,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONArray
 import org.json.JSONObject
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
+import kr.penlens.error.Coded
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorText
+import kr.penlens.error.ErrorLog
 
 private const val ISSUER = "https://auth.openai.com"
 private const val RESOURCE = "https://api.openai.com/v1"
@@ -37,13 +43,19 @@ private fun decode(value: String) = Base64.getUrlDecoder().decode(value)
 private fun form(vararg pairs: Pair<String, String>) = pairs.joinToString("&") {
     URLEncoder.encode(it.first, "UTF-8") + "=" + URLEncoder.encode(it.second, "UTF-8")
 }
-private fun checkOAuth(condition: Boolean, message: String) {
-    if (!condition) throw ChatGptOAuthException(message)
+private fun checkOAuth(condition: Boolean, code: ErrorCode) {
+    if (!condition) throw ChatGptOAuthException(code.line())
 }
 private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 private fun token(value: String) = value.isNotBlank() && value.length <= 32768 && value.all { it.code in 33..126 }
 
-class ChatGptOAuthException(message: String, val invalidGrant: Boolean = false) : Exception(message)
+class ChatGptOAuthException(line: ErrorLine, val invalidGrant: Boolean = false) : Exception(line.korean), Coded {
+    constructor(message: String, invalidGrant: Boolean = false) : this(ErrorText.app(message), invalidGrant)
+    override val errorCode = line.code
+    override val errorArguments = line.arguments
+    override val errorSuffix = line.suffix
+    override val errorForeign = line.foreign
+}
 
 class ChatGptSession internal constructor(
     val accessToken: String,
@@ -76,9 +88,9 @@ class ChatGptSession internal constructor(
                 checkOAuth(CLIENT.matches(session.clientId) && HOST.matches(session.hostId) &&
                     session.subject.isNotBlank() && token(session.accessToken) && token(session.refreshToken) &&
                     token(session.idToken) && PLAN in session.scopes && "resource.invoke" in session.scopes,
-                    "저장된 ChatGPT 연결이 올바르지 않습니다.")
+                    ErrorCode.CHT_543)
                 return session
-            } catch (_: Exception) { throw ChatGptOAuthException("저장된 ChatGPT 연결이 올바르지 않습니다.") }
+            } catch (_: Exception) { throw ChatGptOAuthException(ErrorCode.CHT_543.line()) }
         }
     }
 }
@@ -94,7 +106,7 @@ class ChatGptOAuth internal constructor(private val http: (String, String?) -> J
 
     fun start(hostId: String, previous: ChatGptSession? = null): Attempt {
         checkOAuth(HOST.matches(hostId) && (previous == null || previous.hostId == hostId),
-            "ChatGPT 연결의 기기 식별자가 올바르지 않습니다.")
+            ErrorCode.CHT_564)
         return Attempt(hostId, previous)
     }
 
@@ -124,24 +136,24 @@ class ChatGptOAuth internal constructor(private val http: (String, String?) -> J
         }
 
         fun complete(): ChatGptSession {
-            checkOAuth(consumed.compareAndSet(false, true), "이미 처리한 ChatGPT 로그인입니다.")
+            checkOAuth(consumed.compareAndSet(false, true), ErrorCode.CHT_565)
             val callback = try { await() } finally { listener.close() }
-            checkOAuth(!canceled.get(), "ChatGPT 로그인을 취소했습니다.")
-            checkOAuth(!callback.containsKey("error"), "ChatGPT 로그인이 승인되지 않았습니다.")
+            checkOAuth(!canceled.get(), ErrorCode.CHT_566)
+            checkOAuth(!callback.containsKey("error"), ErrorCode.CHT_567)
             val issued = callback["client_id"] ?: previous?.clientId.orEmpty()
             val code = callback["code"].orEmpty()
             checkOAuth(CLIENT.matches(issued) && (previous == null || issued == previous.clientId) &&
-                code.length <= 4096 && token(code), "ChatGPT 로그인 응답이 올바르지 않습니다.")
+                code.length <= 4096 && token(code), ErrorCode.CHT_568)
             val result = http("/api/accounts/oauth/token", form("grant_type" to "authorization_code",
                 "client_id" to issued, "code" to code, "code_verifier" to verifier,
                 "redirect_uri" to redirect, "resource" to RESOURCE))
-            checkOAuth(!canceled.get(), "ChatGPT 로그인을 취소했습니다.")
+            checkOAuth(!canceled.get(), ErrorCode.CHT_566)
             val now = System.currentTimeMillis()
             val idToken = result.optString("id_token")
             val identity = try { validateId(idToken, issued, nonce, http("/.well-known/jwks.json", null), now) }
-                catch (_: Exception) { throw ChatGptOAuthException("ChatGPT 계정 확인에 실패했습니다.") }
-            checkOAuth(previous == null || previous.subject == identity.first, "선택한 ChatGPT 계정과 일치하지 않습니다.")
-            checkOAuth(!canceled.get(), "ChatGPT 로그인을 취소했습니다.")
+                catch (_: Exception) { throw ChatGptOAuthException(ErrorCode.CHT_544.line()) }
+            checkOAuth(previous == null || previous.subject == identity.first, ErrorCode.CHT_569)
+            checkOAuth(!canceled.get(), ErrorCode.CHT_566)
             return session(result, issued, identity.first, identity.second, hostId, idToken, now)
         }
 
@@ -172,29 +184,29 @@ class ChatGptOAuth internal constructor(private val http: (String, String?) -> J
                                     "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n").toByteArray())
                                 write(body); flush()
                             }
-                        } catch (_: Exception) {  }
+                        } catch (e: Exception) { ErrorLog.swallowed(e, "ChatGptOAuth.callbackPage") }
                         if (accepted != null) return accepted
                     }
                 }
             } catch (_: java.net.SocketException) {
-                if (!canceled.get()) throw ChatGptOAuthException("ChatGPT 로그인 연결이 끊겼습니다.")
+                if (!canceled.get()) throw ChatGptOAuthException(ErrorCode.CHT_545.line())
             }
-            throw ChatGptOAuthException(if (canceled.get()) "ChatGPT 로그인을 취소했습니다." else "ChatGPT 로그인 시간이 초과됐습니다.")
+            throw ChatGptOAuthException((if (canceled.get()) ErrorCode.CHT_566 else ErrorCode.CHT_570).line())
         }
     }
 
     @Synchronized
     fun refresh(session: ChatGptSession): ChatGptSession {
         val hook = sharedSession
-        val currentSession = if (hook == null) session else hook(session, false) ?: throw ChatGptOAuthException("ChatGPT에 다시 로그인해 주세요.")
+        val currentSession = if (hook == null) session else hook(session, false) ?: throw ChatGptOAuthException(ErrorCode.CHT_097.line())
         var used = currentSession
         val renewed = try { renew(currentSession) } catch (error: ChatGptOAuthException) {
             if (!error.invalidGrant) throw error
             val latest = sharedSession?.invoke(currentSession, true)
             if (latest == null || latest.refreshToken == currentSession.refreshToken || latest.subject != currentSession.subject)
-                throw ChatGptOAuthException("ChatGPT에 다시 로그인해 주세요.")
+                throw ChatGptOAuthException(ErrorCode.CHT_097.line())
             used = latest
-            try { renew(latest) } catch (_: ChatGptOAuthException) { throw ChatGptOAuthException("ChatGPT에 다시 로그인해 주세요.") }
+            try { renew(latest) } catch (_: ChatGptOAuthException) { throw ChatGptOAuthException(ErrorCode.CHT_097.line()) }
         }
         onRefreshed?.invoke(used, renewed)
         return renewed
@@ -203,7 +215,7 @@ class ChatGptOAuth internal constructor(private val http: (String, String?) -> J
     private fun renew(session: ChatGptSession): ChatGptSession {
         val current = System.currentTimeMillis()
         checkOAuth(session.earliestRefreshAtMillis?.let { current >= it } ?: true,
-            "ChatGPT 세션을 아직 갱신할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+            ErrorCode.CHT_571)
         val result = http("/api/accounts/oauth/token", form("grant_type" to "refresh_token",
             "client_id" to session.clientId, "refresh_token" to session.refreshToken, "resource" to RESOURCE))
         return session(result, session.clientId, session.subject, session.email, session.hostId, session.idToken,
@@ -224,8 +236,8 @@ private fun session(json: JSONObject, client: String, subject: String, email: St
     val early = json.optLong("earliest_refresh_at").takeIf { it in 1..253402300799 }
     val permissions = scopes(json.optString("scope"))
     checkOAuth(token(access) && token(refresh) && expiration in 1..2_592_000 &&
-        json.optString("token_type").equals("Bearer", true), "ChatGPT 토큰 응답이 올바르지 않습니다.")
-    checkOAuth(PLAN in permissions && "resource.invoke" in permissions, "ChatGPT 플랜 사용 권한을 받지 못했습니다.")
+        json.optString("token_type").equals("Bearer", true), ErrorCode.CHT_572)
+    checkOAuth(PLAN in permissions && "resource.invoke" in permissions, ErrorCode.CHT_573)
     return ChatGptSession(access, refresh, idToken, now + expiration * 1000L, client, subject, email, host, permissions,
         early?.times(1000))
 }
@@ -314,7 +326,7 @@ private fun request(path: String, body: String?): JSONObject {
         val code = connection.responseCode
         if (code != 200) {
             val error = runCatching { connection.errorStream?.use { it.readNBytes(262144).toString(Charsets.UTF_8) }?.let(::JSONObject) }.getOrNull()
-            throw ChatGptOAuthException("ChatGPT 연결 요청이 거부됐어요 (HTTP $code).", code == 401 || error?.optString("error") == "invalid_grant")
+            throw ChatGptOAuthException(ErrorCode.CHT_057.line(code), code == 401 || error?.optString("error") == "invalid_grant")
         }
         if (path.endsWith("/revoke")) return JSONObject()
         return connection.inputStream.use { stream ->
@@ -323,12 +335,12 @@ private fun request(path: String, body: String?): JSONObject {
             while (true) {
                 val count = stream.read(chunk)
                 if (count < 0) break
-                checkOAuth(buf.size() + count <= 262144, "ChatGPT 응답이 너무 큽니다.")
+                checkOAuth(buf.size() + count <= 262144, ErrorCode.CHT_574)
                 buf.write(chunk, 0, count)
             }
             JSONObject(buf.toString("UTF-8"))
         }
     } catch (e: ChatGptOAuthException) { throw e }
-    catch (_: Exception) { throw ChatGptOAuthException("ChatGPT 로그인 서버에 연결하지 못했습니다.") }
+    catch (_: Exception) { throw ChatGptOAuthException(ErrorCode.CHT_546.line()) }
     finally { connection.disconnect() }
 }

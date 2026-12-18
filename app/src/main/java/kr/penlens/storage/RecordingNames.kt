@@ -7,6 +7,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 object RecordingNames {
     const val NAME = "penlens-recordings-v1.json"
@@ -26,9 +28,9 @@ object RecordingNames {
     fun integer(value: Any?): Long = when (value) {
         is Int -> value.toLong()
         is Long -> value
-        else -> throw IOException("녹음 정보의 정수 값이 올바르지 않아요.")
+        else -> throw CodedIOException(ErrorCode.TRN_541)
     }
-    fun string(value: Any?): String = value as? String ?: throw IOException("녹음 정보의 문자열이 올바르지 않아요.")
+    fun string(value: Any?): String = value as? String ?: throw CodedIOException(ErrorCode.TRN_542)
     fun json(bytes: ByteArray): JSONObject = JSONObject(Charsets.UTF_8.newDecoder()
         .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
         .decode(java.nio.ByteBuffer.wrap(bytes)).toString())
@@ -108,7 +110,7 @@ object RecordingDeletions {
         val transcripts = index?.recordings.orEmpty().filter { it.file in deleted }
             .flatMap { it.transcripts }.map { it.file }.toSet()
         fun remove(file: File) {
-            if (!file.deleteRecursively() && file.exists()) throw IOException("삭제된 녹음의 복구본을 정리하지 못했어요.")
+            if (!file.deleteRecursively() && file.exists()) throw CodedIOException(ErrorCode.TRN_543)
         }
         recordings.listFiles().orEmpty().filter { it.name.substringBefore('.') + ".m4a" in deleted }.forEach(::remove)
         attachments.listFiles().orEmpty().filter { file ->

@@ -7,6 +7,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class PageBookmarks(private val documents: File) {
     constructor(context: Context) : this(File(context.applicationContext.filesDir, "documents"))
@@ -40,7 +42,7 @@ internal class PageBookmarks(private val documents: File) {
         return dir
     }
 
-    private fun bad() = IOException("북마크를 저장하지 못했어요.")
+    private fun bad() = CodedIOException(ErrorCode.EDT_547)
 
     companion object {
         const val NAME = "penlens-page-bookmarks-v1.json"

@@ -8,6 +8,8 @@ import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class DriveChanges private constructor(private val directory: File) {
     private val files = linkedMapOf<String, RemoteFolder.ObjectInfo>()
@@ -26,7 +28,7 @@ internal class DriveChanges private constructor(private val directory: File) {
         .put("tag", item.tag ?: JSONObject.NULL).put("created", item.created).put("properties", JSONObject(item.properties))
     private fun decoded(o: JSONObject): RemoteFolder.ObjectInfo {
         val id = o.getString("id"); val name = o.getString("name"); val size = o.getLong("size")
-        if (!ID.matches(id) || !REMOTE_NAME.matches(name) || size < 0) throw IOException("Drive 파일 색인을 읽지 못했어요.")
+        if (!ID.matches(id) || !REMOTE_NAME.matches(name) || size < 0) throw CodedIOException(ErrorCode.DRV_504)
         val props = o.optJSONObject("properties") ?: JSONObject()
         return RemoteFolder.ObjectInfo(name, id, if (o.isNull("tag")) null else o.getString("tag"), size, o.optString("created"),
             props.keys().asSequence().associateWith { props.getString(it) })
@@ -52,7 +54,7 @@ internal class DriveChanges private constructor(private val directory: File) {
         rows.mkdirs()
         val updates = tx.getJSONArray("updates")
         repeat(updates.length()) { i ->
-            val o = updates.getJSONObject(i); val id = o.getString("id"); if (!ID.matches(id)) throw IOException("Drive 파일 색인이 손상됐어요.")
+            val o = updates.getJSONObject(i); val id = o.getString("id"); if (!ID.matches(id)) throw CodedIOException(ErrorCode.DRV_505)
             if (o.optBoolean("removed", false)) rows.resolve("$id.json").delete()
             else atomic(rows.resolve("$id.json"), o.toString().toByteArray())
         }
@@ -128,19 +130,19 @@ internal class DriveChanges private constructor(private val directory: File) {
             val path = "/drive/v3/files?spaces=appDataFolder&pageSize=1000&q=${enc(query)}&fields=${enc("nextPageToken,incompleteSearch,files($FIELDS)")}" +
                 (page?.let { "&pageToken=${enc(it)}" } ?: "")
             val reply = drive.call("GET", path) { conn, code -> if (code != 200) drive.failed(conn, code); drive.json(drive.body(conn)) }
-            if (reply.optBoolean("incompleteSearch", false)) throw IOException("Drive 파일 목록이 완전하지 않아 동기화하지 않았어요.")
+            if (reply.optBoolean("incompleteSearch", false)) throw CodedIOException(ErrorCode.DRV_506)
             val list = reply.getJSONArray("files")
             repeat(list.length()) { remote(list.getJSONObject(it))?.let(all::add) }
-            if (all.size > 1_000_000) throw IOException("Drive 파일 목록이 너무 커요.")
+            if (all.size > 1_000_000) throw CodedIOException(ErrorCode.DRV_507)
             page = reply.optString("nextPageToken").takeIf { it.isNotEmpty() }
-            if (page != null && !seen.add(page!!)) throw IOException("Drive 목록 토큰이 반복돼요.")
+            if (page != null && !seen.add(page!!)) throw CodedIOException(ErrorCode.DRV_508)
         } while (page != null)
         return all
     }
     private fun changes(drive: DriveFolder, start: String, updates: MutableMap<String, RemoteFolder.ObjectInfo?>): Pair<String, Map<String, RemoteFolder.ObjectInfo?>> {
         var page = start; val seen = mutableSetOf<String>()
         while (true) {
-            if (!seen.add(page)) throw IOException("Drive 변경 토큰이 반복돼요.")
+            if (!seen.add(page)) throw CodedIOException(ErrorCode.DRV_509)
             val path = "/drive/v3/changes?pageToken=${enc(page)}&spaces=appDataFolder&restrictToMyDrive=false&includeRemoved=true&pageSize=1000&fields=" +
                 enc("nextPageToken,newStartPageToken,changes(fileId,removed,time,file($FIELDS))")
             val reply = drive.call("GET", path) { conn, code ->
@@ -159,7 +161,7 @@ internal class DriveChanges private constructor(private val directory: File) {
             val next = reply.optString("nextPageToken")
             if (next.isNotEmpty()) { page = next; continue }
             val token = reply.optString("newStartPageToken")
-            if (token.isEmpty()) throw IOException("Drive 변경 토큰이 없어요.")
+            if (token.isEmpty()) throw CodedIOException(ErrorCode.DRV_510)
             return token to updates
         }
     }
@@ -173,7 +175,7 @@ internal class DriveChanges private constructor(private val directory: File) {
         fun remote(o: JSONObject): RemoteFolder.ObjectInfo? {
             val name = o.optString("name"); if (!REMOTE_NAME.matches(name) || o.optBoolean("trashed", false)) return null
             val id = o.getString("id"); val version = o.getString("version"); val size = o.optString("size", "0").toLongOrNull()
-            if (!ID.matches(id) || version.toLongOrNull() == null || size == null || size < 0) throw IOException("Drive 파일 메타데이터가 올바르지 않아요.")
+            if (!ID.matches(id) || version.toLongOrNull() == null || size == null || size < 0) throw CodedIOException(ErrorCode.DRV_511)
             val props = o.optJSONObject("properties") ?: JSONObject()
             return RemoteFolder.ObjectInfo(name, id, "\"$id.$version\"", size, o.optString("createdTime"), props.keys().asSequence().associateWith { props.getString(it) })
         }

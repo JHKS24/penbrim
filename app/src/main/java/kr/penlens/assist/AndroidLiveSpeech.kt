@@ -22,6 +22,9 @@ import kr.penlens.audio.PcmQueue
 import kr.penlens.audio.PcmResampler
 import kr.penlens.audio.PcmSink
 import kr.penlens.audio.pcmBytes
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
 
 class AndroidLiveSpeech(
     context: Context,
@@ -46,9 +49,9 @@ class AndroidLiveSpeech(
     override fun start(languages: List<String>, listener: LiveSpeech.Listener, hints: List<String>) = onMain {
         if (running) return@onMain
         this.listener = listener
-        if (!capture.permitted) { listener.state(LiveSpeech.State.UNAVAILABLE, "마이크 권한이 필요해요."); return@onMain }
+        if (!capture.permitted) { listener.state(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_610.line()); return@onMain }
         if (!SpeechRecognizerLease.acquire(this)) {
-            listener.state(LiveSpeech.State.UNAVAILABLE, "다른 음성 인식이 끝난 뒤 다시 시작해 주세요."); return@onMain
+            listener.state(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_617.line()); return@onMain
         }
         language = languages.firstOrNull()?.takeIf { it.isNotBlank() } ?: "ko-KR"
         wanted = true; running = true; retries = 0
@@ -93,7 +96,7 @@ class AndroidLiveSpeech(
                 val onDevice = available == LiveSpeech.Availability.ON_DEVICE
                 if (!onDevice && (!onlineAllowed() || !SpeechRecognizer.isRecognitionAvailable(context))) {
                     runCatching { probe?.destroy() }
-                    end(LiveSpeech.State.UNAVAILABLE, "기기 음성 모델이 아직 준비되지 않았어요.")
+                    end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_618.line())
                     return@checkAvailability
                 }
                 val current = Session(onDevice, probe)
@@ -101,7 +104,7 @@ class AndroidLiveSpeech(
                 current.start()
             } catch (_: Exception) {
                 runCatching { probe?.destroy() }
-                end(LiveSpeech.State.UNAVAILABLE, "음성 인식을 시작할 수 없어요.")
+                end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_619.line())
             }
         }
     }
@@ -113,17 +116,17 @@ class AndroidLiveSpeech(
         session = null
         if (!wanted) { end(LiveSpeech.State.STOPPED); return }
         when (error) {
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { end(LiveSpeech.State.UNAVAILABLE, "마이크 권한이 필요해요."); return }
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> { end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_610.line()); return }
             SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
-                end(LiveSpeech.State.UNAVAILABLE, "이 언어의 음성 모델을 사용할 수 없어요."); return
+                end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_620.line()); return
             }
             SpeechRecognizer.ERROR_AUDIO -> {
-                end(LiveSpeech.State.UNAVAILABLE, "이 음성 인식기는 앱이 전달하는 소리를 받을 수 없어요."); return
+                end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_621.line()); return
             }
         }
         if (error != null && error !in listOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) retries++
         if ((current.onDevice && error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && retries > 1) || retries > 6) {
-            end(LiveSpeech.State.UNAVAILABLE, "음성 인식기에 연결할 수 없어요. 잠시 뒤 다시 시도해 주세요.")
+            end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_622.line())
             return
         }
         val busy = error in listOf(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS, SpeechRecognizer.ERROR_CLIENT)
@@ -133,7 +136,7 @@ class AndroidLiveSpeech(
         main.postDelayed({ if (wanted && token == generation) begin() }, delay)
     }
 
-    private fun end(state: LiveSpeech.State, detail: String? = null) {
+    private fun end(state: LiveSpeech.State, detail: ErrorLine? = null) {
         wanted = false; running = false; generation++
         session?.dispose(); session = null
         if (!probing) SpeechRecognizerLease.release(this)
@@ -162,10 +165,10 @@ class AndroidLiveSpeech(
                 if (session !== this@Session || disposed) return
                 if (!wanted) return
                 if (SystemClock.elapsedRealtime() - lastWrite > 8_000) {
-                    end(LiveSpeech.State.UNAVAILABLE, "이 음성 인식기는 앱이 전달하는 소리에 응답하지 않아요.")
+                    end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_623.line())
                 } else if (unheardSamples.get() >= MicCapture.SAMPLE_RATE * 8) {
                     if (unheardRestarts >= 3) {
-                        end(LiveSpeech.State.UNAVAILABLE, "이 음성 인식기는 앱이 전달하는 소리에 응답하지 않아요.")
+                        end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_623.line())
                     } else {
                         unheardRestarts++
                         terminal(this@Session)
@@ -192,14 +195,14 @@ class AndroidLiveSpeech(
         override fun pcm(samples: ShortArray, count: Int, sampleRate: Int, firstSampleNanos: Long) =
             queue.offer(samples, count, sampleRate, firstSampleNanos)
         override fun failed(error: IOException) = onMain {
-            if (session === this) end(LiveSpeech.State.UNAVAILABLE, "마이크 소리를 읽을 수 없어요.")
+            if (session === this) end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_611.line())
         }
 
         private fun feed() {
             if (disposed) return
             val hold = try { capture.acquire(this) }
             catch (_: Exception) {
-                onMain { if (!disposed && session === this) end(LiveSpeech.State.UNAVAILABLE, "마이크 소리를 읽을 수 없어요.") }
+                onMain { if (!disposed && session === this) end(LiveSpeech.State.UNAVAILABLE, ErrorCode.TRN_611.line()) }
                 return
             }
             val keep = synchronized(this) {

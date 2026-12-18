@@ -17,6 +17,8 @@ import org.json.JSONArray
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal data class ClipboardSelection(val aspect: Float, val bounds: Region, val ink: List<Stroke>,
     val boxes: List<TypedBlock>, val pictures: List<Picture>) {
@@ -62,7 +64,7 @@ internal class SelectionClipboard(private val context: Context) {
     fun copy(selection: ClipboardSelection): ClipData {
         val token = UUID.randomUUID().toString()
         val dir = File(root, token)
-        if (!dir.mkdirs()) throw IOException("복사할 공간이 부족해요.")
+        if (!dir.mkdirs()) throw CodedIOException(ErrorCode.EDT_565)
         var complete = false
         val preview = File(previews, "$token.png")
         try {
@@ -88,7 +90,7 @@ internal class SelectionClipboard(private val context: Context) {
                     val bitmap = PagePainter.image(PagePainter.Page(selection.aspect, null, text = selection.boxes,
                         ink = selection.ink, images = bitmaps, background = Color.TRANSPARENT), b, width)
                     try {
-                        preview.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("그림을 복사하지 못했어요.") }
+                        preview.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw CodedIOException(ErrorCode.EDT_566) }
                     } finally { bitmap.recycle() }
                 } finally { bitmaps.forEach { it.second.recycle() } }
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.note-files", preview)
@@ -153,7 +155,7 @@ internal class SelectionClipboard(private val context: Context) {
                 val end = value.offsetByCodePoints(start, count)
                 val text = value.substring(start, end)
                 if (text.isNotBlank()) {
-                    if (!TypedBlock.validText(text)) throw IOException("이 글에 붙여 넣을 수 없는 문자가 있어요.")
+                    if (!TypedBlock.validText(text)) throw CodedIOException(ErrorCode.EDT_567)
                     val h = (TypedBlockPainter.height(text, RichText.PLAIN, 1000f * w) / 1000f * aspect).coerceAtLeast(.05f)
                     boxes += TypedBlock(UUID.randomUUID().toString(), 0, Region(0f, bottom, w, bottom + h), text, System.currentTimeMillis())
                     bottom += h + .015f; width = maxOf(width, w)
@@ -163,13 +165,13 @@ internal class SelectionClipboard(private val context: Context) {
         }
         fun putImage(uri: Uri) {
             if (uri.scheme != "content")
-                throw IOException("클립보드 그림을 읽을 수 없어요. 원본 앱에서 다시 복사해 주세요.")
+                throw CodedIOException(ErrorCode.EDT_568)
             val bitmap = decode(ImageDecoder.createSource(resolver, uri))
             try {
                 val w = minOf(.5f, .5f * bitmap.width / (bitmap.height * aspect))
                 val h = w * bitmap.height / bitmap.width * aspect
                 val file = File(scratch, "${pictures.size}.png")
-                file.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("사진을 저장하지 못했어요.") }
+                file.outputStream().use { if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) throw CodedIOException(ErrorCode.EDT_058) }
                 pictures += ClipboardSelection.Picture(Region(0f, bottom, w, bottom + h), "png", file)
                 bottom += h + .015f; width = maxOf(width, w)
             } finally { bitmap.recycle() }
@@ -191,13 +193,13 @@ internal class SelectionClipboard(private val context: Context) {
                 for (span in html.getSpans(0, html.length, ImageSpan::class.java).sortedBy { html.getSpanStart(it) }) {
                     putText(html.subSequence(from, html.getSpanStart(span)))
                     val image = span.source?.let(Uri::parse)
-                    putImage(image ?: throw IOException("클립보드의 그림을 읽지 못했어요."))
+                    putImage(image ?: throw CodedIOException(ErrorCode.EDT_569))
                     from = html.getSpanEnd(span)
                 }
                 putText(html.subSequence(from, html.length))
             } else if (item.text != null) putText(item.text)
         }
-        if (pictures.isEmpty() && boxes.isEmpty()) throw IOException("붙여 넣을 수 있는 글이나 그림이 없어요.")
+        if (pictures.isEmpty() && boxes.isEmpty()) throw CodedIOException(ErrorCode.EDT_570)
         return ClipboardSelection(aspect, Region(0f, 0f, width, bottom - .015f), emptyList(), boxes, pictures)
     }
 

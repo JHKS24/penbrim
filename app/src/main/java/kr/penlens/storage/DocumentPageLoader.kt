@@ -13,6 +13,9 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.checkCoded
 
 internal class DocumentPageLoader(context: Context,
     private val externalInvalidation: (String) -> Unit = DocumentTextRevisions::replace,
@@ -34,7 +37,7 @@ internal class DocumentPageLoader(context: Context,
             val result = runCatching {
                 val revision = DocumentTextRevisions.current(book.id)
                 if (revision.pending) throw DocumentTextSnapshots.Obsolete()
-                val live = storage.notebooks().firstOrNull { it.id == book.id } ?: throw java.io.IOException("노트 정보를 다시 열어 주세요.")
+                val live = storage.notebooks().firstOrNull { it.id == book.id } ?: throw CodedIOException(ErrorCode.EDT_530)
                 val order = projection?.takeIf { it.id == live.id && it.revision == revision.order && it.pages == live.pages }?.slots
                     ?: layout.order(live).also {
                         if (!DocumentTextRevisions.matches(revision)) throw DocumentTextSnapshots.Obsolete()
@@ -48,7 +51,7 @@ internal class DocumentPageLoader(context: Context,
                             val latch = CountDownLatch(1)
                             var text = emptyMap<Int, String>()
                             pdf.texts(book.id, order) { text = it; latch.countDown() }
-                            check(latch.await(15, TimeUnit.SECONDS)) { "PDF의 글을 읽지 못했어요." }
+                            checkCoded(latch.await(15, TimeUnit.SECONDS), ErrorCode.EDT_531)
                             text
                         }
                     }, expectedRevision = revision)

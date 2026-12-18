@@ -7,6 +7,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class NotebookStage(val book: Notebook, val directory: File,
     private val pending: Map<Int, List<Stroke>>, private val legacy: Map<Int, String>,
@@ -21,7 +23,7 @@ internal class NotebookStage(val book: Notebook, val directory: File,
     class Copies : Closeable {
         private val open = mutableListOf<Pair<java.io.InputStream, File>>()
         fun link(from: File, to: File) {
-            if (!Files.isRegularFile(from.toPath(), NOFOLLOW_LINKS)) throw IOException("백업 파일을 확인하지 못했어요.")
+            if (!Files.isRegularFile(from.toPath(), NOFOLLOW_LINKS)) throw CodedIOException(ErrorCode.EDT_545)
             to.parentFile!!.mkdirs()
             try { Files.createLink(to.toPath(), from.toPath()) }
             catch (_: UnsupportedOperationException) { open += from.inputStream() to to }
@@ -33,7 +35,7 @@ internal class NotebookStage(val book: Notebook, val directory: File,
 
     companion object {
         fun link(from: File, to: File) {
-            if (!Files.isRegularFile(from.toPath(), NOFOLLOW_LINKS)) throw IOException("백업 파일을 확인하지 못했어요.")
+            if (!Files.isRegularFile(from.toPath(), NOFOLLOW_LINKS)) throw CodedIOException(ErrorCode.EDT_545)
             to.parentFile!!.mkdirs()
             try { Files.createLink(to.toPath(), from.toPath()) }
             catch (_: UnsupportedOperationException) { from.copyTo(to) }

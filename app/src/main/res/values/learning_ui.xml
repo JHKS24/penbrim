@@ -40,7 +40,7 @@
     <string name="art_offline_formats">"이미지, HTML, SVG, 빌드된 ZIP은 오프라인으로 열려요. 공유 링크는 원본으로 이동하는 북마크예요."</string>
     <string name="art_open_chat">"아티팩트 AI 채팅 열기"</string>
     <string name="art_open_link">"공유 링크 열기"</string>
-    <string name="art_paste_image_code">"이미지·코드 붙여넣기"</string>
+    <string name="art_paste_image_code">"이미지와 코드 붙여넣기"</string>
     <string name="art_redo_ink">"필기 다시 실행"</string>
     <string name="art_run">"실행"</string>
     <string name="art_run_scripts">"스크립트 실행"</string>
@@ -106,6 +106,7 @@
     <string name="speech_openai_dictation">"OpenAI 받아쓰기"</string>
     <string name="speech_restart_failed">"음성 인식을 다시 시작하지 못했어요. 잠시 뒤 다시 켜 주세요."</string>
     <string name="speech_start_failed">"받아쓰기를 시작하지 못했어요."</string>
+    <string name="speech_reconnecting">"음성 연결을 다시 시도하고 있어요. 확인하지 못한 구간은 다시 보내지 않아요."</string>
     <string name="speech_stopped">"받아쓰기를 멈췄어요."</string>
     <string name="speech_unavailable">"이 기기에는 음성 인식이 없어요."</string>
     <string name="speech_unavailable_switch">"이 기기에는 음성 인식이 없어요. OpenAI로 바꾸면 받아쓸 수 있어요."</string>

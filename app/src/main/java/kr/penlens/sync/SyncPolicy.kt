@@ -1,5 +1,9 @@
 package kr.penlens.sync
 
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.ErrorText
+
 internal class SyncPolicy(var idleMs: Long = 30_000) {
     private data class Dirty(val generation: Long, val last: Long, val first: Long,
                              val attempts: Int = 0, val retryAt: Long = 0)
@@ -70,5 +74,8 @@ internal object SyncRetry {
     }
 }
 
-internal class SyncHttpFailure(message: String, val permanent: Boolean, val retryAfterMs: Long = 0,
-                               val folderWide: Boolean = true) : java.io.IOException(message)
+internal class SyncHttpFailure(line: ErrorLine, val permanent: Boolean, val retryAfterMs: Long = 0,
+                               val folderWide: Boolean = true, cause: Throwable? = null) : CodedIOException(line, cause) {
+    constructor(message: String, permanent: Boolean, retryAfterMs: Long = 0, folderWide: Boolean = true) :
+        this(ErrorText.app(message), permanent, retryAfterMs, folderWide)
+}

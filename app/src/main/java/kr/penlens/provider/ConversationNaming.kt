@@ -1,6 +1,8 @@
 package kr.penlens.provider
 
 import kr.penlens.context.Quotes
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.line
 
 internal object ConversationNaming {
     fun instruction(language: String) = "Name the conversation in $language, like a tab on a notebook: what it is about, " +
@@ -25,6 +27,6 @@ internal fun conversationName(raw: String): String {
     name = name.replace(Regex("(?U)\\s+"), " ").trim()
     val points = name.codePoints().limit(40).toArray()
     name = String(points, 0, points.size).trimEnd()
-    if (name.isEmpty()) throw ApiProblem("이름을 받지 못했어요.")
+    if (name.isEmpty()) throw ApiProblem(ErrorCode.CHT_051.line())
     return name
 }

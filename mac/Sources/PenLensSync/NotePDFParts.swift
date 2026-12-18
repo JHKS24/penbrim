@@ -46,6 +46,11 @@ extension NoteContent {
         }
     }
 
+    func same(_ page: NotePDFParts.Page) -> Bool {
+        let now = pdfPart(slot: page.slot)
+        return now.source == page.source && now.strokes == page.strokes && now.pictures == page.pictures && now.texts == page.texts
+    }
+
     func keeps(_ page: NotePDFParts.Page) -> Bool {
         lock.withLock {
             guard page.source == (note.kind == .pdf ? pdfSources[page.slot] ?? page.slot : nil),

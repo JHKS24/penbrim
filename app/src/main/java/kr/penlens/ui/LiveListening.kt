@@ -7,6 +7,7 @@ import android.os.Looper
 import android.widget.Toast
 import kr.penlens.R
 import kr.penlens.assist.LiveSpeech
+import kr.penlens.error.ErrorLine
 
 internal interface SpeechEngines {
     fun device(): LiveSpeech
@@ -287,7 +288,7 @@ internal class LiveListening(private val activity: Activity, private val engines
             onChange?.invoke()
         }
 
-        override fun state(state: LiveSpeech.State, detail: String?) {
+        override fun state(state: LiveSpeech.State, detail: ErrorLine?) {
             val ended = state == LiveSpeech.State.STOPPED || state == LiveSpeech.State.UNAVAILABLE || state == LiveSpeech.State.FAILED
             if (token !== session) {
                 val endedDrain = if (ended) draining.remove(token) else null
@@ -299,13 +300,14 @@ internal class LiveListening(private val activity: Activity, private val engines
                 return
             }
             this@LiveListening.state = state
-            this@LiveListening.detail = detail
+            val said = detail?.let { ErrorShown.line(activity, it) }
+            this@LiveListening.detail = if (state == LiveSpeech.State.RECONNECTING) listOfNotNull(said, activity.getString(R.string.speech_reconnecting)).joinToString(" ") else said
             if (state == LiveSpeech.State.UNAVAILABLE || state == LiveSpeech.State.FAILED) {
                 val wasDictating = Use.DICTATION in uses
                 val wasPlacing = Use.PLACE in uses
                 uses.clear(); engine = null; session = null
-                if (wasDictating) tell(detail ?: activity.getString(R.string.speech_stopped))
-                if (wasPlacing) onPlaceEnded?.invoke(if (wasDictating) null else detail)
+                if (wasDictating) tell(said ?: activity.getString(R.string.speech_stopped))
+                if (wasPlacing) onPlaceEnded?.invoke(if (wasDictating) null else said)
             }
             onChange?.invoke()
         }
@@ -340,7 +342,7 @@ internal class LiveListening(private val activity: Activity, private val engines
         val languages = if (paid) listOf(language, if (language == KO) EN else KO) else listOf(language)
         runCatching { chosen.start(languages, listenerFor(chosen, token), hints()) }.onFailure {
             uses.clear(); engine = null; session = null
-            tell(it.message ?: activity.getString(R.string.speech_start_failed))
+            tell(it.shown(activity) ?: activity.getString(R.string.speech_start_failed))
         }
     }
 

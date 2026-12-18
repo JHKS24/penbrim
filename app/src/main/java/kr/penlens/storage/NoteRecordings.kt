@@ -10,6 +10,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.requireCoded
 
 class NoteRecordings(context: Context) {
     private val context = context.applicationContext
@@ -52,7 +55,7 @@ class NoteRecordings(context: Context) {
     fun rename(noteId: String, startedAt: Long, title: String?): Item? = synchronized(lock) {
         checkId(noteId)
         val clean = title?.trim()?.ifEmpty { null }
-        require(clean == null || (clean.length <= 120 && clean.none { it.isISOControl() })) { "녹음 이름은 120자까지 쓸 수 있어요." }
+        requireCoded(clean == null || (clean.length <= 120 && clean.none { it.isISOControl() }), ErrorCode.TRN_530)
         val index = load(noteId)
         val row = index.recordings.firstOrNull { it.file == "$startedAt.m4a" && audio(noteId, it.file).isFile } ?: return@synchronized null
         val updated = row.copy(title = clean)
@@ -87,7 +90,7 @@ class NoteRecordings(context: Context) {
     }
     internal fun mergeDeletions(noteId: String, incoming: Set<String>) = synchronized(lock) {
         checkId(noteId)
-        if (File(context.filesDir, "drive-only/$noteId.json").exists()) throw IOException("Drive에만 둔 노트를 먼저 받아 주세요.")
+        if (File(context.filesDir, "drive-only/$noteId.json").exists()) throw CodedIOException(ErrorCode.TRN_531)
         val old = RecordingDeletions.read(attachments(noteId))
         if (!old.containsAll(incoming)) {
             RecordingDeletions.write(attachments(noteId), old + incoming, staging())
@@ -96,7 +99,7 @@ class NoteRecordings(context: Context) {
         recover(noteId)
     }
     fun exportCopy(item: Item): File = synchronized(lock) {
-        val current = register(item.noteId, item.file) ?: throw IOException("녹음 파일이 없어요.")
+        val current = register(item.noteId, item.file) ?: throw CodedIOException(ErrorCode.TRN_532)
         val exports = File(context.cacheDir, "exports")
         val dayAgo = System.currentTimeMillis() - 86_400_000L
         exports.listFiles().orEmpty().filter { it.isDirectory && EXPORT_DIR.matches(it.name) && it.lastModified() < dayAgo }
@@ -121,7 +124,7 @@ class NoteRecordings(context: Context) {
         require(text.isNotBlank() && text.length <= 2_000_000 && text.toByteArray(Charsets.UTF_8).size <= 4 * 1024 * 1024)
         val index = load(noteId)
         val row = index.recordings.firstOrNull { it.file == item.file.name && audio(noteId, it.file).isFile }
-            ?: throw IOException("녹음 파일이 없어 전사를 저장하지 못했어요.")
+            ?: throw CodedIOException(ErrorCode.TRN_533)
         row.transcripts.firstOrNull { it.engine == engine && it.at == at }?.let {
             if (!File(attachments(noteId), it.file).isFile) {
                 publish(File(attachments(noteId), it.file), text.toByteArray(Charsets.UTF_8))
@@ -129,7 +132,7 @@ class NoteRecordings(context: Context) {
             }
             return@synchronized it.file
         }
-        require(row.transcripts.size < RecordingNames.MAX_TRANSCRIPTS) { "이 녹음의 전사 파일이 너무 많아요." }
+        requireCoded(row.transcripts.size < RecordingNames.MAX_TRANSCRIPTS, ErrorCode.TRN_534)
         val journal = File(context.filesDir, "recording-imports/$noteId/${item.startedAt}-$engine-$at.json")
         val name = if (journal.exists()) {
             JSONObject(RecordingNames.read(journal, 2048).toString(Charsets.UTF_8)).getString("file").also {
@@ -138,7 +141,7 @@ class NoteRecordings(context: Context) {
         } else {
             val engineLabel = when (engine) { "device" -> "기기"; "mac" -> "맥"; else -> "OpenAI" }
             "$at-${RecordingNames.safeTitle(row.title ?: "녹음 ${row.number}")} $engineLabel 전사.txt".also {
-                require(!File(attachments(noteId), it).exists()) { "같은 이름의 전사 파일이 있어요." }
+                requireCoded(!File(attachments(noteId), it).exists(), ErrorCode.TRN_535)
                 publish(journal, JSONObject().put("file", it).toString().toByteArray(Charsets.UTF_8))
             }
         }
@@ -150,7 +153,7 @@ class NoteRecordings(context: Context) {
     }
 
     private fun load(id: String, installed: Boolean = false): RecordingNames.Index {
-        if (!installed && File(context.filesDir, "drive-only/$id.json").exists()) throw IOException("Drive에만 둔 노트를 먼저 받아 주세요.")
+        if (!installed && File(context.filesDir, "drive-only/$id.json").exists()) throw CodedIOException(ErrorCode.TRN_531)
         val pending = File(context.filesDir, "recording-deletions/$id").listFiles().orEmpty().filter { it.name.matches(Regex("[0-9]{10,19}[.]json")) }
         for (journal in pending) {
             val row = RecordingNames.parse(RecordingNames.read(journal)).recordings.single()
@@ -173,7 +176,7 @@ class NoteRecordings(context: Context) {
         var next = old?.next ?: 1
         var rows = files.map { f ->
             old?.recordings?.firstOrNull { it.file == f.name } ?: run {
-                require(next < Int.MAX_VALUE) { "녹음 번호를 더 만들 수 없어요." }
+                requireCoded(next < Int.MAX_VALUE, ErrorCode.TRN_536)
                 RecordingNames.Row(f.name, next++, null, legacyLinks(id, f))
             }
         }
@@ -212,7 +215,7 @@ class NoteRecordings(context: Context) {
     private fun write(id: String, index: RecordingNames.Index, touch: Boolean = true) {
         publish(File(attachments(id), RecordingNames.NAME), RecordingNames.encode(index))
         changed(id)
-        if (!counters.edit().putString(id, index.next.toString()).commit()) throw IOException("녹음 번호를 저장하지 못했어요.")
+        if (!counters.edit().putString(id, index.next.toString()).commit()) throw CodedIOException(ErrorCode.TRN_537)
         if (touch) storage.notebooks().firstOrNull { it.id == id }?.let { storage.save(it.copy(modified = maxOf(System.currentTimeMillis(), it.modified + 1))) }
     }
     private fun changed(id: String) {
@@ -230,7 +233,7 @@ class NoteRecordings(context: Context) {
     }
     private fun reservedDelete(id: String, start: Long, body: () -> Unit) {
         val raw = audio(id, "$start.aac"); val owner = Any()
-        if (!RecordingSessions.reserve(raw, owner)) throw IOException("녹음 중인 파일은 지울 수 없어요.")
+        if (!RecordingSessions.reserve(raw, owner)) throw CodedIOException(ErrorCode.TRN_538)
         try { body() } finally { RecordingSessions.release(raw, owner) }
     }
     private fun finishDelete(id: String, start: Long, row: RecordingNames.Row, remember: Boolean = true) {
@@ -245,7 +248,7 @@ class NoteRecordings(context: Context) {
         }.forEach { removeTree(it) }
         (row.transcripts.map { it.file } + unfinished.map { it.name }).distinct().forEach { name ->
             val f = File(attachments(id), name)
-            if (f.exists() && !f.delete()) throw IOException("전사 파일을 지우지 못했어요.")
+            if (f.exists() && !f.delete()) throw CodedIOException(ErrorCode.TRN_539)
         }
         unfinished.forEach { removeTree(it.journal) }
         changed(id)
@@ -255,7 +258,7 @@ class NoteRecordings(context: Context) {
     private fun deletion(id: String, start: Long) = File(context.filesDir, "recording-deletions/$id/$start.json")
     private fun removeTree(file: File) {
         if (!java.nio.file.Files.isSymbolicLink(file.toPath()) && file.isDirectory) file.listFiles().orEmpty().forEach(::removeTree)
-        if (!file.delete() && file.exists()) throw IOException("녹음 파일을 지우지 못했어요.")
+        if (!file.delete() && file.exists()) throw CodedIOException(ErrorCode.TRN_540)
     }
     private fun attachments(id: String) = storage.attachments(id)
     private fun audio(id: String, name: String) = File(storage.recordings(id), name)

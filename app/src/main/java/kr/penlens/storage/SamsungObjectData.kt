@@ -3,6 +3,8 @@ package kr.penlens.storage
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object SamsungObjectData {
     class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
@@ -52,7 +54,7 @@ internal object SamsungObjectData {
         fun box() = Box(double(), double(), double(), double())
     }
 
-    private fun invalid(): Nothing = throw IOException("삼성 노트 개체의 저장 형식을 읽을 수 없어요.")
+    private fun invalid(): Nothing = throw CodedIOException(ErrorCode.EDT_564)
     private fun Int.has(bit: Int) = (this ushr bit) and 1 != 0
 
     fun media(bytes: ByteArray): Map<Int, String> {

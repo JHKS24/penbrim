@@ -1,6 +1,8 @@
 package kr.penlens.domain
 
 import java.io.IOException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal sealed interface PageOperation {
     object INSERT : PageOperation
@@ -16,15 +18,15 @@ internal object PageOrder {
     data class Change(val slots: List<Int>, val activeSlot: Int, val newSlot: Int?)
 
     fun identity(count: Int): List<Int> {
-        if (count !in 1..MAX_PAGES) throw IOException("노트의 쪽 수를 확인하지 못했어요.")
+        if (count !in 1..MAX_PAGES) throw CodedIOException(ErrorCode.EDT_501)
         return (0 until count).toList()
     }
 
     fun validate(slots: List<Int>, count: Int = slots.size): List<Int> {
-        if (count !in 1..MAX_PAGES || slots.size != count) throw IOException("쪽 순서 정보가 올바르지 않아요.")
+        if (count !in 1..MAX_PAGES || slots.size != count) throw CodedIOException(ErrorCode.EDT_502)
         val seen = BooleanArray(count)
         for (slot in slots) {
-            if (slot !in seen.indices || seen[slot]) throw IOException("쪽 순서 정보가 올바르지 않아요.")
+            if (slot !in seen.indices || seen[slot]) throw CodedIOException(ErrorCode.EDT_502)
             seen[slot] = true
         }
         return slots.toList()
@@ -32,7 +34,7 @@ internal object PageOrder {
 
     fun plan(slots: List<Int>, operation: PageOperation, destination: Int, sourceSlot: Int): Change {
         val old = validate(slots)
-        if (sourceSlot !in old.indices) throw IOException("원본 쪽을 찾지 못했어요.")
+        if (sourceSlot !in old.indices) throw CodedIOException(ErrorCode.EDT_503)
         if (operation is PageOperation.RestoreOrder) {
             val saved = operation.slots.toSet()
             val order = operation.slots.iterator()
@@ -44,10 +46,10 @@ internal object PageOrder {
             else -> emptySet()
         }
         val allocated = if (operation == PageOperation.INSERT || operation == PageOperation.DUPLICATE) old.size else null
-        if (allocated != null && allocated >= MAX_PAGES) throw IOException("노트의 최대 쪽 수에 도달했어요.")
+        if (allocated != null && allocated >= MAX_PAGES) throw CodedIOException(ErrorCode.EDT_504)
         val sourceOrNew = allocated ?: sourceSlot
         val next = old.filterNotTo(mutableListOf()) { it in moving }
-        if (destination !in 0..next.size) throw IOException("이동하거나 넣을 쪽 번호를 확인해 주세요.")
+        if (destination !in 0..next.size) throw CodedIOException(ErrorCode.EDT_505)
         if (allocated == null) next.addAll(destination, old.filter { it in moving })
         else next.add(destination, allocated)
         return Change(next.toList(), sourceOrNew, allocated)

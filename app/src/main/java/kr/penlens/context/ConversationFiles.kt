@@ -5,6 +5,9 @@ import kr.penlens.sync.DeltaFormat
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.ErrorLog
 
 internal data class TurnFile(val kind: String, val name: String, val file: String)
 
@@ -74,17 +77,19 @@ internal object ConversationFiles {
                             val count = input.read(buffer)
                             if (count < 0) break
                             total += count
-                            if (total > limit) throw IOException("첨부 파일이 너무 커요.")
+                            if (total > limit) throw CodedIOException(ErrorCode.EDT_067)
                             output.write(buffer, 0, count)
                         }
-                        if (total == 0L) throw IOException("빈 첨부 파일이에요.")
+                        if (total == 0L) throw CodedIOException(ErrorCode.CHT_538)
                         output.fd.sync()
                     }
                 }
                 result += Prepared(item.kind, name, extension, staged)
                 staged = null
-            } catch (_: IOException) {
-            } catch (_: SecurityException) {
+            } catch (e: IOException) {
+                ErrorLog.swallowed(e, "ConversationFiles.prepare")
+            } catch (e: SecurityException) {
+                ErrorLog.swallowed(e, "ConversationFiles.prepare")
             } finally { staged?.delete() }
         }
         return result

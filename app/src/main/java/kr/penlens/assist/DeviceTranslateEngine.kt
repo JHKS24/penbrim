@@ -8,6 +8,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kr.penlens.domain.Region
 import kr.penlens.ocr.OcrResult
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.requireCoded
 
 internal interface LocalLanguageIdentifier : Closeable { fun identify(text: String, request: DeviceTranslateEngine.Request): String? }
 internal interface LocalTextTranslator : Closeable { fun translate(text: String, request: DeviceTranslateEngine.Request): String }
@@ -39,7 +42,7 @@ internal class DeviceTranslateEngine(
         data class NeedsDownload(val models: List<Model>, val engines: Set<Engine>) : Availability {
             val approximateBytes get() = models.sumOf { it.approximateBytes }
         }
-        data class Unsupported(val message: String) : Availability
+        data class Unsupported(val code: ErrorCode) : Availability
     }
     data class Translation(val blocks: List<Pair<Region, String>>, val blockEngines: List<Engine>) {
         val engines get() = blockEngines.toSet()
@@ -48,7 +51,7 @@ internal class DeviceTranslateEngine(
     data class TextTranslation(val text: String, val engine: Engine) {
         val requiresGoogleAttribution get() = engine == Engine.ML_KIT
     }
-    class ModelsNeeded(val availability: Availability.NeedsDownload) : IOException("번역 모델을 먼저 받아 주세요.")
+    class ModelsNeeded(val availability: Availability.NeedsDownload) : CodedIOException(ErrorCode.WRD_504)
     class Request internal constructor() : Closeable {
         private val cancelled = AtomicBoolean()
         private val resources = mutableSetOf<Closeable>()
@@ -83,7 +86,7 @@ internal class DeviceTranslateEngine(
     }
 
     fun translateText(source: String?, target: String, text: String, done: (Result<TextTranslation>) -> Unit): Request = submit(done) { request ->
-        require(text.length <= PdfOverlay.MAX_BLOCK_CHARS) { "번역 텍스트 한도(2,000자)를 넘었어요." }
+        requireCoded(text.length <= PdfOverlay.MAX_BLOCK_CHARS, ErrorCode.WRD_505)
         val result = translateBlocks(target, listOf(OcrResult.Block(text, Region(0f, 0f, 1f, 1f))), request, source, page = false)
         TextTranslation(result.blocks.single().second, result.blockEngines.single())
     }
@@ -92,7 +95,7 @@ internal class DeviceTranslateEngine(
         val plan = plan(target, blocks, request, source, page)
         when (val availability = plan.availability) {
             is Availability.NeedsDownload -> throw ModelsNeeded(availability)
-            is Availability.Unsupported -> throw IOException(availability.message)
+            is Availability.Unsupported -> throw CodedIOException(availability.code)
             is Availability.Ready -> Unit
         }
         val installed by lazy { models.downloaded(request) }
@@ -117,7 +120,7 @@ internal class DeviceTranslateEngine(
                 }
                 value?.takeIf { it.isNotBlank() } ?: translator!!.translate(block.text, request)
             }
-            require(engine == Engine.ORIGINAL || (translated.isNotBlank() && translated.length <= PdfOverlay.MAX_BLOCK_CHARS)) { "번역 결과가 너무 길거나 비어 있어요. 원문으로 다시 확인해 주세요." }
+            requireCoded(engine == Engine.ORIGINAL || (translated.isNotBlank() && translated.length <= PdfOverlay.MAX_BLOCK_CHARS), ErrorCode.WRD_506)
             engines += engine
             block.bounds to translated
         }
@@ -127,7 +130,7 @@ internal class DeviceTranslateEngine(
         val requested = required.map { it.language }.distinct()
         return submit(done) { request ->
         requested.forEach { language ->
-            request.check(); require(models.supports(language)) { "이 언어는 기기에서 번역할 수 없어요." }
+            request.check(); requireCoded(models.supports(language), ErrorCode.WRD_507)
             models.download(language, wifiOnly, request)
         }
         models.downloaded(request).sorted().map(::Model)
@@ -135,7 +138,7 @@ internal class DeviceTranslateEngine(
     }
     fun downloadedModels(done: (Result<List<Model>>) -> Unit): Request = submit(done) { request -> models.downloaded(request).sorted().map(::Model) }
     fun deleteModel(language: String, done: (Result<Unit>) -> Unit): Request = submit(done) { request ->
-        require(models.supports(language)) { "이 언어의 번역 모델을 찾지 못했어요." }
+        requireCoded(models.supports(language), ErrorCode.WRD_508)
         models.delete(language, request)
     }
     private fun <T> pageRequest(blocks: List<OcrResult.Block>, done: (Result<T>) -> Unit,
@@ -146,13 +149,13 @@ internal class DeviceTranslateEngine(
     private fun <T> submit(done: (Result<T>) -> Unit, action: (Request) -> T): Request {
         val request = Request(); requests.add(request)
         if (closed.get()) {
-            post { requests.remove(request); if (request.pending()) done(Result.failure(IOException("기기 번역이 닫혔어요."))) }
+            post { requests.remove(request); if (request.pending()) done(Result.failure(CodedIOException(ErrorCode.WRD_509))) }
             return request
         }
         val accepted = runCatching { worker.execute {
             val result = runCatching { request.check(); action(request).also { request.check() } }.recoverCatching { error ->
                 if (error is CancellationException || error is ModelsNeeded || error is IllegalArgumentException) throw error
-                throw IOException("기기에서 번역을 마치지 못했어요. 잠시 뒤 다시 해 보세요.", error)
+                throw CodedIOException(ErrorCode.WRD_510, cause = error)
             }
             request.releaseAll()
             post { requests.remove(request); if (!closed.get() && request.pending()) done(result) }
@@ -161,10 +164,10 @@ internal class DeviceTranslateEngine(
         return request
     }
     private fun plan(target: String, blocks: List<OcrResult.Block>, request: Request, source: String?, page: Boolean = true): Plan {
-        val target = languageCode(target) ?: return Plan(Availability.Unsupported("이 언어는 기기에서 번역할 수 없어요."), emptyList())
-        val explicitSource = source?.let { languageCode(it) ?: return Plan(Availability.Unsupported("원문의 언어를 기기에서 번역할 수 없어요."), emptyList()) }
+        val target = languageCode(target) ?: return Plan(Availability.Unsupported(ErrorCode.WRD_507), emptyList())
+        val explicitSource = source?.let { languageCode(it) ?: return Plan(Availability.Unsupported(ErrorCode.WRD_516), emptyList()) }
         if (page) PdfOverlay.source(target, blocks)
-        require(blocks.all { it.text.length <= PdfOverlay.MAX_BLOCK_CHARS }) { "한 문단의 번역 텍스트 한도(2,000자)를 넘었어요." }
+        requireCoded(blocks.all { it.text.length <= PdfOverlay.MAX_BLOCK_CHARS }, ErrorCode.WRD_511)
         val translators = mutableMapOf<String, Pair<Engine, LocalTextTranslator?>>()
         val missing = sortedSetOf<String>()
         var installed: Set<String>? = null
@@ -179,7 +182,7 @@ internal class DeviceTranslateEngine(
             }
             val source = rawSource?.let { models.canonicalLanguage(it) ?: it }
             if (source == target) return@map BlockPlan(source, Engine.ORIGINAL, null)
-            if (source == null) return Plan(Availability.Unsupported("원문의 언어를 기기에서 번역할 수 없어요."), emptyList())
+            if (source == null) return Plan(Availability.Unsupported(ErrorCode.WRD_516), emptyList())
             val chosen = translators.getOrPut(source) {
                 val systemTranslator = runCatching {
                     if (system.onDevice(source, target, request)) system.open(source, target, request) else null
@@ -187,7 +190,7 @@ internal class DeviceTranslateEngine(
                 request.check()
                 if (systemTranslator != null) { request.own(systemTranslator); Engine.SYSTEM to systemTranslator }
                 else {
-                    if (!models.supports(source)) return Plan(Availability.Unsupported("원문의 언어를 기기에서 번역할 수 없어요."), emptyList())
+                    if (!models.supports(source)) return Plan(Availability.Unsupported(ErrorCode.WRD_516), emptyList())
                     val downloaded = installed ?: models.downloaded(request).also { installed = it }
                     val needed = models.required(source, target) - downloaded
                     missing += needed

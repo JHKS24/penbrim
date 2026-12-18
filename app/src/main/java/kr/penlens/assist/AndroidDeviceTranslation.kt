@@ -27,6 +27,8 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object AndroidDeviceTranslation {
     fun create(context: Context): DeviceTranslateEngine {
@@ -42,16 +44,16 @@ internal object AndroidDeviceTranslation {
         val until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         while (true) {
             request.check()
-            if (System.nanoTime() >= until) throw IOException("기기 번역이 응답하지 않아요. 잠시 뒤 다시 해 보세요.")
+            if (System.nanoTime() >= until) throw CodedIOException(ErrorCode.WRD_501)
             try { return Tasks.await(task, 50, TimeUnit.MILLISECONDS) }
-            catch (_: TimeoutException) {  }
+            catch (_: TimeoutException) { continue }
         }
     }
     private fun wait(latch: CountDownLatch, request: DeviceTranslateEngine.Request) {
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (!latch.await(50, TimeUnit.MILLISECONDS)) {
             request.check()
-            if (System.nanoTime() >= until) throw IOException("기기 번역 서비스가 응답하지 않아요.")
+            if (System.nanoTime() >= until) throw CodedIOException(ErrorCode.WRD_502)
         }
         request.check()
     }
@@ -89,7 +91,7 @@ internal object AndroidDeviceTranslation {
                                     }
                                 }
                                 wait(done, request)
-                                return translated?.takeIf { it.isNotBlank() } ?: throw IOException("기기 번역 결과를 받지 못했어요.")
+                                return translated?.takeIf { it.isNotBlank() } ?: throw CodedIOException(ErrorCode.WRD_503)
                             } finally { request.release(cancel) }
                         }
                         override fun close() { if (!translator.isDestroyed) translator.destroy() }

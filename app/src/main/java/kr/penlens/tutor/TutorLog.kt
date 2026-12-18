@@ -8,6 +8,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal data class TutorSession(val id: String, val at: Long, val slot: Int, val page: Int, val kind: String,
     val question: String, val by: String, val raw: String, val steps: List<TutorLogStep>, val pinned: Boolean = false)
@@ -46,7 +48,7 @@ internal class TutorLogStore(private val documents: File, private val onChoice: 
     fun remember(noteId: String, tag: String, text: String): TutorMemoryEntry = synchronized(NotebookChanges.lock) {
         val entry = TutorMemoryEntry(UUID.randomUUID().toString(), System.currentTimeMillis(), tag, text)
         val log = read(noteId)
-        if (log.memory.size >= 200) throw IOException("Tutor memory already has 200 entries.")
+        if (log.memory.size >= 200) throw CodedIOException(ErrorCode.CHT_580)
         save(noteId, log.copy(memory = log.memory + entry)); entry
     }
     fun forget(noteId: String, memoryId: String) = update(noteId) { it.copy(memory = it.memory.filterNot { m -> m.id == memoryId }) }
@@ -61,7 +63,7 @@ internal class TutorLogStore(private val documents: File, private val onChoice: 
             kept = kept.copy(sessions = kept.sessions.toMutableList().apply { removeAt(indices.minBy { get(it).at }) })
             bytes = encode(kept).toByteArray(Charsets.UTF_8)
         }
-        if (bytes.size > MAX_BYTES) throw IOException("Tutor memory exceeds 4 MB.")
+        if (bytes.size > MAX_BYTES) throw CodedIOException(ErrorCode.CHT_581)
         val target = File(documents, "$noteId-attachments/$NAME")
         target.parentFile!!.mkdirs()
         val staging = File(documents, ".tutor-staging").apply { mkdirs() }

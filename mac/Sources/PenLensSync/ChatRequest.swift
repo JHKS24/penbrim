@@ -76,7 +76,7 @@ enum ChatRequestBuilder {
         let efforts = ChatCapabilities.efforts(provider, model, metadata)
         let chosen = effort.flatMap { efforts.contains($0) ? $0 : nil }
         let budget = ChatCapabilities.outputBudget(provider, efforts, chosen, metadata)
-        var extra = (memos.chatBlank ? [] : [memos]) + (tutorDirections.map { ["Directions for this question:\n" + $0] } ?? []) + (web ? [ChatInstructions.web.trimmingCharacters(in: .whitespacesAndNewlines)] : [])
+        var extra = (document?.selection?.changed.map { [$0] } ?? []) + (memos.chatBlank ? [] : [memos]) + (tutorDirections.map { ["Directions for this question:\n" + $0] } ?? []) + (web ? [ChatInstructions.web.trimmingCharacters(in: .whitespacesAndNewlines)] : [])
         let pdfNote = pdf?.selection?.contextLine ?? (cache ? ChatInstructions.pdf : ChatInstructions.pdfNow)
         func turnText(_ q: String, _ c: String?) -> String {
             q + (c.flatMap { $0.chatBlank ? nil : "\n\nOCR reference (may contain errors):\n" + $0.chatPrefix(8000) } ?? "")

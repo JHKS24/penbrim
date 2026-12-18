@@ -8,6 +8,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object FilePcmDecoder {
     fun decode(file: File, cancelled: () -> Boolean, duration: (Long) -> Unit, consume: (ShortArray) -> Unit) {
@@ -16,7 +18,7 @@ internal object FilePcmDecoder {
         try {
             extractor.setDataSource(file.path)
             val track = (0 until extractor.trackCount).firstOrNull { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
-                ?: throw IOException("녹음 파일에 소리가 없어요.")
+                ?: throw CodedIOException(ErrorCode.TRN_513)
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             duration(if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000 else 0)
@@ -56,7 +58,7 @@ internal object FilePcmDecoder {
                         val bytes = when (encoding) {
                             AudioFormat.ENCODING_PCM_16BIT -> 2
                             AudioFormat.ENCODING_PCM_FLOAT -> 4
-                            else -> throw IOException("이 녹음의 PCM 형식을 읽을 수 없어요.")
+                            else -> throw CodedIOException(ErrorCode.TRN_514)
                         }
                         val buffer = checkNotNull(decoder.getOutputBuffer(index)).order(ByteOrder.LITTLE_ENDIAN)
                         buffer.position(info.offset); buffer.limit(info.offset + info.size)
@@ -71,7 +73,7 @@ internal object FilePcmDecoder {
                         lastOutput = System.nanoTime()
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                     } finally { decoder.releaseOutputBuffer(index, false) }
-                } else if (System.nanoTime() - lastOutput > 30_000_000_000L) throw IOException("녹음 파일을 읽는 시간이 너무 오래 걸려요.")
+                } else if (System.nanoTime() - lastOutput > 30_000_000_000L) throw CodedIOException(ErrorCode.TRN_515)
             }
         } finally {
             codec?.let { runCatching { it.stop() }; it.release() }

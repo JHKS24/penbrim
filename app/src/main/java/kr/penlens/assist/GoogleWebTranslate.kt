@@ -6,11 +6,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object GoogleWebTranslate {
-    private const val NETWORK = "온라인 번역에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."
-    private const val BUSY = "온라인 번역이 잠시 막혔어요. 조금 뒤에 다시 해 주세요."
-    private const val INVALID = "온라인 번역 결과를 읽지 못했어요."
+    private val NETWORK = ErrorCode.WRD_004
+    private val BUSY = ErrorCode.WRD_005
+    private val INVALID = ErrorCode.WRD_006
 
     fun code(language: String?): String {
         val value = language?.trim().orEmpty()
@@ -37,7 +39,7 @@ internal object GoogleWebTranslate {
 
     internal class Client(private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
         private fun request(text: String, source: String?, target: String): WordLookup.Lookup {
-            val connection = try { open(url(text, source, target)) } catch (_: Exception) { throw IOException(NETWORK) }
+            val connection = try { open(url(text, source, target)) } catch (_: Exception) { throw CodedIOException(NETWORK) }
             val raw: String
             try {
                 connection.requestMethod = "GET"
@@ -50,8 +52,8 @@ internal object GoogleWebTranslate {
                 if (status == 429 || status == 503) throw StatusFailure(BUSY)
                 if (status !in 200..299) throw StatusFailure(NETWORK)
                 raw = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-            } catch (e: StatusFailure) { throw IOException(e.message) }
-            catch (_: Exception) { throw IOException(NETWORK) }
+            } catch (e: StatusFailure) { throw CodedIOException(e.errorCode) }
+            catch (_: Exception) { throw CodedIOException(NETWORK) }
             finally { connection.disconnect() }
             return parse(raw)
         }
@@ -66,7 +68,7 @@ internal object GoogleWebTranslate {
             }
         }
     }
-    private class StatusFailure(message: String) : IOException(message)
+    private class StatusFailure(code: ErrorCode) : CodedIOException(code)
 
     internal fun parse(raw: String): WordLookup.Lookup {
         try {
@@ -78,8 +80,8 @@ internal object GoogleWebTranslate {
                 if (row.has("trans")) translation.append(row.getString("trans"))
                 if (row.has("src_translit")) reading.append(row.getString("src_translit"))
             }
-            if (translation.isBlank()) throw IOException(INVALID)
-            if (root.has("dict") && root.optJSONArray("dict") == null) throw IOException(INVALID)
+            if (translation.isBlank()) throw CodedIOException(INVALID)
+            if (root.has("dict") && root.optJSONArray("dict") == null) throw CodedIOException(INVALID)
             val dict = root.optJSONArray("dict")
             val senses = (0 until (dict?.length() ?: 0)).mapNotNull { i ->
                 val row = dict!!.getJSONObject(i)
@@ -88,7 +90,7 @@ internal object GoogleWebTranslate {
                 if (meaning.isBlank()) null else WordLookup.Sense(row.optString("pos", ""), meaning)
             }.take(3)
             return WordLookup.Lookup(translation.toString(), senses, reading.toString())
-        } catch (_: Exception) { throw IOException(INVALID) }
+        } catch (_: Exception) { throw CodedIOException(INVALID) }
     }
 
     internal fun parts(text: String): List<String> {

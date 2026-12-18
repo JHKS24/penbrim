@@ -9,8 +9,34 @@ public struct ChatPDFSelection: Codable, Sendable, Equatable {
     public let lastPage: Int
     public let totalPages: Int
     public let reason: String?
+    public var changed: String? = nil
     public var contextLine: String? {
         kind == .part ? "노트 PDF는 크기나 쪽 수 제한 때문에 전체 \(totalPages)쪽 중 \(firstPage)쪽부터 \(lastPage)쪽까지 담고 있습니다." : nil
+    }
+
+    static func pageChange(_ positions: [Int], total: Int) -> String {
+        func span(_ first: Int, _ last: Int) -> String { first == last ? "\(first)" : "\(first)-\(last)" }
+        func runs(_ values: [Int]) -> [(Int, Int)] {
+            values.reduce(into: [(Int, Int)]()) { runs, value in
+                if let last = runs.last, last.1 + 1 == value { runs[runs.count - 1] = (last.0, value) } else { runs.append((value, value)) }
+            }
+        }
+        var pdfPage = 1
+        let mapped = runs(positions).map { first, last -> String in
+            let pdfFirst = pdfPage
+            pdfPage += last - first + 1
+            return first == last ? "PDF page \(pdfFirst) is note page \(first + 1)"
+                : "PDF pages \(span(pdfFirst, pdfPage - 1)) are note pages \(span(first + 1, last + 1))"
+        }.joined(separator: ", ")
+        let shown = Set(positions)
+        let missing = (0..<total).filter { !shown.contains($0) }
+        let absent: String? = switch missing.count {
+        case 0: nil
+        case 1: "Note page \(missing[0] + 1) is not in the PDF."
+        default: "Note pages \(runs(missing).map { span($0.0 + 1, $0.1 + 1) }.joined(separator: ", ")) are not in the PDF."
+        }
+        return ["The note has changed since the PDF above was made. It now has \(total) \(total == 1 ? "page" : "pages").",
+                mapped + ".", absent, "When you mention a page, use the note's page numbers."].compactMap { $0 }.joined(separator: " ")
     }
 }
 
@@ -41,10 +67,14 @@ extension ChatPDF {
     }
     public static func reusableURL(provider: ChatProvider, page: Int = 0, order: [Int]? = nil, window: Int? = nil,
                                    cacheKey: String?, continuing: Bool, folder: URL = ChatKeptPDF.folder,
-                                   byteLimit: Int? = nil, pageLimit: Int? = nil, content: NoteContent) -> URL? {
+                                   byteLimit: Int? = nil, pageLimit: Int? = nil, pictured: Bool = true, content: NoteContent) -> URL? {
         guard continuing, let cacheKey else { return nil }
         let url = folder.appending(path: "chat-\(cacheKey).pdf")
-        guard let value = kept(url), value.parts?.remain(in: content) == true else { return nil }
+        guard let value = kept(url), let parts = value.parts, parts.remain(in: content) else { return nil }
+        if !pictured {
+            let slot: Int? = if let order { order.indices.contains(page) ? order[page] : nil } else { page }
+            guard let slot, let shown = parts.pages.first(where: { $0.slot == slot }), content.same(shown) else { return nil }
+        }
         return cachedSelection(url, value, page: page, order: order, byteLimit: byteLimit ?? limit(provider),
                                pageLimit: pageLimit ?? pages(provider, window: window)) == nil ? nil : url
     }
@@ -58,10 +88,17 @@ extension ChatPDF {
               value.selection.lastPage - value.selection.firstPage + 1 <= pageLimit,
               let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size > 0, size <= byteLimit else { return nil }
-        let selection = value.selection
-        if selection.kind == .whole { return selection }
-        if let slots = value.slots, let order { return order.indices.contains(page) && slots.contains(order[page]) ? selection : nil }
-        return (selection.firstPage...selection.lastPage).contains(page + 1) ? selection : nil
+        var selection = value.selection
+        guard let slots = value.slots, let order else {
+            return selection.kind == .whole || (selection.firstPage...selection.lastPage).contains(page + 1) ? selection : nil
+        }
+        let positions = slots.compactMap { order.firstIndex(of: $0) }
+        guard !positions.isEmpty, positions.count == slots.count, zip(positions, positions.dropFirst()).allSatisfy({ $0 < $1 }),
+              selection.kind == .whole || order.indices.contains(page) && slots.contains(order[page]) else { return nil }
+        if positions[0] + 1 != selection.firstPage || positions[positions.count - 1] + 1 != selection.lastPage || order.count != selection.totalPages {
+            selection.changed = ChatPDFSelection.pageChange(positions, total: order.count)
+        }
+        return selection
     }
     static func prepare(_ url: URL, provider: ChatProvider, page: Int = 0, order: [Int]? = nil, byteLimit: Int? = nil, pageLimit: Int? = nil,
                         window: Int? = nil, cacheKey: String? = nil, parts: NotePDFParts? = nil,

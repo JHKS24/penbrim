@@ -19,6 +19,8 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 import kotlin.math.roundToInt
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal object PdfExport {
     private const val IN_PLACE_LIMIT = 120L * 1024 * 1024
@@ -32,7 +34,7 @@ internal object PdfExport {
                   sources: Map<Int, Int> = if (note.kind == Kind.PDF) PdfPageSources.read(PdfPageSources.fileFor(source)) else emptyMap(),
                   typed: (Int) -> List<TypedBlock> = { emptyList() }) {
         if (displayOrder.isEmpty() || displayOrder.toSet().size != displayOrder.size || displayOrder.any { it !in 0 until note.pages })
-            throw IOException("유효한 페이지 순서가 아니어서 내보내지 못했어요.")
+            throw CodedIOException(ErrorCode.EDT_508)
         if (note.kind == Kind.PDF && source.length() in 1..IN_PLACE_LIMIT) {
             val document = try { PdfIncremental(source.readBytes()) } catch (_: IOException) { null } catch (_: RuntimeException) { null }
             if (document != null) {
@@ -67,7 +69,7 @@ internal object PdfExport {
 
     private fun checkSources(order: List<Int>, sources: Map<Int, Int>, originalPages: Int) {
         if (order.any { (sources[it] ?: it) !in -1 until originalPages })
-            throw IOException("내보낼 쪽에 해당하는 원본 PDF 페이지를 찾지 못했어요.")
+            throw CodedIOException(ErrorCode.EDT_509)
     }
 
     private fun write(note: Notebook, store: NotebookStore, destination: OutputStream, renderer: PdfRenderer?,

@@ -25,6 +25,8 @@ import kr.penlens.provider.OtherApis
 import kr.penlens.provider.TaskModels.Choice as JobChoice
 import kr.penlens.provider.TaskModels.Task as JobTask
 import kr.penlens.sync.AutoSync
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.CodedIllegalArgumentException
 
 internal data class CatalogView(
     val models: List<ApiModel> = emptyList(),
@@ -367,7 +369,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                         available = CatalogView()
                         update()
                         load(true)
-                    } catch (e: IllegalArgumentException) { status.text = e.message ?: tx(R.string.ui_check_your_entry) }
+                    } catch (e: IllegalArgumentException) { status.text = e.shown(ui.context) ?: tx(R.string.ui_check_your_entry) }
                     catch (_: Exception) { status.text = tx(R.string.ui_could_not_encrypt_and_save_the_key) }
                 }
                 add(keyRow, save, WRAP, 40, left = 8)
@@ -443,7 +445,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                     key.text.clear()
                     toast(tx(R.string.set2_connection_updated, name.text.toString().trim()))
                     paintAi()
-                } catch (e: IllegalArgumentException) { status.text = e.message ?: tx(R.string.ui_check_your_entry) }
+                } catch (e: IllegalArgumentException) { status.text = e.shown(ui.context) ?: tx(R.string.ui_check_your_entry) }
                 catch (_: Exception) { status.text = tx(R.string.set2_could_not_save_connection) }
             })), FILL, WRAP, top = 10)
             add(detail, actionRow(listOf(
@@ -485,7 +487,7 @@ internal class ConnectionScreen(private val ui: Ui) {
             go.setOnClickListener {
                 if (done) { dialog.dismiss(); return@setOnClickListener }
                 try { saveKey(p, key.text.toString()) }
-                catch (e: IllegalArgumentException) { note.text = e.message ?: tx(R.string.ui_check_your_entry); note.setTextColor(Palette.danger); return@setOnClickListener }
+                catch (e: IllegalArgumentException) { note.text = e.shown(ui.context) ?: tx(R.string.ui_check_your_entry); note.setTextColor(Palette.danger); return@setOnClickListener }
                 catch (_: Exception) { note.text = tx(R.string.ui_could_not_encrypt_and_save_the_key); note.setTextColor(Palette.danger); return@setOnClickListener }
                 saved = true; added += p
                 key.text.clear(); key.isEnabled = false
@@ -532,9 +534,9 @@ internal class ConnectionScreen(private val ui: Ui) {
                 val typed = key.text.toString().trim()
                 try {
                     if (saved == null && typed.isEmpty() && kind.needsKey && !OtherApis.isLocal(next.baseUrl))
-                        throw IllegalArgumentException(tx(R.string.set2_enter_api_key))
+                        throw CodedIllegalArgumentException(ErrorCode.SYS_001, tx(R.string.set2_enter_api_key))
                     access.save(next, typed)
-                } catch (e: IllegalArgumentException) { note.text = e.message ?: tx(R.string.ui_check_your_entry); note.setTextColor(Palette.danger); return@setOnClickListener }
+                } catch (e: IllegalArgumentException) { note.text = e.shown(ui.context) ?: tx(R.string.ui_check_your_entry); note.setTextColor(Palette.danger); return@setOnClickListener }
                 catch (_: Exception) { note.text = tx(R.string.set2_could_not_save_connection); note.setTextColor(Palette.danger); return@setOnClickListener }
                 val api = access.list().firstOrNull { it.id == next.id } ?: next
                 saved = api
@@ -1012,7 +1014,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                 saveCloud(url.text.toString(), user.text.toString(), password.text.toString())
                 password.text.clear(); davSay(tx(R.string.ui_saved_check_the_connection_to_continue))
                 syncReady(true)
-            } catch (e: IllegalArgumentException) { davSay(e.message ?: tx(R.string.ui_check_your_entry)) }
+            } catch (e: IllegalArgumentException) { davSay(e.shown(ui.context) ?: tx(R.string.ui_check_your_entry)) }
             catch (_: Exception) { davSay(tx(R.string.ui_could_not_save_connection_details)) }
         }, button(tx(R.string.ui_check_connection), style = "outline", size = 13) { cloudAction("test") { davSay(it) } })), FILL, WRAP, top = 10)
         add(dav, davStatus, FILL, WRAP, top = 8)
@@ -1198,12 +1200,12 @@ internal class ConnectionScreen(private val ui: Ui) {
                 packs.removeAllViews()
                 val models = result.getOrNull().orEmpty().filter { it.language != "en" }
                 when {
-                    result.isFailure -> add(packs, line(result.exceptionOrNull()?.message ?: tx(R.string.ui_could_not_read_the_downloaded_models)), FILL, WRAP)
+                    result.isFailure -> add(packs, line(result.exceptionOrNull()?.shown(ui.context) ?: tx(R.string.ui_could_not_read_the_downloaded_models)), FILL, WRAP)
                     models.isEmpty() -> add(packs, line(tx(R.string.ui_no_language_models_downloaded)), FILL, WRAP)
                     else -> models.forEach { model ->
                         add(packs, line(tx(R.string.setting_model_size, name(model.language), (model.approximateBytes shr 20).toInt()), button(tx(R.string.ui_delete), style = "outline", size = 13) {
                             engine.deleteModel(model.language) { gone ->
-                                gone.onFailure { toast(it.message ?: ui.context.getString(R.string.ui_could_not_delete_the_model)) }
+                                gone.onFailure { toast(it.shown(ui.context) ?: ui.context.getString(R.string.ui_could_not_delete_the_model)) }
                                 load()
                             }
                         }), FILL, WRAP)
@@ -1230,7 +1232,7 @@ internal class ConnectionScreen(private val ui: Ui) {
         auto = penSwitch(tx(R.string.set2_auto_update), updater.auto) { on ->
             runCatching { updater.save(updater.currentRepo, "", false, on) }
                 .onSuccess { say(updater.latestStatus) }
-                .onFailure { say(it.message ?: tx(R.string.ui_could_not_save_update_settings)); auto.post { auto.isChecked = updater.auto } }
+                .onFailure { say(it.shown(ui.context) ?: tx(R.string.ui_could_not_save_update_settings)); auto.post { auto.isChecked = updater.auto } }
         }
         add(right, auto, WRAP, WRAP, left = 12)
         val head = listRow(tx(R.string.set2_auto_update), tx(R.string.set2_auto_update_d, version), right)
@@ -1261,7 +1263,7 @@ internal class ConnectionScreen(private val ui: Ui) {
                     token.text.clear(); wipeToken.isChecked = false
                     wipeToken.visibility = if (updater.tokenSaved) View.VISIBLE else View.GONE
                     say(updater.latestStatus)
-                }.onFailure { say(it.message ?: tx(R.string.ui_could_not_save_update_settings)) }
+                }.onFailure { say(it.shown(ui.context) ?: tx(R.string.ui_could_not_save_update_settings)) }
         })), FILL, WRAP, top = 8)
         open(!updater.currentRepo.equals(kr.penlens.update.GitHubRelease.PUBLIC_REPO, ignoreCase = true), false)
         add(box, repoRow.view, FILL, WRAP)

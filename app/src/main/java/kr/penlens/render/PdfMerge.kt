@@ -3,6 +3,8 @@ package kr.penlens.render
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 internal class PdfMerge(private val out: OutputStream) {
     private var offset = 0L
@@ -40,7 +42,7 @@ internal class PdfMerge(private val out: OutputStream) {
             else -> o
         }
         for ((ref, _) in src.pages) {
-            val (dict, inherit) = src.page(ref) ?: throw IOException("PDF 쪽을 읽지 못했어요.")
+            val (dict, inherit) = src.page(ref) ?: throw CodedIOException(ErrorCode.EDT_526)
             val map = LinkedHashMap<String, PdfIncremental.Obj>()
             for ((k, v) in dict.map) if (k != "Parent") map[k] = copy(v)
             inherit.media?.let { map["MediaBox"] = copy(it) }
@@ -89,7 +91,7 @@ internal class PdfMerge(private val out: OutputStream) {
     }
 
     fun finish(): Int {
-        if (kids.isEmpty()) throw IOException("가져올 쪽이 없어요.")
+        if (kids.isEmpty()) throw CodedIOException(ErrorCode.EDT_527)
         object1(2, "<< /Type /Pages /Kids [${kids.joinToString(" ") { "$it 0 R" }}] /Count ${kids.size} >>")
         object1(1, "<< /Type /Catalog /Pages 2 0 R >>")
         val xrefAt = offset
@@ -121,7 +123,7 @@ internal class PdfMerge(private val out: OutputStream) {
         fun abandon() { while (offsets.size > start) offsets.removeAt(offsets.lastIndex) }
 
         fun commit() {
-            for (num in start + 1..offsets.size) offsets[num - 1] = offset + (at[num] ?: throw IOException("PDF 객체 $num 이 비었어요."))
+            for (num in start + 1..offsets.size) offsets[num - 1] = offset + (at[num] ?: throw CodedIOException(ErrorCode.EDT_528, num))
             buffer.writeTo(out); offset += buffer.size()
         }
     }

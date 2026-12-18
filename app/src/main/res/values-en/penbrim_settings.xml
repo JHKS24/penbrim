@@ -239,4 +239,27 @@
     <string name="set2_keep_until">"Keep until deleted"</string>
     <string name="set2_keep_until_d">"It stays at OpenAI until you delete the chat here. Deleting the chat deletes it at OpenAI too; without internet at that moment, it is deleted later."</string>
     <string name="set2_keep_length_named">"Keep for: %1$s"</string>
+    <string name="next_update_from_release">"Checks the public Penbrim releases."</string>
+    <string name="next_update_saved">"Update settings saved."</string>
+    <string name="next_update_busy">"An update is in progress."</string>
+    <string name="next_update_repo_first">"Save a GitHub repository first."</string>
+    <string name="next_update_checking">"Checking GitHub for updates."</string>
+    <string name="next_update_no_release">"There is no stable release. For a private repository, check the token permissions."</string>
+    <string name="next_update_latest">"You are using the latest version."</string>
+    <string name="next_update_downloaded">"Downloaded %1$s from GitHub and verified the APK."</string>
+    <string name="next_update_allow_install">"Downloaded %1$s from GitHub. Allow installs in Settings."</string>
+    <string name="next_update_close_first">"Close notes and recordings, then install the update."</string>
+    <string name="next_update_confirm_title">"Confirm Android install"</string>
+    <string name="next_update_confirm_message">"Android needs a final install confirmation."</string>
+    <string name="next_update_later">"Later"</string>
+    <string name="next_update_cancel_install">"Cancel install"</string>
+    <string name="next_update_confirm">"Confirm install"</string>
+    <string name="next_update_version_title">"Penbrim %1$s"</string>
+    <string name="next_update_keeps_ink">"Your notes stay. The app may restart."</string>
+    <string name="next_update_allow_needed">"Allow Penbrim to install apps in Android settings."</string>
+    <string name="next_update_install">"Install"</string>
+    <string name="next_update_open_settings">"Open settings"</string>
+    <string name="next_update_restart_when_idle">"Start the install again when the app is idle."</string>
+    <string name="next_update_dialog_title">"Penbrim update"</string>
+    <string name="next_update_installing">"Checking the Android install."</string>
 </resources>

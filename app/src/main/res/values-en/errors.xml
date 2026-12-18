@@ -1,0 +1,601 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="error_bak_002" formatted="false">This backup uses a newer sync format. Update Penbrim.</string>
+    <string name="error_bak_014" formatted="false">The handwriting page number is invalid.</string>
+    <string name="error_bak_020" formatted="false">The handwriting contains too many points.</string>
+    <string name="error_bak_501" formatted="false">The shared AI connection changed. Try again.</string>
+    <string name="error_bak_502" formatted="false">The AI connection changed. Try again.</string>
+    <string name="error_bak_503" formatted="false">This Google Drive backup is not encrypted.</string>
+    <string name="error_bak_504" formatted="false">Encryption was already turned on from another device. Enter that sync passphrase.</string>
+    <string name="error_bak_505" formatted="false">Another device is changing the sync passphrase at the same time. Try again in a moment.</string>
+    <string name="error_bak_506" formatted="false">Could not prepare temporary space.</string>
+    <string name="error_bak_507" formatted="false">The server does not provide an ETag for safe concurrent updates.</string>
+    <string name="error_bak_508" formatted="false">Stopped because a backup file on the server was not what was expected.</string>
+    <string name="error_bak_509" formatted="false">There are too many cloud records. Use a new dedicated folder.</string>
+    <string name="error_bak_510" formatted="false">The cloud index is over the allowed size.</string>
+    <string name="error_bak_511" formatted="false">Could not confirm the upload on the server.</string>
+    <string name="error_bak_512" formatted="false">The cloud deletion record is damaged.</string>
+    <string name="error_bak_513" formatted="false">Could not read the cloud deletion record.</string>
+    <string name="error_bak_514" formatted="false">Could not check the ETag of the deletion record on the server.</string>
+    <string name="error_bak_515" formatted="false">A note kept only on Drive is uploaded after it is downloaded to this device.</string>
+    <string name="error_bak_516" formatted="false">The note is beyond the range of the sync format.</string>
+    <string name="error_bak_517" formatted="false">Could not upload to the cloud because the PDF original is missing.</string>
+    <string name="error_bak_518" formatted="false">A page has too much handwriting.</string>
+    <string name="error_bak_519" formatted="false">An attachment name cannot be used in the cloud backup.</string>
+    <string name="error_bak_520" formatted="false">A recording file cannot be used in the backup.</string>
+    <string name="error_bak_521" formatted="false">The backup files of a note are over the allowed size.</string>
+    <string name="error_bak_522" formatted="false">A cloud file could not be verified. That note was not brought in.</string>
+    <string name="error_bak_523" formatted="false">The cloud note format differs from the note on this device.</string>
+    <string name="error_bak_524" formatted="false">Could not prepare the sync backup space.</string>
+    <string name="error_bak_525" formatted="false">Could not move the synced file.</string>
+    <string name="error_bak_526" formatted="false">This note is on the Drive of another Google account. Reconnect with that account to download it.</string>
+    <string name="error_bak_527" formatted="false">This note was deleted for good on another device.</string>
+    <string name="error_bak_528" formatted="false">Could not download the note \'%@\' kept only on Drive, so the encryption setting was not changed.</string>
+    <string name="error_bak_529" formatted="false">The cloud file structure is not valid.</string>
+    <string name="error_bak_530" formatted="false">Could not prepare the attachment.</string>
+    <string name="error_bak_531" formatted="false">Could not prepare the recording file.</string>
+    <string name="error_bak_532" formatted="false">There is an unsupported backup entry.</string>
+    <string name="error_bak_533" formatted="false">The cloud file has no note details.</string>
+    <string name="error_bak_534" formatted="false">The cloud note details are not valid.</string>
+    <string name="error_bak_535" formatted="false">Could not check the PDF original in the backup.</string>
+    <string name="error_bak_536" formatted="false">Could not read the note or handwriting in the cloud file.</string>
+    <string name="error_bak_537" formatted="false">The note or handwriting format in the cloud file is not valid.</string>
+    <string name="error_bak_538" formatted="false">A local note with the same name exists, so its contents were kept.</string>
+    <string name="error_bak_539" formatted="false">Could not save the recovered PDF.</string>
+    <string name="error_bak_540" formatted="false">Could not save the attachment.</string>
+    <string name="error_bak_541" formatted="false">The cloud index is damaged.</string>
+    <string name="error_bak_542" formatted="false">Could not read the cloud index.</string>
+    <string name="error_bak_543" formatted="false">This backup needs a newer sync version. Update the app.</string>
+    <string name="error_bak_544" formatted="false">The incremental backup failed a format or file check. The existing notes were kept.</string>
+    <string name="error_bak_545" formatted="false">Could not save the incremental cleanup mark.</string>
+    <string name="error_bak_546" formatted="false">Could not finish switching the encryption of the incremental backup.</string>
+    <string name="error_bak_547" formatted="false">A local file of the incremental backup is missing. Download it again.</string>
+    <string name="error_bak_548" formatted="false">Cannot read the incremental backup file list on this server. The existing notes were kept.</string>
+    <string name="error_bak_549" formatted="false">Did not receive the incremental sync rows.</string>
+    <string name="error_bak_550" formatted="false">Could not upload the incremental backup.</string>
+    <string name="error_bak_551" formatted="false">Could not finish publishing the incremental sync.</string>
+    <string name="error_bak_552" formatted="false">This WebDAV server does not support listing files, so the existing sync is kept.</string>
+    <string name="error_bak_553" formatted="false">Could not keep the previous backup list.</string>
+    <string name="error_bak_554" formatted="false">Could not create the record folder.</string>
+    <string name="error_bak_555" formatted="false">Could not delete the record.</string>
+    <string name="error_bak_556" formatted="false">Could not publish plain backup.</string>
+    <string name="error_bak_557" formatted="false">Another device is syncing. Try again in a moment.</string>
+    <string name="error_bak_558" formatted="false">Finish incremental sync on the device that started the switch.</string>
+    <string name="error_cht_002" formatted="false">%@: Larger than %@ MB, so it can’t be attached.</string>
+    <string name="error_cht_005" formatted="false">Couldn’t read the AI connection settings.</string>
+    <string name="error_cht_006" formatted="false">Couldn’t verify encryption for the shared AI connection.</string>
+    <string name="error_cht_008" formatted="false">Another device is updating the AI connection. Try again in a moment.</string>
+    <string name="error_cht_009" formatted="false">Couldn’t sync the AI history of %@ notes. The originals are kept on this device.</string>
+    <string name="error_cht_015" formatted="false">Enter a memo.</string>
+    <string name="error_cht_017" formatted="false">Couldn’t find the note.</string>
+    <string name="error_cht_031" formatted="false">Enter a connection name.</string>
+    <string name="error_cht_032" formatted="false">Enter the API key without spaces.</string>
+    <string name="error_cht_034" formatted="false">The server response is too large.</string>
+    <string name="error_cht_036" formatted="false">ChatGPT didn’t finish its response.</string>
+    <string name="error_cht_037" formatted="false">ChatGPT answered in a format that can’t be read (%@). Try again in a moment.</string>
+    <string name="error_cht_039" formatted="false">Enter an API key without spaces or line breaks.</string>
+    <string name="error_cht_041" formatted="false">The model list format is invalid.</string>
+    <string name="error_cht_043" formatted="false">Couldn’t read the next page of models.</string>
+    <string name="error_cht_044" formatted="false">Couldn’t load all models. Try again in a moment.</string>
+    <string name="error_cht_046" formatted="false">Couldn’t read the model list. Check that the address includes /v1.</string>
+    <string name="error_cht_049" formatted="false">Check the model ID.</string>
+    <string name="error_cht_051" formatted="false">Couldn’t get a name.</string>
+    <string name="error_cht_057" formatted="false">ChatGPT refused the connection request (HTTP %@).</string>
+    <string name="error_cht_066" formatted="false">Couldn’t prepare an image of the selection.</string>
+    <string name="error_cht_067" formatted="false">Web search isn’t confirmed for this model. Choose another model or turn off web search.</string>
+    <string name="error_cht_068" formatted="false">This model does not accept images or PDFs. Choose another model.</string>
+    <string name="error_cht_069" formatted="false">Image input isn’t confirmed for this ChatGPT model. Choose another model.</string>
+    <string name="error_cht_070" formatted="false">This connection doesn’t take PDFs. Remove the PDF or choose another AI.</string>
+    <string name="error_cht_071" formatted="false">The note PDF is too large to send.</string>
+    <string name="error_cht_072" formatted="false">The attached PDF is too large to send. Together with the note PDF, up to %@ MB can be sent.</string>
+    <string name="error_cht_075" formatted="false">ChatGPT returned no final answer.</string>
+    <string name="error_cht_087" formatted="false">%@: Couldn’t read the photo.</string>
+    <string name="error_cht_088" formatted="false">%@: Not UTF-8 text, so it can’t be sent.</string>
+    <string name="error_cht_089" formatted="false">This AI chat history format is unsupported.</string>
+    <string name="error_cht_092" formatted="false">Check the address format.</string>
+    <string name="error_cht_093" formatted="false">Enter an address starting with https:// or http://.</string>
+    <string name="error_cht_094" formatted="false">Remove the ? or # at the end of the address.</string>
+    <string name="error_cht_095" formatted="false">http works only for servers on your network. Use https for internet addresses.</string>
+    <string name="error_cht_097" formatted="false">Sign in to ChatGPT again.</string>
+    <string name="error_cht_098" formatted="false">The API key is not valid.</string>
+    <string name="error_cht_099" formatted="false">Not enough credit or balance.</string>
+    <string name="error_cht_100" formatted="false">Couldn’t find the address or model. Check that the address includes /v1.</string>
+    <string name="error_cht_101" formatted="false">Request limit reached. Ask again in a moment.</string>
+    <string name="error_cht_102" formatted="false">Server error (%@).</string>
+    <string name="error_cht_103" formatted="false">The connection failed (HTTP %@).</string>
+    <string name="error_cht_104" formatted="false">You’ve reached the ChatGPT plan usage limit. Check the ChatGPT usage settings.</string>
+    <string name="error_cht_105" formatted="false">Couldn’t check whether ChatGPT is available. Try again in a moment.</string>
+    <string name="error_cht_106" formatted="false">This account or workspace can’t use the ChatGPT plan connection.</string>
+    <string name="error_cht_107" formatted="false">The current ChatGPT model can’t handle this input. Change the input format or the model.</string>
+    <string name="error_cht_108" formatted="false">This model isn’t available on the current ChatGPT connection. Choose the model again.</string>
+    <string name="error_cht_109" formatted="false">The current ChatGPT model doesn’t support this reasoning setting. Change it to Auto.</string>
+    <string name="error_cht_110" formatted="false">Some features of this request aren’t available on the current ChatGPT connection.</string>
+    <string name="error_cht_111" formatted="false">The current ChatGPT connection doesn’t allow this request route.</string>
+    <string name="error_cht_112" formatted="false">Couldn’t verify the ChatGPT account connection. Check the account status in Settings.</string>
+    <string name="error_cht_113" formatted="false">The current connection isn’t allowed to use the ChatGPT plan. Check the approval status.</string>
+    <string name="error_cht_114" formatted="false">Check the ChatGPT sign-in or the granted permissions.</string>
+    <string name="error_cht_115" formatted="false">The current ChatGPT account or policy doesn’t allow this request.</string>
+    <string name="error_cht_116" formatted="false">You’ve reached the ChatGPT request limit. Check the usage settings.</string>
+    <string name="error_cht_117" formatted="false">ChatGPT can’t be reached right now. Try again in a moment.</string>
+    <string name="error_cht_118" formatted="false">Couldn’t complete the ChatGPT request.</string>
+    <string name="error_cht_119" formatted="false">The web search request was refused. Check the provider’s web search settings and the chosen model.</string>
+    <string name="error_cht_120" formatted="false">The request was refused. The note PDF may be too large for this model. Turn off the note PDF chip above the input and ask again.</string>
+    <string name="error_cht_121" formatted="false">The request was refused. Check the model’s image input support and reasoning settings.</string>
+    <string name="error_cht_122" formatted="false">The API key isn’t valid. Check it again in Settings.</string>
+    <string name="error_cht_123" formatted="false">This key isn’t allowed to use the model.</string>
+    <string name="error_cht_124" formatted="false">Couldn’t find the model. Check the model ID in Settings.</string>
+    <string name="error_cht_125" formatted="false">What would be sent is too large. Turn off the note PDF chip above the input and ask again.</string>
+    <string name="error_cht_126" formatted="false">You’ve reached the provider’s limit. Check the request limit or credits.</string>
+    <string name="error_cht_127" formatted="false">Provider server error (%@). Try again in a moment.</string>
+    <string name="error_cht_128" formatted="false">The connection to the provider failed (HTTP %@).</string>
+    <string name="error_cht_129" formatted="false">Some web searches couldn’t be completed.</string>
+    <string name="error_cht_130" formatted="false">Reached the web search limit.</string>
+    <string name="error_cht_131" formatted="false">The web search stopped partway. Narrow the question and try again.</string>
+    <string name="error_cht_132" formatted="false">The response limit was reached. Lower the reasoning effort or split the question.</string>
+    <string name="error_cht_133" formatted="false">The provider returned no answer to display.</string>
+    <string name="error_cht_134" formatted="false">The connection closed before ChatGPT finished responding.</string>
+    <string name="error_cht_136" formatted="false">ChatGPT couldn’t finish. Split the question or lower the reasoning effort.</string>
+    <string name="error_cht_501" formatted="false">The artifact\'s source file was not found.</string>
+    <string name="error_cht_502" formatted="false">The artifact has too many files to export.</string>
+    <string name="error_cht_503" formatted="false">The artifact has a path that cannot be exported.</string>
+    <string name="error_cht_504" formatted="false">This is not a Penbrim artifact ZIP.</string>
+    <string name="error_cht_505" formatted="false">This Penbrim artifact version is not supported.</string>
+    <string name="error_cht_506" formatted="false">The artifact ZIP has duplicate or unneeded entries.</string>
+    <string name="error_cht_507" formatted="false">The artifact ZIP has an unsupported file path.</string>
+    <string name="error_cht_508" formatted="false">The artifact folder location is not valid.</string>
+    <string name="error_cht_509" formatted="false">Could not create the artifact folder.</string>
+    <string name="error_cht_510" formatted="false">The artifact ZIP has no source file.</string>
+    <string name="error_cht_511" formatted="false">Could not read the saved details in the artifact ZIP.</string>
+    <string name="error_cht_512" formatted="false">The saved details in the artifact ZIP are not valid.</string>
+    <string name="error_cht_513" formatted="false">The file is over the size limit.</string>
+    <string name="error_cht_514" formatted="false">The ZIP has too many files.</string>
+    <string name="error_cht_515" formatted="false">The ZIP has an unsupported file path.</string>
+    <string name="error_cht_516" formatted="false">The ZIP has a duplicate file path.</string>
+    <string name="error_cht_517" formatted="false">Choose an HTML file or a built ZIP with a runnable index.html.</string>
+    <string name="error_cht_518" formatted="false">Could not save the artifact handwriting or position.</string>
+    <string name="error_cht_519" formatted="false">There is an empty handwriting stroke.</string>
+    <string name="error_cht_520" formatted="false">The artifact handwriting is over the storage limit.</string>
+    <string name="error_cht_521" formatted="false">The handwriting style is not valid.</string>
+    <string name="error_cht_522" formatted="false">This artifact handwriting format is not supported.</string>
+    <string name="error_cht_523" formatted="false">The artifact handwriting or position is not valid.</string>
+    <string name="error_cht_524" formatted="false">The highlighter details are not valid.</string>
+    <string name="error_cht_525" formatted="false">The handwriting color is not valid.</string>
+    <string name="error_cht_526" formatted="false">The handwriting width is not valid.</string>
+    <string name="error_cht_527" formatted="false">The handwriting coordinates are not valid.</string>
+    <string name="error_cht_528" formatted="false">The handwriting is over the limit.</string>
+    <string name="error_cht_529" formatted="false">Could not read the artifact handwriting or position.</string>
+    <string name="error_cht_530" formatted="false">Enter a ChatGPT or Claude share link.</string>
+    <string name="error_cht_531" formatted="false">The artifact handwriting file is too large.</string>
+    <string name="error_cht_532" formatted="false">Choose an image, HTML, a built ZIP or a source file.</string>
+    <string name="error_cht_533" formatted="false">Could not prepare the storage.</string>
+    <string name="error_cht_534" formatted="false">Could not save the artifact.</string>
+    <string name="error_cht_535" formatted="false">Enter the text to work on.</string>
+    <string name="error_cht_536" formatted="false">Up to 8,000 characters of text can be handled at once. Choose a smaller range.</string>
+    <string name="error_cht_537" formatted="false">Enter the name of the language to translate into.</string>
+    <string name="error_cht_538" formatted="false">The attachment is empty.</string>
+    <string name="error_cht_539" formatted="false">Could not save the conversation on this device.</string>
+    <string name="error_cht_540" formatted="false">Download the note kept only on Drive first.</string>
+    <string name="error_cht_541" formatted="false">Could not tidy the copy of the merged conversation.</string>
+    <string name="error_cht_542" formatted="false">Could not delete the attachment.</string>
+    <string name="error_cht_543" formatted="false">The saved ChatGPT connection is not valid.</string>
+    <string name="error_cht_544" formatted="false">Could not verify the ChatGPT account.</string>
+    <string name="error_cht_545" formatted="false">The ChatGPT sign-in connection was lost.</string>
+    <string name="error_cht_546" formatted="false">Could not connect to the ChatGPT sign-in server.</string>
+    <string name="error_cht_547" formatted="false">Choose a model from another API.</string>
+    <string name="error_cht_548" formatted="false">That connection was deleted. Choose a model again in Settings.</string>
+    <string name="error_cht_549" formatted="false">Save an API key in Settings first.</string>
+    <string name="error_cht_550" formatted="false">The ChatGPT connection changed. Ask again.</string>
+    <string name="error_cht_551" formatted="false">The ChatGPT reply is too large.</string>
+    <string name="error_cht_552" formatted="false">Could not read the ChatGPT reply.</string>
+    <string name="error_cht_553" formatted="false">A ChatGPT reply event is not valid.</string>
+    <string name="error_cht_554" formatted="false">Could not find the connection address. Check the connection in Settings.</string>
+    <string name="error_cht_555" formatted="false">Choose the model from another API again.</string>
+    <string name="error_cht_556" formatted="false">This model does not support image input. Choose another model.</string>
+    <string name="error_cht_557" formatted="false">This model is not available on the current ChatGPT account. Reload the model list.</string>
+    <string name="error_cht_558" formatted="false">Could not find that model on this connection. Reload the model list.</string>
+    <string name="error_cht_559" formatted="false">Could not check the model details.</string>
+    <string name="error_cht_560" formatted="false">The result was cut off at the output limit. Choose a smaller range and try again.</string>
+    <string name="error_cht_561" formatted="false">Cannot send to this address.</string>
+    <string name="error_cht_562" formatted="false">Make the connection name again.</string>
+    <string name="error_cht_563" formatted="false">The address has no server name.</string>
+    <string name="error_cht_564" formatted="false">The device ID of the ChatGPT connection is not valid.</string>
+    <string name="error_cht_565" formatted="false">This ChatGPT sign-in was already handled.</string>
+    <string name="error_cht_566" formatted="false">ChatGPT sign-in was canceled.</string>
+    <string name="error_cht_567" formatted="false">ChatGPT sign-in was not approved.</string>
+    <string name="error_cht_568" formatted="false">The ChatGPT sign-in response is not valid.</string>
+    <string name="error_cht_569" formatted="false">It does not match the selected ChatGPT account.</string>
+    <string name="error_cht_570" formatted="false">ChatGPT sign-in timed out.</string>
+    <string name="error_cht_571" formatted="false">The ChatGPT session cannot be renewed yet. Try again in a moment.</string>
+    <string name="error_cht_572" formatted="false">The ChatGPT token response is not valid.</string>
+    <string name="error_cht_573" formatted="false">Did not receive permission to use the ChatGPT plan.</string>
+    <string name="error_cht_574" formatted="false">The ChatGPT response is too large.</string>
+    <string name="error_cht_575" formatted="false">Gemini did not answer this question. Change the question or what is sent and ask again.</string>
+    <string name="error_cht_576" formatted="false">The Gemini API key is not valid. Check it again in Settings.</string>
+    <string name="error_cht_577" formatted="false">The Gemini usage limit was reached. Ask again in a moment or check the limit in Google AI Studio.</string>
+    <string name="error_cht_578" formatted="false">This key cannot use this Gemini model. Check the key\'s project in Google AI Studio.</string>
+    <string name="error_cht_579" formatted="false">This account cannot use the Gemini API. Check billing and the usage region in Google AI Studio.</string>
+    <string name="error_cht_580" formatted="false">Tutor memory already has 200 entries.</string>
+    <string name="error_cht_581" formatted="false">Tutor memory exceeds 4 MB.</string>
+    <string name="error_cht_582" formatted="false">Could not prepare the source text.</string>
+    <string name="error_cht_583" formatted="false">Could not complete the request.</string>
+    <string name="error_drv_020" formatted="false">Couldn’t find this note on Drive.</string>
+    <string name="error_drv_501" formatted="false">Google Drive permission needs checking again. Reconnect Google Drive in Settings.</string>
+    <string name="error_drv_502" formatted="false">Did not receive Google account permission.</string>
+    <string name="error_drv_503" formatted="false">Google Play services is not responding. Try again in a moment.</string>
+    <string name="error_drv_504" formatted="false">Could not read the Drive file index.</string>
+    <string name="error_drv_505" formatted="false">The Drive file index is damaged.</string>
+    <string name="error_drv_506" formatted="false">Did not sync because the Drive file list was incomplete.</string>
+    <string name="error_drv_507" formatted="false">The Drive file list is too large.</string>
+    <string name="error_drv_508" formatted="false">The Drive list token repeats.</string>
+    <string name="error_drv_509" formatted="false">The Drive change token repeats.</string>
+    <string name="error_drv_510" formatted="false">There is no Drive change token.</string>
+    <string name="error_drv_511" formatted="false">The Drive file metadata is not valid.</string>
+    <string name="error_drv_512" formatted="false">The Google Drive address is not valid.</string>
+    <string name="error_drv_513" formatted="false">Did not receive the Google account details.</string>
+    <string name="error_drv_514" formatted="false">The Drive file is gone.</string>
+    <string name="error_drv_515" formatted="false">Could not find the note file on Google Drive.</string>
+    <string name="error_drv_516" formatted="false">Could not read the Google Drive response.</string>
+    <string name="error_drv_517" formatted="false">The Google Drive upload address is not valid.</string>
+    <string name="error_drv_518" formatted="false">Could not start the Google Drive upload.</string>
+    <string name="error_drv_519" formatted="false">Stopped because Google Drive redirected to another address.</string>
+    <string name="error_drv_520" formatted="false">The file for the upload retry is different.</string>
+    <string name="error_drv_521" formatted="false">There is no Drive upload address.</string>
+    <string name="error_drv_522" formatted="false">Could not confirm that the Drive upload finished. Try again.</string>
+    <string name="error_drv_523" formatted="false">The upload file became shorter.</string>
+    <string name="error_drv_524" formatted="false">The Drive upload is not progressing.</string>
+    <string name="error_drv_525" formatted="false">The Drive upload confirmation is not valid.</string>
+    <string name="error_drv_526" formatted="false">The size saved on Drive is different.</string>
+    <string name="error_drv_527" formatted="false">The Drive resume range is not valid.</string>
+    <string name="error_drv_528" formatted="false">The Drive resume range goes past the file.</string>
+    <string name="error_drv_529" formatted="false">Save the WebDAV app password again.</string>
+    <string name="error_drv_530" formatted="false">Could not save the sync device ID.</string>
+    <string name="error_drv_531" formatted="false">Enter a valid HTTPS WebDAV folder address.</string>
+    <string name="error_drv_532" formatted="false">Enter a dedicated HTTPS WebDAV folder address with no account details or query.</string>
+    <string name="error_drv_533" formatted="false">Check the WebDAV user name and app password.</string>
+    <string name="error_drv_534" formatted="false">This address was not confirmed as a WebDAV folder.</string>
+    <string name="error_drv_535" formatted="false">The WebDAV file list is not valid.</string>
+    <string name="error_drv_536" formatted="false">There is no WebDAV file address.</string>
+    <string name="error_drv_537" formatted="false">Refused a file address outside the WebDAV folder.</string>
+    <string name="error_drv_538" formatted="false">The WebDAV file list is incomplete.</string>
+    <string name="error_drv_539" formatted="false">A WebDAV file size is not valid.</string>
+    <string name="error_drv_540" formatted="false">There is no WebDAV change token.</string>
+    <string name="error_drv_541" formatted="false">Could not find the note file on the server.</string>
+    <string name="error_drv_542" formatted="false">Stopped because the address redirected elsewhere. Enter the server\'s final WebDAV folder address.</string>
+    <string name="error_drv_543" formatted="false">Could not complete the WebDAV server request. (HTTP %@)</string>
+    <string name="error_drv_544" formatted="false">Reconnect the WebDAV account and app password.</string>
+    <string name="error_drv_545" formatted="false">A cloud file is over the allowed size.</string>
+    <string name="error_drv_546" formatted="false">Cannot connect to the Google account.</string>
+    <string name="error_drv_547" formatted="false">The Google account permission ended. Reconnect Google Drive in Settings.</string>
+    <string name="error_drv_548" formatted="false">The Google Drive API is turned off in this app\'s Google Cloud project.</string>
+    <string name="error_drv_549" formatted="false">Google Drive storage is full.</string>
+    <string name="error_drv_550" formatted="false">There are too many Google Drive requests. Try again in a moment.</string>
+    <string name="error_drv_551" formatted="false">Google Drive permission is not enough. Reconnect Google Drive in Settings.</string>
+    <string name="error_drv_552" formatted="false">Google Drive is not responding. Try again in a moment. (HTTP %@)</string>
+    <string name="error_drv_553" formatted="false">Could not complete the Google Drive request. (HTTP %@)</string>
+    <string name="error_drv_554" formatted="false">Check the WebDAV account, app password or folder access. (HTTP %@)</string>
+    <string name="error_drv_555" formatted="false">Check that the dedicated WebDAV folder exists on the server. (HTTP %@)</string>
+    <string name="error_drv_556" formatted="false">The server does not support this WebDAV request. (HTTP 405)</string>
+    <string name="error_drv_557" formatted="false">The server storage is full. (HTTP 507)</string>
+    <string name="error_drv_558" formatted="false">Google account connection was canceled.</string>
+    <string name="error_drv_559" formatted="false">Check the internet connection.</string>
+    <string name="error_drv_560" formatted="false">This app\'s Android OAuth client (package name and signing SHA-1) is not registered in Google Cloud.</string>
+    <string name="error_drv_561" formatted="false">Sign in to the Google account.</string>
+    <string name="error_drv_562" formatted="false">Could not connect to the Google account.</string>
+    <string name="error_drv_563" formatted="false">Could not connect to the Google account. (code %@)</string>
+    <string name="error_edt_003" formatted="false">Check the locked items.</string>
+    <string name="error_edt_004" formatted="false">The lock file is too large.</string>
+    <string name="error_edt_011" formatted="false">This PDF is password protected.</string>
+    <string name="error_edt_023" formatted="false">Reopen the note.</string>
+    <string name="error_edt_025" formatted="false">There are too many strokes.</string>
+    <string name="error_edt_029" formatted="false">Check the page number.</string>
+    <string name="error_edt_031" formatted="false">Too many sticky notes to save.</string>
+    <string name="error_edt_034" formatted="false">Check the text box content and position.</string>
+    <string name="error_edt_038" formatted="false">This page cannot hold more photos.</string>
+    <string name="error_edt_041" formatted="false">No more pictures fit on that page.</string>
+    <string name="error_edt_043" formatted="false">Check the text box position.</string>
+    <string name="error_edt_049" formatted="false">Original PDF pages cannot be deleted.</string>
+    <string name="error_edt_050" formatted="false">Couldn’t find the page to delete.</string>
+    <string name="error_edt_051" formatted="false">The last page cannot be deleted.</string>
+    <string name="error_edt_058" formatted="false">Couldn’t save the photo.</string>
+    <string name="error_edt_067" formatted="false">The attachment is too large.</string>
+    <string name="error_edt_501" formatted="false">Could not check the number of pages in the note.</string>
+    <string name="error_edt_502" formatted="false">The page order details are not valid.</string>
+    <string name="error_edt_503" formatted="false">Could not find the original page.</string>
+    <string name="error_edt_504" formatted="false">The note has reached its page limit.</string>
+    <string name="error_edt_505" formatted="false">Check the page number to move or insert.</string>
+    <string name="error_edt_506" formatted="false">Select the handwriting range again.</string>
+    <string name="error_edt_507" formatted="false">Select a narrower range, one line at a time.</string>
+    <string name="error_edt_508" formatted="false">Could not export because the page order is not valid.</string>
+    <string name="error_edt_509" formatted="false">Could not find the original PDF page for a page to export.</string>
+    <string name="error_edt_510" formatted="false">Could not find the end of the PDF.</string>
+    <string name="error_edt_511" formatted="false">The end of the PDF is not valid.</string>
+    <string name="error_edt_512" formatted="false">The PDF cross-reference position is not valid.</string>
+    <string name="error_edt_513" formatted="false">Could not read the PDF cross-reference.</string>
+    <string name="error_edt_514" formatted="false">Could not find the PDF document root.</string>
+    <string name="error_edt_515" formatted="false">Could not find the PDF page list.</string>
+    <string name="error_edt_516" formatted="false">Could not find the PDF page.</string>
+    <string name="error_edt_517" formatted="false">The PDF cross-reference table is not valid.</string>
+    <string name="error_edt_518" formatted="false">The PDF trailer is not valid.</string>
+    <string name="error_edt_519" formatted="false">The PDF cross-reference stream is not valid.</string>
+    <string name="error_edt_520" formatted="false">This PDF compression (%@) is not supported.</string>
+    <string name="error_edt_521" formatted="false">A stream cannot be a direct value.</string>
+    <string name="error_edt_522" formatted="false">Could not find the end of a PDF stream.</string>
+    <string name="error_edt_523" formatted="false">The PDF ended early.</string>
+    <string name="error_edt_524" formatted="false">A PDF array was not closed.</string>
+    <string name="error_edt_525" formatted="false">A PDF dictionary key is not valid.</string>
+    <string name="error_edt_526" formatted="false">Could not read the PDF page.</string>
+    <string name="error_edt_527" formatted="false">There are no pages to bring in.</string>
+    <string name="error_edt_528" formatted="false">PDF object %@ is empty.</string>
+    <string name="error_edt_529" formatted="false">The PDF changed and is being checked again.</string>
+    <string name="error_edt_530" formatted="false">Open the note again.</string>
+    <string name="error_edt_531" formatted="false">Could not read the text of the PDF.</string>
+    <string name="error_edt_532" formatted="false">The page changed and is being checked again.</string>
+    <string name="error_edt_533" formatted="false">This is not a handwriting file.</string>
+    <string name="error_edt_534" formatted="false">The number of handwriting strokes is not valid.</string>
+    <string name="error_edt_535" formatted="false">Could not create the handwriting folder.</string>
+    <string name="error_edt_536" formatted="false">Saving the handwriting is taking a long time.</string>
+    <string name="error_edt_537" formatted="false">Could not save the handwriting.</string>
+    <string name="error_edt_538" formatted="false">The note changed. Open it again.</string>
+    <string name="error_edt_539" formatted="false">The new page already has handwriting, so nothing was changed.</string>
+    <string name="error_edt_540" formatted="false">Could not save the page details on this device.</string>
+    <string name="error_edt_541" formatted="false">The PDF file is empty.</string>
+    <string name="error_edt_542" formatted="false">Sync again after the note has finished saving.</string>
+    <string name="error_edt_543" formatted="false">Could not read or save the note paper settings.</string>
+    <string name="error_edt_544" formatted="false">Could not save the change record.</string>
+    <string name="error_edt_545" formatted="false">Could not check the backup file.</string>
+    <string name="error_edt_546" formatted="false">Could not save the lock.</string>
+    <string name="error_edt_547" formatted="false">Could not save the bookmark.</string>
+    <string name="error_edt_548" formatted="false">Could not find the photo file.</string>
+    <string name="error_edt_549" formatted="false">Could not find the page to restore.</string>
+    <string name="error_edt_550" formatted="false">Open the note\'s page details again.</string>
+    <string name="error_edt_551" formatted="false">The note\'s page details changed. Open the note again.</string>
+    <string name="error_edt_552" formatted="false">The new page already has data, so nothing was changed.</string>
+    <string name="error_edt_553" formatted="false">Could not duplicate the page because the text block limit was reached.</string>
+    <string name="error_edt_554" formatted="false">Could not finish editing the pages. The note and handwriting are kept as they were.</string>
+    <string name="error_edt_555" formatted="false">Could not save the sticky note.</string>
+    <string name="error_edt_556" formatted="false">Could not open the selected file.</string>
+    <string name="error_edt_557" formatted="false">This Samsung Notes file is over 192 MB.</string>
+    <string name="error_edt_558" formatted="false">Could not convert the contents of this document.\n%@</string>
+    <string name="error_edt_559" formatted="false">The attachment list is too large.</string>
+    <string name="error_edt_560" formatted="false">A required Samsung Notes file was not found: %@</string>
+    <string name="error_edt_561" formatted="false">Check the size of the Samsung Notes page data.</string>
+    <string name="error_edt_562" formatted="false">The Samsung Notes data was cut off.</string>
+    <string name="error_edt_563" formatted="false">Could not read the Samsung Notes page or handwriting format.</string>
+    <string name="error_edt_564" formatted="false">Cannot read the storage format of a Samsung Notes object.</string>
+    <string name="error_edt_565" formatted="false">There is not enough space to copy.</string>
+    <string name="error_edt_566" formatted="false">Could not copy the picture.</string>
+    <string name="error_edt_567" formatted="false">This text has characters that cannot be pasted.</string>
+    <string name="error_edt_568" formatted="false">Cannot read the clipboard picture. Copy it again in the original app.</string>
+    <string name="error_edt_569" formatted="false">Could not read the picture on the clipboard.</string>
+    <string name="error_edt_570" formatted="false">There is no text or picture to paste.</string>
+    <string name="error_edt_571" formatted="false">Could not read the page order details. The note was not changed.</string>
+    <string name="error_edt_572" formatted="false">Text can hold up to %@ valid characters.</string>
+    <string name="error_edt_573" formatted="false">Check the page range for the text.</string>
+    <string name="error_edt_574" formatted="false">This note cannot hold more text blocks.</string>
+    <string name="error_edt_575" formatted="false">This page cannot hold more text blocks.</string>
+    <string name="error_edt_576" formatted="false">Could not save the text block details.</string>
+    <string name="error_edt_577" formatted="false">The text block is too large.</string>
+    <string name="error_edt_578" formatted="false">The same text block already exists.</string>
+    <string name="error_edt_579" formatted="false">Could not find the original text box.</string>
+    <string name="error_edt_580" formatted="false">The text box changed. Open it again.</string>
+    <string name="error_edt_581" formatted="false">That page cannot hold more text blocks.</string>
+    <string name="error_edt_582" formatted="false">Could not delete the text box.</string>
+    <string name="error_edt_583" formatted="false">There are more text blocks than allowed.</string>
+    <string name="error_edt_584" formatted="false">Could not check the note address.</string>
+    <string name="error_edt_585" formatted="false">Could not check the text block folder.</string>
+    <string name="error_edt_586" formatted="false">Could not create the text block folder.</string>
+    <string name="error_edt_587" formatted="false">The page number of a text block is not valid.</string>
+    <string name="error_edt_588" formatted="false">Page %@ has a text block that cannot be read.</string>
+    <string name="error_edt_589" formatted="false">%@: Only photos, PDFs and text files can be attached.</string>
+    <string name="error_edt_590" formatted="false">%@: Could not open the file.</string>
+    <string name="error_edt_591" formatted="false">%@: The file is empty.</string>
+    <string name="error_edt_592" formatted="false">%@: No permission to open the file.</string>
+    <string name="error_edt_593" formatted="false">%@: The attached file was deleted from the device. Attach it again.</string>
+    <string name="error_edt_594" formatted="false">%@: Could not read the attached file. Attach it again.</string>
+    <string name="error_edt_595" formatted="false">%@: Could not prepare the photo.</string>
+    <string name="error_edt_596" formatted="false">Could not read the PDF page link details.</string>
+    <string name="error_edt_597" formatted="false">This is not a Samsung Notes (.sdocx) file.</string>
+    <string name="error_edt_598" formatted="false">%@ more media files kept in the original file</string>
+    <string name="error_edt_599" formatted="false">Voice recordings kept in the original file</string>
+    <string name="error_edt_600" formatted="false">Body text without a page range imported on the first page</string>
+    <string name="error_edt_601" formatted="false">Body object type %@ kept in the original file</string>
+    <string name="error_edt_602" formatted="false">Body objects with an unknown page kept in the original file</string>
+    <string name="error_edt_603" formatted="false">Custom paper kept in the original file</string>
+    <string name="error_edt_604" formatted="false">Body pictures imported at their saved position</string>
+    <string name="error_edt_605" formatted="false">Rotated text boxes imported as level text boxes at their saved position</string>
+    <string name="error_edt_606" formatted="false">Objects nested in text boxes kept in the original file</string>
+    <string name="error_edt_607" formatted="false">Text beyond what a Penbrim text box holds kept in the original file</string>
+    <string name="error_edt_608" formatted="false">Samsung fonts and paragraph styles imported with the default style</string>
+    <string name="error_edt_609" formatted="false">Unreadable PDF backgrounds kept in the original file</string>
+    <string name="error_edt_610" formatted="false">Embedded PDFs imported as page background images</string>
+    <string name="error_edt_611" formatted="false">Part of the attachment list kept in the original file</string>
+    <string name="error_edt_612" formatted="false">Part of the document body kept in the original file</string>
+    <string name="error_edt_613" formatted="false">Some body object positions kept in the original file</string>
+    <string name="error_edt_614" formatted="false">Part of the page background kept in the original file</string>
+    <string name="error_edt_615" formatted="false">Some text boxes and pictures kept in the original file</string>
+    <string name="error_edt_616" formatted="false">Unsupported objects: %@ handwriting</string>
+    <string name="error_edt_617" formatted="false">Unsupported objects: %@ text boxes</string>
+    <string name="error_edt_618" formatted="false">Unsupported objects: %@ pictures</string>
+    <string name="error_edt_619" formatted="false">Unsupported objects: %@ shapes</string>
+    <string name="error_edt_620" formatted="false">Unsupported objects: %@ lines</string>
+    <string name="error_edt_621" formatted="false">Unsupported objects: %@ voice recordings</string>
+    <string name="error_edt_622" formatted="false">Unsupported objects: %@ web contents</string>
+    <string name="error_edt_623" formatted="false">Unsupported objects: %@ drawings</string>
+    <string name="error_edt_624" formatted="false">Unsupported objects: type %@, %@ items</string>
+    <string name="error_enc_001" formatted="false">The Drive encryption information is damaged.</string>
+    <string name="error_enc_003" formatted="false">The sync passphrase is incorrect.</string>
+    <string name="error_enc_004" formatted="false">The encrypted backup size doesn’t match.</string>
+    <string name="error_enc_005" formatted="false">This is not an encrypted backup file.</string>
+    <string name="error_enc_006" formatted="false">Couldn’t open the encrypted backup. The file changed or was encrypted with a different key.</string>
+    <string name="error_enc_501" formatted="false">This Google Drive backup is encrypted. Enter the sync passphrase in Settings.</string>
+    <string name="error_enc_502" formatted="false">Drive encryption was turned off or the encrypted backup was deleted on another device. Check it in Settings.</string>
+    <string name="error_enc_503" formatted="false">A file changed during encryption.</string>
+    <string name="error_enc_504" formatted="false">An encrypted backup file was cut off.</string>
+    <string name="error_sys_001" formatted="false">%@</string>
+    <string name="error_trn_005" formatted="false">No recognizable speech was found.</string>
+    <string name="error_trn_501" formatted="false">The device speech recognizer is not responding to the recording.</string>
+    <string name="error_trn_502" formatted="false">Could not start device transcription.</string>
+    <string name="error_trn_503" formatted="false">Could not pass the recording to the device speech recognizer.</string>
+    <string name="error_trn_504" formatted="false">Device transcription was canceled.</string>
+    <string name="error_trn_505" formatted="false">The transcript section is too long or its times are not valid.</string>
+    <string name="error_trn_506" formatted="false">Could not find the saved transcript list.</string>
+    <string name="error_trn_507" formatted="false">The text for a speech section did not arrive in time. A section is missing.</string>
+    <string name="error_trn_508" formatted="false">Too many speech replies have piled up.</string>
+    <string name="error_trn_509" formatted="false">Too many unconfirmed speech sections have piled up.</string>
+    <string name="error_trn_510" formatted="false">Could not confirm the order of the speech sections.</string>
+    <string name="error_trn_511" formatted="false">The text for a speech section is too long.</string>
+    <string name="error_trn_512" formatted="false">OpenAI could not transcribe this speech section. A section is missing.</string>
+    <string name="error_trn_513" formatted="false">The recording has no sound.</string>
+    <string name="error_trn_514" formatted="false">Cannot read the PCM format of this recording.</string>
+    <string name="error_trn_515" formatted="false">Reading the recording is taking too long.</string>
+    <string name="error_trn_516" formatted="false">Could not process the sound.</string>
+    <string name="error_trn_517" formatted="false">The recording section is empty.</string>
+    <string name="error_trn_518" formatted="false">Could not move the recording to M4A.</string>
+    <string name="error_trn_519" formatted="false">No sound was recorded.</string>
+    <string name="error_trn_520" formatted="false">Could not save the recording file.</string>
+    <string name="error_trn_521" formatted="false">The recording is slow to start. Start it again.</string>
+    <string name="error_trn_522" formatted="false">Starting the recording was canceled.</string>
+    <string name="error_trn_523" formatted="false">Could not prepare the recording folder.</string>
+    <string name="error_trn_524" formatted="false">The recording has not moved for a while.</string>
+    <string name="error_trn_525" formatted="false">Cannot start recording.</string>
+    <string name="error_trn_526" formatted="false">The recording is slow to finish. The rest of the sound can be recovered later.</string>
+    <string name="error_trn_527" formatted="false">Could not save the recording.</string>
+    <string name="error_trn_528" formatted="false">Could not finish the recording. The rest of the sound is kept on this device.</string>
+    <string name="error_trn_529" formatted="false">The recording encoder is not responding.</string>
+    <string name="error_trn_530" formatted="false">A recording name can be up to 120 characters.</string>
+    <string name="error_trn_531" formatted="false">Download the note kept only on Drive first.</string>
+    <string name="error_trn_532" formatted="false">The recording file is missing.</string>
+    <string name="error_trn_533" formatted="false">Could not save the transcript because the recording file is missing.</string>
+    <string name="error_trn_534" formatted="false">This recording has too many transcript files.</string>
+    <string name="error_trn_535" formatted="false">A transcript file with the same name exists.</string>
+    <string name="error_trn_536" formatted="false">Cannot make more recording numbers.</string>
+    <string name="error_trn_537" formatted="false">Could not save the recording number.</string>
+    <string name="error_trn_538" formatted="false">Cannot delete a file that is being recorded.</string>
+    <string name="error_trn_539" formatted="false">Could not delete the transcript file.</string>
+    <string name="error_trn_540" formatted="false">Could not delete the recording file.</string>
+    <string name="error_trn_541" formatted="false">A number in the recording details is not valid.</string>
+    <string name="error_trn_542" formatted="false">A text value in the recording details is not valid.</string>
+    <string name="error_trn_543" formatted="false">Could not tidy the recovered copy of a deleted recording.</string>
+    <string name="error_trn_544" formatted="false">Connect the Google Drive backup to ask for Mac transcription.</string>
+    <string name="error_trn_545" formatted="false">There are too many Mac transcription requests.</string>
+    <string name="error_trn_546" formatted="false">Could not save the transcription request.</string>
+    <string name="error_trn_547" formatted="false">The Mac transcription result file is not valid.</string>
+    <string name="error_trn_548" formatted="false">Another tablet is changing the transcription requests. Sync again.</string>
+    <string name="error_trn_549" formatted="false">Another device changed the transcription files while they were being moved.</string>
+    <string name="error_trn_550" formatted="false">Found different transcription files while switching encryption. Sync and try again.</string>
+    <string name="error_trn_551" formatted="false">Could not save the encryption switch state of the transcription requests.</string>
+    <string name="error_trn_552" formatted="false">Check the OpenAI API key or model access.</string>
+    <string name="error_trn_553" formatted="false">This recording is too large to send to OpenAI.</string>
+    <string name="error_trn_554" formatted="false">The OpenAI API usage limit was reached. Check usage and billing.</string>
+    <string name="error_trn_555" formatted="false">The OpenAI transcription service had an error. Try again later.</string>
+    <string name="error_trn_556" formatted="false">OpenAI could not process the transcription request. (HTTP %@)</string>
+    <string name="error_trn_557" formatted="false">Another speech recognition is in use. Try again after it finishes.</string>
+    <string name="error_trn_558" formatted="false">This device has no Korean speech model.</string>
+    <string name="error_trn_559" formatted="false">This device has no English speech model.</string>
+    <string name="error_trn_560" formatted="false">Speech recognition permission is needed. Check the app permissions.</string>
+    <string name="error_trn_561" formatted="false">Could not finish on-device transcription. (speech recognition error %@)</string>
+    <string name="error_trn_562" formatted="false">The transcription result is too long.</string>
+    <string name="error_trn_563" formatted="false">Transcribing a recording file on the device needs Android 14 or later.</string>
+    <string name="error_trn_564" formatted="false">The speech recognizer on this device does not provide timing for the recording.</string>
+    <string name="error_trn_565" formatted="false">The device speech recognizer did not return valid timing for the recording.</string>
+    <string name="error_trn_566" formatted="false">The speech recognizer on this device could not finish transcribing the file.</string>
+    <string name="error_trn_567" formatted="false">Could not prepare the recording segment.</string>
+    <string name="error_trn_568" formatted="false">The recording file changed after it was checked. Choose it again.</string>
+    <string name="error_trn_569" formatted="false">Connect an OpenAI API key in Settings first.</string>
+    <string name="error_trn_570" formatted="false">The received transcription result is too large.</string>
+    <string name="error_trn_571" formatted="false">Could not connect to the OpenAI transcription server. Check the internet connection and try again.</string>
+    <string name="error_trn_572" formatted="false">Transcription was stopped.</string>
+    <string name="error_trn_573" formatted="false">Choose a saved M4A recording file.</string>
+    <string name="error_trn_574" formatted="false">The recording file is empty.</string>
+    <string name="error_trn_575" formatted="false">Recordings over 25MB cannot be transcribed. Choose a shorter recording.</string>
+    <string name="error_trn_576" formatted="false">No speech was recognized or the OpenAI transcription response is not valid.</string>
+    <string name="error_trn_577" formatted="false">The recording file changed while it was being sent. Choose it again.</string>
+    <string name="error_trn_578" formatted="false">The audio frame is too large.</string>
+    <string name="error_trn_579" formatted="false">The connection was canceled.</string>
+    <string name="error_trn_580" formatted="false">Too many speech events.</string>
+    <string name="error_trn_581" formatted="false">Speech connection closed.</string>
+    <string name="error_trn_582" formatted="false">Speech server temporarily unavailable.</string>
+    <string name="error_trn_583" formatted="false">Speech setup timed out.</string>
+    <string name="error_trn_584" formatted="false">Speech connection timed out.</string>
+    <string name="error_trn_585" formatted="false">Could not find the server address.</string>
+    <string name="error_trn_586" formatted="false">The server has no addresses.</string>
+    <string name="error_trn_587" formatted="false">WebSocket upgrade failed (%@).</string>
+    <string name="error_trn_588" formatted="false">WebSocket is closed.</string>
+    <string name="error_trn_589" formatted="false">Invalid WebSocket flags.</string>
+    <string name="error_trn_590" formatted="false">Invalid WebSocket length.</string>
+    <string name="error_trn_591" formatted="false">WebSocket frame too large.</string>
+    <string name="error_trn_592" formatted="false">Invalid close frame.</string>
+    <string name="error_trn_593" formatted="false">Invalid close code.</string>
+    <string name="error_trn_594" formatted="false">Invalid continuation frame.</string>
+    <string name="error_trn_595" formatted="false">WebSocket message too large.</string>
+    <string name="error_trn_596" formatted="false">Unknown WebSocket opcode.</string>
+    <string name="error_trn_597" formatted="false">The connection time ran out.</string>
+    <string name="error_trn_598" formatted="false">There is no address to connect to.</string>
+    <string name="error_trn_599" formatted="false">WebSocket headers too large.</string>
+    <string name="error_trn_600" formatted="false">Invalid HTTP line.</string>
+    <string name="error_trn_601" formatted="false">Invalid WebSocket response.</string>
+    <string name="error_trn_602" formatted="false">Invalid HTTP status.</string>
+    <string name="error_trn_603" formatted="false">Invalid HTTP header.</string>
+    <string name="error_trn_604" formatted="false">Invalid WebSocket upgrade.</string>
+    <string name="error_trn_605" formatted="false">Could not read microphone audio (%@).</string>
+    <string name="error_trn_606" formatted="false">Choose Korean or English.</string>
+    <string name="error_trn_607" formatted="false">Transcribing a recording file on the device needs Android 14 or later. Transcribe it on the Mac or with OpenAI.</string>
+    <string name="error_trn_608" formatted="false">Another speech recognition is in use. Stop dictation or lecture listening and try again.</string>
+    <string name="error_trn_609" formatted="false">Could not turn the recording into text.</string>
+    <string name="error_trn_610" formatted="false">Microphone permission is needed.</string>
+    <string name="error_trn_611" formatted="false">Could not read sound from the microphone.</string>
+    <string name="error_trn_612" formatted="false">Check your OpenAI API key.</string>
+    <string name="error_trn_613" formatted="false">Could not connect to OpenAI live transcription.</string>
+    <string name="error_trn_614" formatted="false">OpenAI live transcription could not handle the request.</string>
+    <string name="error_trn_615" formatted="false">Live speech recognition cannot continue.</string>
+    <string name="error_trn_616" formatted="false">Could not confirm all of the last speech part.</string>
+    <string name="error_trn_617" formatted="false">Start again after the other speech recognition ends.</string>
+    <string name="error_trn_618" formatted="false">The on-device speech model is not ready yet.</string>
+    <string name="error_trn_619" formatted="false">Speech recognition could not start.</string>
+    <string name="error_trn_620" formatted="false">The speech model for this language is not available.</string>
+    <string name="error_trn_621" formatted="false">This speech recognizer cannot take audio from the app.</string>
+    <string name="error_trn_622" formatted="false">Could not connect to the speech recognizer. Try again in a moment.</string>
+    <string name="error_trn_623" formatted="false">This speech recognizer does not respond to audio from the app.</string>
+    <string name="error_upd_018" formatted="false">The update file’s size or SHA-256 doesn’t match.</string>
+    <string name="error_upd_501" formatted="false">Enter the GitHub repository as owner/repo.</string>
+    <string name="error_upd_502" formatted="false">Enter a read-only GitHub fine-grained token.</string>
+    <string name="error_upd_503" formatted="false">Check access to the GitHub repository or the request limit.</string>
+    <string name="error_upd_504" formatted="false">Could not connect to GitHub updates. (%@)</string>
+    <string name="error_upd_505" formatted="false">The update details or APK could not be verified.</string>
+    <string name="error_upd_506" formatted="false">Change this after the installation finishes.</string>
+    <string name="error_upd_507" formatted="false">There is no signature.</string>
+    <string name="error_upd_508" formatted="false">The signature format does not match.</string>
+    <string name="error_upd_509" formatted="false">Could not read the APK.</string>
+    <string name="error_upd_510" formatted="false">The update\'s signature, package or version does not match.</string>
+    <string name="error_upd_511" formatted="false">The update was stopped.</string>
+    <string name="error_upd_512" formatted="false">Could not check or verify the update. Check the repository and the connection.</string>
+    <string name="error_upd_513" formatted="false">Could not open the install confirmation screen.</string>
+    <string name="error_upd_514" formatted="false">Could not open the install permission setting.</string>
+    <string name="error_upd_515" formatted="false">Could not prepare the install.</string>
+    <string name="error_upd_516" formatted="false">Could not start the Android install.</string>
+    <string name="error_upd_517" formatted="false">Could not check the install status.</string>
+    <string name="error_upd_518" formatted="false">Did not get the Android install confirmation.</string>
+    <string name="error_upd_519" formatted="false">The install was canceled or Android could not finish it.</string>
+    <string name="error_wrd_001" formatted="false">Pick a word to look up.</string>
+    <string name="error_wrd_002" formatted="false">Couldn’t read the format of the word’s meaning.</string>
+    <string name="error_wrd_003" formatted="false">The word’s meaning is empty.</string>
+    <string name="error_wrd_004" formatted="false">Couldn’t reach online translation. Check your internet connection.</string>
+    <string name="error_wrd_005" formatted="false">Online translation is busy for now. Try again in a moment.</string>
+    <string name="error_wrd_006" formatted="false">Couldn’t read the online translation result.</string>
+    <string name="error_wrd_501" formatted="false">Device translation is not responding. Try again in a moment.</string>
+    <string name="error_wrd_502" formatted="false">The device translation service is not responding.</string>
+    <string name="error_wrd_503" formatted="false">Did not receive the device translation.</string>
+    <string name="error_wrd_504" formatted="false">Download the translation model first.</string>
+    <string name="error_wrd_505" formatted="false">The text is over the translation limit (2,000 characters).</string>
+    <string name="error_wrd_506" formatted="false">The translation is too long or empty. Check it against the original.</string>
+    <string name="error_wrd_507" formatted="false">This language cannot be translated on the device.</string>
+    <string name="error_wrd_508" formatted="false">Could not find the translation model for this language.</string>
+    <string name="error_wrd_509" formatted="false">Device translation was closed.</string>
+    <string name="error_wrd_510" formatted="false">Could not finish translating on the device. Try again in a moment.</string>
+    <string name="error_wrd_511" formatted="false">A paragraph is over the translation limit (2,000 characters).</string>
+    <string name="error_wrd_512" formatted="false">There is no text to translate, or there are too many paragraphs.</string>
+    <string name="error_wrd_513" formatted="false">The page is over the translation limit (8,000 characters).</string>
+    <string name="error_wrd_514" formatted="false">The number of paragraphs did not match, so the original is shown.</string>
+    <string name="error_wrd_515" formatted="false">The translation came back in another format, so the original is shown.</string>
+    <string name="error_wrd_516" formatted="false">The language of the original cannot be translated on the device.</string>
+</resources>

@@ -23,21 +23,26 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.line
 
 internal class SamsungNoteObjects(private val zip: ZipFile, private val attachments: File) : Closeable {
-    private val issues = linkedSetOf<String>()
+    private val issues = LinkedHashMap<String, ErrorLine>()
+    private fun issue(line: ErrorLine) { issues.putIfAbsent(line.korean, line) }
     private val usedMedia = mutableSetOf<String>()
-    val warnings: Set<String> get() {
+    val warnings: List<ErrorLine> get() {
         val other = zip.entries().asSequence().filter { !it.isDirectory && it.name.startsWith("media/") &&
             it.name != "media/mediaInfo.dat" && !it.name.endsWith(".spi", true) && it.name !in usedMedia }.count()
-        return if (other == 0) issues else issues + "추가 미디어 ${other}개는 원본 파일에 보관"
+        return if (other == 0) issues.values.toList() else issues.values + ErrorCode.EDT_598.line(other)
     }
     var importedObjects = 0
         private set
 
     private val media = zip.getEntry("media/mediaInfo.dat")?.let { entry ->
-        parse("첨부 파일 목록") {
-            if (entry.size !in 0..16_777_216L) throw IOException("첨부 파일 목록이 너무 커요.")
+        parse(ErrorCode.EDT_611) {
+            if (entry.size !in 0..16_777_216L) throw CodedIOException(ErrorCode.EDT_559)
             SamsungObjectData.media(zip.getInputStream(entry).use { it.readNBytes(entry.size.toInt()) })
         }
     }.orEmpty()
@@ -54,34 +59,34 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
 
     init {
         if (zip.entries().asSequence().any { it.name.substringAfterLast('.').lowercase() in AUDIO })
-            issues += "음성 녹음은 원본 파일에 보관"
+            issue(ErrorCode.EDT_599.line())
     }
 
     fun documentBody(data: ByteArray, start: Int, length: Int, pageCount: Int) {
         if (length == 0) return
-        val content = parse("문서 본문") { SamsungObjectData.read(data, start, length) }?.content ?: return
+        val content = parse(ErrorCode.EDT_612) { SamsungObjectData.read(data, start, length) }?.content ?: return
         val sections = content.sections
         val text = content.text
         bodies = when {
             sections.size == pageCount && sections.all { (start, count) -> start in 0..text.length && count in 0..text.length - start } ->
                 sections.map { (start, count) -> text.substring(start, start + count) }
             else -> {
-                if (text.replace("\uFFFC", "").isNotBlank() && pageCount > 1) issues += "페이지 범위가 없는 본문은 첫 쪽에 모아 가져옴"
+                if (text.replace("\uFFFC", "").isNotBlank() && pageCount > 1) issue(ErrorCode.EDT_600.line())
                 listOf(text)
             }
         }
         for (record in content.children) {
             if (record.type != 2 && record.type != 3) {
-                issues += "본문 개체 유형 ${record.type}은 원본 파일에 보관"
+                issue(ErrorCode.EDT_601.line(record.type))
                 continue
             }
-            val owner = if (pageCount == 1) 0 else parse("본문 개체 위치") {
+            val owner = if (pageCount == 1) 0 else parse(ErrorCode.EDT_613) {
                 SamsungObjectData.read(data, record.start, record.length)?.page
             }
             if (owner != null && owner in 0 until pageCount) {
                 inline.getOrPut(owner) { mutableListOf() } += record
                 bodyBytes = data
-            } else issues += "페이지를 확인할 수 없는 본문 개체는 원본 파일에 보관"
+            } else issue(ErrorCode.EDT_602.line())
         }
     }
 
@@ -89,8 +94,8 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
         this.page = slot
         this.width = width
         this.height = height
-        background = parse("쪽 배경") { SamsungObjectData.background(bytes) }
-        if (background?.other == true) issues += "사용자 지정 용지는 원본 파일에 보관"
+        background = parse(ErrorCode.EDT_614) { SamsungObjectData.background(bytes) }
+        if (background?.other == true) issue(ErrorCode.EDT_603.line())
         val body = bodies.getOrNull(slot)?.replace("\uFFFC", "").orEmpty()
         if (body.isNotBlank()) {
             val chunks = mutableListOf<String>()
@@ -112,22 +117,22 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
         }
         for (record in inline.remove(slot).orEmpty()) {
             if (!objectRecord(record.type, bodyBytes!!, record.start, record.length)) {
-                issues += "본문 개체 유형 ${record.type}은 원본 파일에 보관"
+                issue(ErrorCode.EDT_601.line(record.type))
             } else if (record.type == 3) {
-                issues += "본문 사진은 파일에 저장된 위치로 가져옴"
+                issue(ErrorCode.EDT_604.line())
             }
         }
     }
 
     fun objectRecord(type: Int, data: ByteArray, start: Int, length: Int): Boolean {
         if (type != 2 && type != 3) return false
-        val item = parse("글상자·사진") { SamsungObjectData.read(data, start, length) } ?: return false
+        val item = parse(ErrorCode.EDT_615) { SamsungObjectData.read(data, start, length) } ?: return false
         if (!item.box.usable() || !item.angle.isFinite()) return false
         val box = Region(item.box.left / width, item.box.top / height, item.box.right / width, item.box.bottom / height)
         if (type == 2) {
-            if (item.angle != 0f) issues += "회전 글상자는 저장된 위치에 가로 글상자로 가져옴"
+            if (item.angle != 0f) issue(ErrorCode.EDT_605.line())
             val content = item.content ?: return false
-            if (content.children.isNotEmpty()) issues += "글상자 안의 중첩 개체는 원본 파일에 보관"
+            if (content.children.isNotEmpty()) issue(ErrorCode.EDT_606.line())
             return saveText(content.text.replace("\uFFFC", ""), box, TextRole.BOX)
         }
         if (item.imageTransform) return false
@@ -174,7 +179,7 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
                         drawBitmap(bitmap, source, area, PDF_PAINT)
                     }
                     pictures.stage(attachments, PageImage(id, page, region, timestamp, "png")) { stream ->
-                        if (!output.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw IOException("사진을 저장하지 못했어요.")
+                        if (!output.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw CodedIOException(ErrorCode.EDT_058)
                     }
                 } finally { output.recycle() }
             } finally { bitmap.recycle() }
@@ -189,11 +194,11 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
         if (normalized.isBlank()) return true
         val block = TypedBlock(UUID.randomUUID().toString(), page, bounds, normalized, System.currentTimeMillis(), role = role)
         if (!block.isValid()) {
-            issues += "Penbrim 글상자 범위를 넘는 텍스트는 원본 파일에 보관"
+            issue(ErrorCode.EDT_607.line())
             return false
         }
         texts.stage(attachments, block)
-        issues += "삼성 글꼴·문단 서식은 기본 서식으로 가져옴"
+        issue(ErrorCode.EDT_608.line())
         importedObjects++
         return true
     }
@@ -205,7 +210,7 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
             val renderer = pdfs[placement.media] ?: openPdf(placement.media)?.also { pdfs[placement.media] = it }
             val box = placement.box
             if (renderer == null || placement.index !in 0 until renderer.pageCount || !box.usable()) {
-                issues += "읽을 수 없는 PDF 배경은 원본 파일에 보관"
+                issue(ErrorCode.EDT_609.line())
                 continue
             }
             renderer.openPage(placement.index).use { source ->
@@ -220,7 +225,7 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
             }
             importedObjects++
         }
-        if (bg.pdf.isNotEmpty()) issues += "내장 PDF는 페이지 배경 이미지로 가져옴"
+        if (bg.pdf.isNotEmpty()) issue(ErrorCode.EDT_610.line())
     }
 
     private fun asset(id: Int): ZipEntry? = media[id]?.let { zip.getEntry("media/$it") }
@@ -242,15 +247,15 @@ internal class SamsungNoteObjects(private val zip: ZipFile, private val attachme
         } finally { file.delete() }
     }
 
-    private inline fun <T> parse(label: String, read: () -> T): T? {
+    private inline fun <T> parse(label: ErrorCode, read: () -> T): T? {
         try {
             return read()
         } catch (_: IOException) {
-            issues += "$label 일부는 원본 파일에 보관"
+            issue(label.line())
         } catch (_: BufferUnderflowException) {
-            issues += "$label 일부는 원본 파일에 보관"
+            issue(label.line())
         } catch (_: IllegalArgumentException) {
-            issues += "$label 일부는 원본 파일에 보관"
+            issue(label.line())
         }
         return null
     }

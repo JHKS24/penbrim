@@ -13,6 +13,8 @@ import android.os.IBinder
 import kr.penlens.R
 import kr.penlens.audio.RecordingRuntime
 import kr.penlens.audio.RecordingSessions
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.CodedIOException
 
 class RecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -66,7 +68,7 @@ class RecordingService : Service() {
             stopSelf()
             RecordingRuntime.service(false, false, failed = true)
             onProtectionChanged?.invoke(false)
-            if (sessionId != null) RecordingSessions.failSession(sessionId, java.io.IOException(getString(R.string.recording_notification_start_failed), error)) else RecordingSessions.stopAll()
+            if (sessionId != null) RecordingSessions.failSession(sessionId, CodedIOException(ErrorCode.SYS_001, getString(R.string.recording_notification_start_failed), cause = error)) else RecordingSessions.stopAll()
             onStartFailed?.invoke()
         }
         return START_NOT_STICKY
@@ -77,7 +79,7 @@ class RecordingService : Service() {
         running = false
         onProtectionChanged?.invoke(false)
         if (interrupted) {
-            runningSessionId?.let { RecordingSessions.failSession(it, java.io.IOException(getString(R.string.recording_notification_stopped))) }
+            runningSessionId?.let { RecordingSessions.failSession(it, CodedIOException(ErrorCode.SYS_001, getString(R.string.recording_notification_stopped))) }
             onStartFailed?.invoke()
         }
         RecordingRuntime.service(false, false, failed = interrupted)
@@ -115,7 +117,7 @@ class RecordingService : Service() {
                     .putExtra(EXTRA_NOTE, note).putExtra(EXTRA_STARTED, started).putExtra(EXTRA_SESSION, sessionId))
             }.onFailure { error ->
                 requested = false; RecordingRuntime.service(false, false, failed = true)
-                sessionId?.let { RecordingSessions.failSession(it, java.io.IOException(context.getString(R.string.recording_notification_start_failed), error)) }
+                sessionId?.let { RecordingSessions.failSession(it, CodedIOException(ErrorCode.SYS_001, context.getString(R.string.recording_notification_start_failed), cause = error)) }
                 onProtectionChanged?.invoke(false)
             }.isSuccess
         }

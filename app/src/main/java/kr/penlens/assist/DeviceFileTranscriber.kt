@@ -18,6 +18,11 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kr.penlens.error.CodedCancellationException
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
+import kr.penlens.error.ErrorLine
+import kr.penlens.error.line
 
 class DeviceFileTranscriber(context: Context) {
     private val context = context.applicationContext
@@ -56,22 +61,22 @@ class DeviceFileTranscriber(context: Context) {
         private val watchdog = object : Runnable {
             override fun run() {
                 if (closed.get()) return
-                if (SystemClock.elapsedRealtime() - lastActivity > 30_000) finish(kotlin.Result.failure(IOException("기기 음성 인식기가 녹음에 응답하지 않아요.")))
+                if (SystemClock.elapsedRealtime() - lastActivity > 30_000) finish(kotlin.Result.failure(CodedIOException(ErrorCode.TRN_501)))
                 else main.postDelayed(this, 1000)
             }
         }
         fun start() {
             if (closed.get()) return
-            if (language !in listOf("ko-KR", "en-US")) { fail("한국어 또는 영어를 선택해 주세요."); return }
-            if (android.os.Build.VERSION.SDK_INT < 34) { fail("기기에서 녹음 파일을 전사하려면 Android 14 이상이 필요해요. 맥이나 OpenAI로 전사해 주세요."); return }
-            if (!audio.isFile) { fail("녹음 파일이 없어요."); return }
-            if (!SpeechRecognizerLease.acquire(this)) { fail("다른 음성 인식이 사용 중이에요. 받아쓰기나 강의 듣기를 멈춘 뒤 다시 시도해 주세요."); return }
+            if (language !in listOf("ko-KR", "en-US")) { fail(ErrorCode.TRN_606.line()); return }
+            if (android.os.Build.VERSION.SDK_INT < 34) { fail(ErrorCode.TRN_607.line()); return }
+            if (!audio.isFile) { fail(ErrorCode.TRN_532.line()); return }
+            if (!SpeechRecognizerLease.acquire(this)) { fail(ErrorCode.TRN_608.line()); return }
             probing = true
             AndroidLiveSpeech.checkAvailability(context, language) { available, probe ->
                 probing = false
                 if (closed.get()) { probe?.destroy(); SpeechRecognizerLease.release(this); return@checkAvailability }
                 if (available != LiveSpeech.Availability.ON_DEVICE || probe == null) {
-                    probe?.destroy(); fail(if (language == "ko-KR") "이 기기에 한국어 음성 모델이 없어요." else "이 기기에 영어 음성 모델이 없어요.")
+                    probe?.destroy(); fail(if (language == "ko-KR") ErrorCode.TRN_558.line() else ErrorCode.TRN_559.line())
                     return@checkAvailability
                 }
                 recognizer = probe
@@ -90,7 +95,7 @@ class DeviceFileTranscriber(context: Context) {
                         .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE))
                     lastActivity = SystemClock.elapsedRealtime(); main.postDelayed(watchdog, 1000)
                     Thread({ feed(descriptors[1]) }, "penlens-file-speech").apply { isDaemon = true; start() }
-                } catch (e: Exception) { finish(kotlin.Result.failure(IOException("기기 전사를 시작하지 못했어요.", e))) }
+                } catch (e: Exception) { finish(kotlin.Result.failure(CodedIOException(ErrorCode.TRN_502, cause = e))) }
             }
         }
         private fun feed(writeEnd: ParcelFileDescriptor) {
@@ -117,11 +122,11 @@ class DeviceFileTranscriber(context: Context) {
                 lastFeedMetrics = FeedMetrics(samples.get() / 16, SystemClock.elapsedRealtime() - began, blocked)
                 main.post { if (!closed.get()) progress(samples.get() / 16, total) }
             } catch (e: Exception) {
-                main.post { if (!closed.get()) finish(kotlin.Result.failure(IOException("녹음을 기기 음성 인식기에 전달하지 못했어요.", e))) }
+                main.post { if (!closed.get()) finish(kotlin.Result.failure(CodedIOException(ErrorCode.TRN_503, cause = e))) }
             }
         }
-        override fun cancel() { main.post { finish(kotlin.Result.failure(CancellationException("기기 전사를 취소했어요."))) } }
-        private fun fail(message: String) = finish(kotlin.Result.failure(IOException(message)))
+        override fun cancel() { main.post { finish(kotlin.Result.failure(CodedCancellationException(ErrorCode.TRN_504))) } }
+        private fun fail(line: ErrorLine) = finish(kotlin.Result.failure(CodedIOException(line)))
         private fun finish(result: kotlin.Result<Result>) {
             if (!closed.compareAndSet(false, true)) return
             main.removeCallbacks(watchdog)
@@ -133,11 +138,11 @@ class DeviceFileTranscriber(context: Context) {
         private fun append(bundle: Bundle?) {
             val text = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
             if (text.isEmpty() || closed.get()) return
-            if (segments.size >= 20000 || text.length > 16000 || textLength + text.length > 1_000_000) { fail("전사 결과가 너무 길어요."); return }
-            if (android.os.Build.VERSION.SDK_INT < 34) { fail("기기에서 녹음 파일을 전사하려면 Android 14 이상이 필요해요."); return }
+            if (segments.size >= 20000 || text.length > 16000 || textLength + text.length > 1_000_000) { fail(ErrorCode.TRN_562.line()); return }
+            if (android.os.Build.VERSION.SDK_INT < 34) { fail(ErrorCode.TRN_563.line()); return }
             val parts = bundle?.getParcelableArrayList(SpeechRecognizer.RECOGNITION_PARTS, RecognitionPart::class.java)
             if (parts.isNullOrEmpty()) {
-                fail("이 기기의 음성 인식기가 녹음의 시간 정보를 제공하지 않아요."); return
+                fail(ErrorCode.TRN_564.line()); return
             }
             val offsets = parts.map { it.timestampMillis }
             val start = offsets.first()
@@ -146,15 +151,15 @@ class DeviceFileTranscriber(context: Context) {
             if (offsets.any { it < 0 || it > offeredSamples.get() / 16 } ||
                 offsets.zipWithNext().any { (a, b) -> b < a } ||
                 (previous != null && (start <= previous.startMillis || start < previous.endMillis))) {
-                fail("기기 음성 인식기가 녹음의 시간 정보를 올바르게 돌려주지 않았어요."); return
+                fail(ErrorCode.TRN_565.line()); return
             }
             if (previous != null) segments[segments.lastIndex] = previous.copy(endMillis = start)
             segments += Segment(start, lastWord, text)
             textLength += text.length; lastActivity = SystemClock.elapsedRealtime()
         }
         private fun complete() {
-            if (!inputEnded) { fail("이 기기의 음성 인식기가 파일 전사를 끝까지 처리하지 못했어요."); return }
-            if (segments.isEmpty()) fail("녹음에서 알아들을 수 있는 말을 찾지 못했어요.")
+            if (!inputEnded) { fail(ErrorCode.TRN_566.line()); return }
+            if (segments.isEmpty()) fail(ErrorCode.TRN_005.line())
             else {
                 segments[segments.lastIndex] = segments.last().copy(endMillis = samples.get() / 16)
                 finish(kotlin.Result.success(Result(language, segments.toList())))
@@ -164,11 +169,11 @@ class DeviceFileTranscriber(context: Context) {
         override fun onResults(results: Bundle?) { if (!hasSegments) append(results); complete() }
         override fun onEndOfSegmentedSession() = complete()
         override fun onError(error: Int) = fail(when (error) {
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> "다른 음성 인식이 사용 중이에요. 끝난 뒤 다시 시도해 주세요."
-            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> if (language == "ko-KR") "이 기기에 한국어 음성 모델이 없어요." else "이 기기에 영어 음성 모델이 없어요."
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "음성 인식 권한이 필요해요. 앱 권한을 확인해 주세요."
-            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "녹음에서 알아들을 수 있는 말을 찾지 못했어요."
-            else -> "기기 전사를 마치지 못했어요. (음성 인식 오류 $error)"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_TOO_MANY_REQUESTS -> ErrorCode.TRN_557.line()
+            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> if (language == "ko-KR") ErrorCode.TRN_558.line() else ErrorCode.TRN_559.line()
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> ErrorCode.TRN_560.line()
+            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> ErrorCode.TRN_005.line()
+            else -> ErrorCode.TRN_561.line(error)
         })
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}

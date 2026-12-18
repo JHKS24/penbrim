@@ -18,6 +18,8 @@ import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kr.penlens.error.CodedIOException
+import kr.penlens.error.ErrorCode
 
 class MicCapture private constructor(private val context: Context) : PcmFeed {
     private var active: Capture? = null
@@ -31,12 +33,12 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
     override val permitted get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     override fun acquire(sink: PcmSink): Lease {
-        if (!permitted) throw IOException(START_ERROR)
+        if (!permitted) throw CodedIOException(START_ERROR)
         val lease = synchronized(this) {
             active?.takeIf { !it.alive }?.let {
                 it.stopSource()
                 it.thread.join(1_000)
-                if (it.thread.isAlive) throw IOException(START_ERROR)
+                if (it.thread.isAlive) throw CodedIOException(START_ERROR)
                 active = null
             }
             val capture = active ?: Capture(sourceForTest ?: { Microphone() }).also { active = it }
@@ -46,11 +48,11 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
             }
         }
         try {
-            if (!lease.ready.await(3, TimeUnit.SECONDS) || lease.error != null) throw IOException(START_ERROR, lease.error)
+            if (!lease.ready.await(3, TimeUnit.SECONDS) || lease.error != null) throw CodedIOException(START_ERROR, cause = lease.error)
         } catch (e: Exception) {
             lease.close()
             if (e is InterruptedException) Thread.currentThread().interrupt()
-            throw IOException(START_ERROR, e)
+            throw CodedIOException(START_ERROR, cause = e)
         }
         return lease
     }
@@ -107,7 +109,7 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
             if (closed) return
             if (firstSampleNanos < 0) firstSampleNanos = time
             try { sink.pcm(samples, count, SAMPLE_RATE, time) }
-            catch (e: Exception) { fail(IOException("소리를 처리하지 못했어요.", e)) }
+            catch (e: Exception) { fail(CodedIOException(ErrorCode.TRN_516, cause = e)) }
             finally { ready.countDown() }
         }
 
@@ -166,7 +168,7 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
                         } ?: break
                         val count = current.read(samples)
                         if (!alive) break
-                        if (count <= 0) throw IOException("AudioRecord.read: $count")
+                        if (count <= 0) throw CodedIOException(ErrorCode.TRN_605, count)
                         val measured = current.firstSampleNanos(read)
                         if (origin == null) origin = measured
                             ?: (SystemClock.elapsedRealtimeNanos() - count * 1_000_000_000L / SAMPLE_RATE)
@@ -187,7 +189,7 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
                     }
                 }
             } catch (e: Exception) {
-                if (alive) for (sink in sinks) sink.fail(IOException(START_ERROR, e))
+                if (alive) for (sink in sinks) sink.fail(CodedIOException(START_ERROR, cause = e))
             } finally {
                 alive = false
                 closeSource()
@@ -215,7 +217,7 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
         override val audioSessionId get() = recorder.audioSessionId
         init {
             val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            if (minimum <= 0) throw IOException(START_ERROR)
+            if (minimum <= 0) throw CodedIOException(START_ERROR)
             recorder = AudioRecord.Builder()
                 .setAudioSource(MediaRecorder.AudioSource.MIC)
                 .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
@@ -223,12 +225,12 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
                 .setBufferSizeInBytes(maxOf(minimum * 2, SAMPLE_RATE / 5 * 2)).build()
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                 recorder.release()
-                throw IOException(START_ERROR)
+                throw CodedIOException(START_ERROR)
             }
         }
         override fun start() {
             recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException(START_ERROR)
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw CodedIOException(START_ERROR)
         }
         override fun read(samples: ShortArray) = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
         override fun firstSampleNanos(framesRead: Long): Long? {
@@ -242,7 +244,7 @@ class MicCapture private constructor(private val context: Context) : PcmFeed {
 
     companion object {
         const val SAMPLE_RATE = 32_000
-        private const val START_ERROR = "녹음을 시작할 수 없어요."
+        private val START_ERROR = ErrorCode.TRN_525
         @Volatile private var instance: MicCapture? = null
         fun get(context: Context): MicCapture = instance ?: synchronized(this) {
             instance ?: MicCapture(context.applicationContext).also { instance = it }
