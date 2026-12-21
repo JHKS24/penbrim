@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy: Penbrim</title>
+<meta name="description" content="How the public release stores notes, connects devices, backs up files, handles AI credentials and uses Google ML Kit.">
+<link rel="canonical" href="https://jhks24.github.io/penbrim/en/privacy.html">
+<link rel="alternate" hreflang="ko" href="https://jhks24.github.io/penbrim/privacy.html">
+<link rel="alternate" hreflang="en" href="https://jhks24.github.io/penbrim/en/privacy.html">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Privacy policy: Penbrim">
+<meta property="og:description" content="How the public release stores notes, connects devices, backs up files, handles AI credentials and uses Google ML Kit.">
+<meta property="og:url" content="https://jhks24.github.io/penbrim/en/privacy.html">
+<meta property="og:image" content="https://jhks24.github.io/penbrim/og-en.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Penbrim app icon and wordmark">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200;300&amp;family=Roboto:wght@400;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="wrap">
+<header class="top">
+<a class="brand" href="./"><img src="../icon.svg" alt="" width="30" height="30">Penbrim</a>
+<nav class="nav" aria-label="Site"><a href="./#write">Features</a><a href="./#mac">Mac</a><a href="./#download">Download</a><a href="./#faq">FAQ</a><a class="lang" href="../privacy.html" hreflang="ko" lang="ko">한국어</a></nav>
+</header>
+</div>
+<main id="main">
+<div class="wrap doc">
+<h1>Privacy policy</h1>
+<p class="updated">Penbrim public release 1.0.0 for Android and macOS. Effective December 22, 2026.</p>
+<p>You can use Penbrim without signing up. The app stores your notes and settings on your device. The developer does not operate a server that stores your notebooks. The features below communicate with the devices or services you choose.</p>
+<h2>Direct Mac and tablet sync</h2>
+<p>When you pair your devices, they exchange notes, source PDFs, handwriting, attachments, tags, memos, recordings, dictation history and revisions, vocabulary, conversations and tutoring records saved with notes, and Trash status. Traffic travels directly between the devices over TLS. The tablet checks the Mac’s certificate against the fingerprint in the pairing code. There is no Penbrim relay.</p>
+<p>You can connect on the same Wi-Fi network or over a private VPN that reaches both devices. Changes stay on your device when the Mac is asleep or unavailable. Local network permission and permission for incoming connections on the Mac may be required.</p>
+<p>To scan a QR code, the app uses the tablet’s camera app, reads the image locally and deletes the temporary photo. You can also enter a code. A pairing code grants access to your notes. Keep it private and issue a new code on the Mac if someone else has seen it.</p>
+<h2>Backup locations</h2>
+<p>When you select a folder on your Mac, Penbrim saves copies of your notes in a <strong>Penbrim Backup</strong> subfolder. These files have no separate backup encryption. Choose a private folder. A sync app such as Google Drive for desktop can upload files from that folder to its service. The public release of Penbrim does not request access to a Google account or the Drive API.</p>
+<p>If you configure WebDAV on Android, the app sends sync files to the server you specify. Review the server’s access permissions and retention policy before connecting.</p>
+<h2>Sharing AI credentials</h2>
+<p>Sharing is off by default. Pairing your notes does not share API keys or sign-ins. If you approve sharing separately on both devices, they can exchange supported OpenAI, Claude and Gemini keys, ChatGPT sign-in tokens and model preferences. Changes and removals can propagate too. The app preserves unsupported fields for the device that uses them.</p>
+<p>Credentials are encrypted on the device. The public release excludes them from folder backups and WebDAV. Turning off sharing stops future transfers. To remove a key a device has already received, delete it there or revoke it with the provider.</p>
+<h2>AI questions and tutoring</h2>
+<p>The app uses the service or local model server you select. A request may include your question, chosen files, a page or screen image with handwriting, note details and extracted text, previous messages and the memos you include. Review the provider’s retention and pricing policies before sending material.</p>
+<p>With suggested questions enabled, actions such as turning the page while the AI panel is open can send the visible screen and text to the selected model. Suggested conversation titles use the first question and reply. Tutoring can also use a page image, positions of text and handwriting, relevant memos and captions. Catch-up uses a transcript and the current screen.</p>
+<p>If you enable conversation storage on OpenAI, OpenAI stores the conversation for follow-up questions. With this setting off, the app does not request server storage for new answers. Conversations and attachments you keep with a note are included when the note is synced or backed up.</p>
+<h2>On-device recognition and online translation</h2>
+<p>Android uses Google ML Kit for text recognition, digital ink, language identification and on-device translation. ML Kit processes the source images, text and results on the device. Some models require an internet connection to download.</p>
+<p>For diagnostics and usage analytics, Google may collect device and OS information, app versions, installation identifiers and, depending on the feature, device identifiers. Other technical data can include processing time, input and output sizes, model downloads, detected languages and translation language pairs. See the <a href="https://developers.google.com/ml-kit/android-data-disclosure">ML Kit data disclosure</a> and <a href="https://developers.google.com/ml-kit/terms">terms</a>.</p>
+<p>Online translation sends text to Google Translate or the AI provider you select. A web search from a word card opens a Google search in your browser. Term lookup sends the query to Wikidata. Automatic lookup is off by default. Enabling it for a note can look up as many as six candidates per entry, starting with recent dictations.</p>
+<h2>Audio and dictation</h2>
+<p>Recording and live dictation use the microphone. On-device recognition processes audio locally. Direct Mac transcription sends selected audio to the paired Mac and returns text to the tablet. External transcription sends audio to OpenAI, Groq or a compatible server you specify. Saved recordings and transcripts may become part of the note.</p>
+<h2>Updates and website</h2>
+<p>The app checks GitHub for release information and installers. It does not send notes or AI credentials with these requests. If you choose another release repository on Android, the app uses that repository and the access token you provide. The website uses GitHub Pages and may contact Google Fonts for typefaces. Those services may receive your IP address and request details.</p>
+<h2>Disconnecting and deleting data</h2>
+<p>Disconnecting leaves downloaded notes on your device. Moving a note to Trash and restoring it sync across devices. Recovery copies on the tablet stay separate from Trash. Turning off backups leaves existing copies in place. Manage those copies in your selected folder or on the server where you saved them.</p>
+<h2>Contact</h2>
+<p>The <a href="https://github.com/JHKS24/penbrim/issues">GitHub issue tracker</a> is public. Please leave out API keys, pairing codes, personal information and private notes.</p>
+</div>
+</main>
+<footer class="foot">
+<div class="wrap">
+<a class="brand" href="./"><img src="../icon.svg" alt="" width="22" height="22">Penbrim</a>
+<nav aria-label="Footer"><a href="privacy.html">Privacy</a><a href="https://github.com/JHKS24/penbrim">GitHub</a><a href="../privacy.html" hreflang="ko" lang="ko">한국어</a></nav>
+</div>
+</footer>
+</body>
+</html>

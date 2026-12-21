@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="math_open">수식 넣기</string>
+    <string name="math_title">수식</string>
+    <string name="math_title_edit">수식 고치기</string>
+    <string name="math_source">수식 TeX</string>
+    <string name="math_source_hint">TeX으로 적거나 아래에서 골라요. 예: \\frac{a}{b}</string>
+    <string name="math_inline">글줄 안에</string>
+    <string name="math_display">가운데 한 줄</string>
+    <string name="math_save">내 수식에 저장</string>
+    <string name="math_next_slot">다음 칸</string>
+    <string name="math_save_name">수식 이름</string>
+    <string name="math_empty">기호나 틀을 누르거나 TeX을 적으면 여기에 보여요.</string>
+    <string name="math_unreadable">읽을 수 없는 수식이에요. 괄호와 명령 이름을 확인해 주세요.</string>
+    <string name="math_insert">넣기</string>
+    <string name="math_replace">바꾸기</string>
+    <string name="math_tab_symbols">기호</string>
+    <string name="math_tab_templates">틀</string>
+    <string name="math_tab_library">수식 모음</string>
+    <string name="math_tab_mine">내 수식</string>
+    <string name="math_catalog_missing">수식 목록을 읽지 못했어요.</string>
+    <string name="math_search_hint">이름이나 TeX으로 찾기</string>
+    <string name="math_no_match">찾는 수식이 없어요.</string>
+    <string name="math_mine_empty">저장하거나 넣은 수식이 여기에 모여요.</string>
+    <string name="math_saved">저장한 수식</string>
+    <string name="math_recent">최근에 넣은 수식</string>
+    <string name="math_rename">이름 바꾸기</string>
+    <string name="math_delete">지우기</string>
+    <string name="calc_open">공학용 계산기</string>
+    <string name="calc_title">공학용 계산기</string>
+    <string name="calc_expression">계산할 식</string>
+    <string name="calc_history">기록</string>
+    <string name="calc_history_empty">계산한 결과가 여기에 남아요.</string>
+    <string name="calc_insert">결과 넣기</string>
+    <string name="calc_insert_both">식과 함께 넣기</string>
+    <string name="calc_deg">DEG</string>
+    <string name="calc_rad">RAD</string>
+    <string name="calc_angle">각도 단위 %1$s</string>
+    <string name="calc_backspace">한 글자 지우기</string>
+    <string name="calc_clear">모두 지우기</string>
+    <string name="calc_empty">계산할 식을 적어 주세요.</string>
+    <string name="calc_syntax">식을 읽을 수 없어요. 괄호와 연산자를 확인해 주세요.</string>
+    <string name="calc_domain">이 값에서는 정의되지 않아요.</string>
+    <string name="calc_overflow">값이 너무 커요.</string>
+    <string name="calc_divide">0으로 나눌 수 없어요.</string>
+</resources>

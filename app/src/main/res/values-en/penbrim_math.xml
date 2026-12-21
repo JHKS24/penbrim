@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="math_open">Insert equation</string>
+    <string name="math_title">Equation</string>
+    <string name="math_title_edit">Edit equation</string>
+    <string name="math_source">Equation TeX</string>
+    <string name="math_source_hint">Type TeX or pick below. Example: \\frac{a}{b}</string>
+    <string name="math_inline">In the line</string>
+    <string name="math_display">Own centered line</string>
+    <string name="math_save">Save to my equations</string>
+    <string name="math_next_slot">Next slot</string>
+    <string name="math_save_name">Equation name</string>
+    <string name="math_empty">Tap a symbol or template, or type TeX, and it shows here.</string>
+    <string name="math_unreadable">This equation can’t be read. Check the braces and command names.</string>
+    <string name="math_insert">Insert</string>
+    <string name="math_replace">Replace</string>
+    <string name="math_tab_symbols">Symbols</string>
+    <string name="math_tab_templates">Templates</string>
+    <string name="math_tab_library">Formulas</string>
+    <string name="math_tab_mine">Mine</string>
+    <string name="math_catalog_missing">Couldn’t read the formula list.</string>
+    <string name="math_search_hint">Search by name or TeX</string>
+    <string name="math_no_match">No formula matches.</string>
+    <string name="math_mine_empty">Equations you save or insert gather here.</string>
+    <string name="math_saved">Saved</string>
+    <string name="math_recent">Recently inserted</string>
+    <string name="math_rename">Rename</string>
+    <string name="math_delete">Delete</string>
+    <string name="calc_open">Scientific calculator</string>
+    <string name="calc_title">Scientific calculator</string>
+    <string name="calc_expression">Expression</string>
+    <string name="calc_history">History</string>
+    <string name="calc_history_empty">Results you get with = stay here.</string>
+    <string name="calc_insert">Insert result</string>
+    <string name="calc_insert_both">Insert with expression</string>
+    <string name="calc_deg">DEG</string>
+    <string name="calc_rad">RAD</string>
+    <string name="calc_angle">Angle unit %1$s</string>
+    <string name="calc_backspace">Delete one character</string>
+    <string name="calc_clear">Clear all</string>
+    <string name="calc_empty">Type an expression to calculate.</string>
+    <string name="calc_syntax">The expression can’t be read. Check the brackets and operators.</string>
+    <string name="calc_domain">Not defined for this value.</string>
+    <string name="calc_overflow">The value is too large.</string>
+    <string name="calc_divide">Can’t divide by zero.</string>
+</resources>
