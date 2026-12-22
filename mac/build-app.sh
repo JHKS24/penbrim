@@ -19,6 +19,7 @@ rm -rf build.noindex/Penbrim.app build.noindex/AppIcon.iconset
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp .build/release/PenLens "$app/Contents/MacOS/PenLens"
 cp -R Sources/PenLens/Resources/{ko,en}.lproj "$app/Contents/Resources/"
+cp ../app/src/main/assets/licenses/Lucide-LICENSE.txt "$app/Contents/Resources/"
 cp -R .build/release/PenLensMac_PenLensSync.bundle "$app/Contents/Resources/"
 cp -R .build/release/SwiftMath_SwiftMath.bundle "$app/Contents/Resources/"
 

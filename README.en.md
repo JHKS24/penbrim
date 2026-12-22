@@ -37,6 +37,16 @@ Pick up the same notes on your Mac.
 
 <br>
 
+## Quick start
+
+You can read PDFs and write notes offline without an account.
+
+1. Choose **Import PDF** in the library to open a handout. For blank paper, tap **＋** in the lower right.
+2. Select the pen and tap it again to change the colour or width. Drag the six dots to move the toolbar out of your writing hand’s way.
+3. Bookmark a page to revisit it later. Touch and hold the bookmark button to see all your saved pages.
+
+[Write and navigate](https://jhks24.github.io/penbrim/en/#write) · [Ask about a diagram](https://jhks24.github.io/penbrim/en/#ask) · [Translate a page](https://jhks24.github.io/penbrim/en/#translate) · [Record and transcribe](https://jhks24.github.io/penbrim/en/#record) · [Review terms](https://jhks24.github.io/penbrim/en/#review) · [Sync with Mac](https://jhks24.github.io/penbrim/en/#mac)
+
 ## Features
 
 ### Write right on the printed page
@@ -47,7 +57,9 @@ Switch between pen, highlighter, shapes and eraser from the toolbar. Handwritten
 
 ### Ask about exactly what you see
 
-A graph or a formula: the AI answers about the part you pick. Quick questions such as Summarize, Translate, Explain simply, Key points, Solve, Proofread and Quiz send in one tap, and the pencil lets you edit the wording before it goes. Answers, formulas included, stay in the panel beside your notes, ready to open again.
+Touch and hold the AI button and choose **Ask about an area**. Select a chart, including its axes and legend, and ask “What does the point where the two curves cross mean?” The answer and follow-up questions stay beside your notes.
+
+Tap a quick question to request a summary, solution or correction. To edit a question before sending it, tap its pencil.
 
 <img src="docs/shots/en/ask-1.webp" width="100%" alt="A P-h chart framed by a selection box, with Explain this area, Ask your own, Read text and Handwriting to text buttons below">
 
@@ -57,12 +69,16 @@ A graph or a formula: the AI answers about the part you pick. Quick questions su
   <img src="docs/shots/en/ask-3.webp" width="44%" alt="The AI panel answering why the expansion valve is a vertical line, with a formula">
 </p>
 
-> [!NOTE]
-> The screens use sample notes and conversations. The translation example uses a prepared text.
+<details>
+<summary>Move, hide or bring back the Tutor icon</summary>
+
+Enable **Tutor** under **Settings → Per-task models**. Drag the graduation cap to move it or touch and hold to hide it. To bring it back, open **More → Show Tutor icon** in the note.
+
+</details>
 
 ### Bring your own AI
 
-Sign in with a ChatGPT account or add an API key. A model server on your own computer works too. You pay the service you connect; Penbrim charges nothing.
+Choose a service under **Settings → AI connections → Add connection**, then select a model for each job under **Per-task models**.
 
 | How you connect | Services |
 | --- | --- |
@@ -70,15 +86,23 @@ Sign in with a ChatGPT account or add an API key. A model server on your own com
 | API key | OpenAI, Claude, Gemini, DeepSeek, OpenRouter |
 | Your own computer | A model server you run |
 
-Keys and sign-ins are stored encrypted on the device. Only the screen and notes you choose go to that AI when you ask.
+Your device encrypts saved credentials. Check which notes and screen content you are including before sending a question.
 
 <p align="center"><img src="docs/shots/en/connect.webp" width="52%" alt="The Add AI connection dialog: ChatGPT account, OpenAI API, Claude API, Gemini API, DeepSeek, OpenRouter"></p>
 
-### Read a Korean handout in English (beta)
+### Compare a translation with the original (beta)
 
-Turn on translation and the page's text changes to English in place, set again in its original size, weight and colour. Lines that hold only formulas or numbers and list markers stay as they are. Your handwriting stays on top of the translation.
+1. Touch and hold the AI button in the toolbar and select **Show page translated**.
+2. For a Korean handout, set **Translate into → English**, choose a service and tap **Turn on**. Penbrim places translated text over the words it recognises.
+3. Tap the translation button beside the title to return to the original. To read or copy the translated passages together, open the AI menu and select **Show the full translation**.
 
-<p align="center"><img src="docs/shots/en/translate-zoom.webp" width="72%" alt="A Korean refrigeration cycle lecture page translated into English in place. List markers and the handwritten circle and arrow stay"></p>
+Ink stays where you drew it. Recognition may miss small print or complex tables, and the type size, colour and line breaks can change. Check equations and units against the original.
+
+| Original | Translation |
+| --- | --- |
+| ![A Korean slide on heat transfer with a handwritten red underline and check mark](docs/shots/en/translate-origin.png) | ![English text about heat transfer on the same slide with the red ink in place](docs/shots/en/translate-translated.png) |
+
+[Compare the same page](https://jhks24.github.io/penbrim/en/#translate)
 
 ### Mark what you'll come back to
 
@@ -92,23 +116,32 @@ Stick a memo on any page, and open bookmarked pages straight from the list. A me
 
 ### Record while you write
 
-Recording keeps going and so does your writing. Drifted off for a moment? Tap **Catch up**: the transcript and the screen go to your AI, which tells you what is being covered and what you missed. **Find place** shows the page the lecture is on.
+Tap the microphone at the top of a note to record while you write. Use **Dictation** to capture spoken words as text or **API transcription** to send audio to your chosen service. **Catch up** sends the transcript and your current screen to your connected AI for an explanation. Choose **Find place** to locate the page being discussed.
 
 <img src="docs/shots/en/recording-1280.webp" width="100%" alt="A lecture page while recording, with time, Find place, Memo, Dictation, API transcription and Catch up in the top bar">
 
-<p align="center"><sub>You can transcribe recordings with OpenAI, Groq, a compatible server, or a Mac on the same network. Direct Mac transcription requires macOS 26 or later and a supported language model.</sub></p>
+- **Transcription service** · Choose OpenAI, Groq or a compatible API and set the model. The chosen service processes the recording and may charge for usage.
+- **A Mac on your network** · On the Mac, enable live tablet transcription in **Settings → Per-task models**. Enter its connection code on the tablet. Processing speech on the Mac requires macOS 26 or later and a supported language model.
 
-Keep the original transcript and revisions, then save Korean or English terms to your vocabulary. Look up a term yourself, or enable suggestions for the note and review them.
+### Build a vocabulary list from your transcript
+
+Open **＋ → Vocabulary and dictation history** at the top of a note. You can correct a term and still see exactly what the speech recogniser heard.
+
+1. **Review** · Open a suggestion and compare what you heard with the term you want to keep. You can correct a technical term and add its equivalent in another language.
+2. **Saved** · Save the word and its meaning. Look it up on Wikidata, then insert the definition and source you need into your note.
+3. **History** · Select an entry and choose **Edit reviewed text**. The original and revisions stay together. **Export all history** saves this note’s records as JSON.
+
+Automatic lookup is optional for each note. When enabled, it sends up to six suggested terms per new dictation entry to Wikidata.
 
 ### Pick up your tablet notes on the Mac
 
-On the same Wi-Fi, your tablet and Mac share handwritten notes, recordings, vocabulary and dictation history. Review or edit on either device. Moving a note to Trash and restoring it sync too.
+Pair once on the same Wi-Fi to open notes and recordings and edit vocabulary and transcripts on either device. Moving a note to Trash or restoring it syncs too.
 
-On the Mac, open Settings → Backup and sync → Connect a tablet. On the tablet, open Settings → Backup &amp; sync and scan the QR code.
+1. **Start on your Mac** · Open **Settings → Backup and sync → Connect a tablet**. Check the local network and incoming connection prompts for Penbrim.
+2. **Scan the QR code** · Open **Settings → Backup & sync** on the tablet and scan the code shown on the Mac. You can also type the code. Keep it private.
+3. **Check your changes** · Keep Penbrim running on the Mac and tap **Sync now** on the tablet. Offline edits stay on the device until you reconnect.
 
-macOS may ask for local network access and incoming connections. Approve them for Penbrim if you use direct sync. Keep the pairing code private.
-
-Leave Penbrim running on an awake Mac. Across networks, use a private VPN that lets the devices reach each other. Offline edits stay on your device until the next sync.
+Across networks, keep the Mac awake and use a private VPN that lets the devices reach each other.
 
 AI credential sharing starts off. Approve it separately on both devices if you want to share supported sign-ins and keys.
 
@@ -166,10 +199,31 @@ The Mac app uses a local code-signing certificate and has no Apple notarization.
 ## FAQ
 
 <details>
+<summary><b>Can I translate without internet access?</b></summary>
+
+Select **On this device (free)** and download the language model before you go offline. Google Translate (online) and AI services receive the recognised text when you choose them.
+
+</details>
+
+<details>
+<summary><b>How does a folder backup differ from sync?</b></summary>
+
+Direct sync exchanges edits between devices. A folder backup keeps a separate copy for recovery on the Mac. The tablet can also connect to WebDAV.
+
+</details>
+
+<details>
+<summary><b>What if changes have not appeared yet?</b></summary>
+
+Check that the Mac is awake and running Penbrim. On the tablet, check automatic sync and the wait after typing under **Backup & sync**. Close the note on both devices and tap **Sync now**.
+
+</details>
+
+<details>
 <summary><b>Is it really free?</b></summary>
 <br>
 
-Yes. The app is free and has no ads. If you use AI features, the service you connect bills your account with it.
+Yes. The app is free and has no ads. Your AI or transcription provider may charge for usage under your plan.
 
 </details>
 
@@ -240,7 +294,7 @@ Direct sync works without a Google Cloud project or an OAuth client file.
 
 The app code is under the [MIT License](LICENSE). The third-party components below keep their own licenses.
 
-- Lucide icons: `Lucide-LICENSE.txt`
-- KaTeX, markdown-it, mermaid and the other libraries in the answer view: `app/src/main/assets/answer/THIRD-PARTY-LICENSES.txt`
-- Math drawing on the Mac (SwiftMath) and its math fonts: `mac/Vendor/SwiftMath/LICENSE`, `mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/`
-- Other notices: `app/src/main/assets/licenses/`
+- Toolbar icons including the pen, eraser and search — [Lucide](app/src/main/assets/licenses/Lucide-LICENSE.txt)
+- [KaTeX, markdown-it, mermaid and other answer view libraries](app/src/main/assets/answer/THIRD-PARTY-LICENSES.txt)
+- [SwiftMath](mac/Vendor/SwiftMath/LICENSE) and [math fonts](mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/) on the Mac
+- [Other notices](app/src/main/assets/licenses/)

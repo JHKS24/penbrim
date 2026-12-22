@@ -30,7 +30,7 @@
 <div class="wrap">
 <header class="top">
 <a class="brand" href="./"><img src="../icon.svg" alt="" width="30" height="30">Penbrim</a>
-<nav class="nav" aria-label="Site"><a href="#write">Features</a><a href="#mac">Mac</a><a href="#download">Download</a><a href="#faq">FAQ</a><a class="lang" href="../" hreflang="ko" lang="ko">한국어</a></nav>
+<nav class="nav" aria-label="Site"><a href="#start">Get started</a><a href="#mac">Mac</a><a href="#download">Download</a><a href="#faq">FAQ</a><a class="lang" href="../" hreflang="ko" lang="ko">한국어</a></nav>
 </header>
 </div>
 <main id="main">
@@ -47,25 +47,33 @@
 </div>
 </section>
 
+<section class="part intro" id="start">
+<div class="wrap">
+<header><h2>Your first notebook</h2><p>You can read PDFs and write notes offline without an account.</p></header>
+<ol class="tasks first-use"><li><p>Choose <strong>Import PDF</strong> in the library to open a handout. For blank paper, tap <strong>＋</strong> in the lower right.</p></li><li><p>Select the pen and tap it again to change the colour or width. Drag the six dots to move the toolbar out of your writing hand’s way.</p></li><li><p>Bookmark a page to revisit it later. Touch and hold the bookmark button to see all your saved pages.</p></li></ol>
+<nav class="jump" aria-label="Jump to a task"><a href="#write">Write and navigate</a><a href="#ask">Ask about a diagram</a><a href="#translate">Translate a page</a><a href="#record">Record and transcribe</a><a href="#review">Review terms</a><a href="#mac">Sync with Mac</a></nav>
+</div>
+</section>
+
 <section class="part" id="write">
 <div class="wrap side">
-<header><h2>Write right on<br>the printed page</h2><p>Switch between pen, highlighter, shapes and eraser from the toolbar. Handwritten formulas stay exactly as you wrote them.</p><p class="note">Lasso your writing and memos to move them to another page.</p></header>
+<header><h2>Write right on<br>the printed page</h2><p>Switch between pen and highlighter, or lasso your writing and move it to another page. While you type, the page stays at the same zoom level.</p><p>As you scroll, the page number and total briefly appear at the bottom. For a longer document, drag the scroll handle or open the page list next to the title.</p></header>
 <figure class="shot crop"><img src="../shots/en/write-zoom.webp" srcset="../shots/en/write-zoom.webp 1280w" sizes="(max-width: 960px) calc(100vw - 40px), 640px" width="1280" height="434" alt="A lecture page on the coefficient of performance: printed COP formulas with a blue underline, a red box and a star, and handwritten Q_H = Q_L + W_in and COP_HP = COP_R + 1 beside them" loading="lazy" decoding="async"><figcaption>An underline, a box and handwritten working on the COP page</figcaption></figure>
 </div>
 </section>
 
 <section class="part" id="ask">
 <div class="wrap">
-<header><h2>Ask about exactly<br>what you see</h2><p>A graph or a formula: the AI answers about the part you pick. Answers stay in the panel beside your notes, ready to open again.</p></header>
+<header><h2>Ask about exactly<br>what you see</h2><p>Touch and hold the AI button and choose <strong>Ask about an area</strong>. Select a chart, including its axes and legend, and ask “What does the point where the two curves cross mean?” The answer and follow-up questions stay beside your notes.</p><details><summary>Move, hide or bring back the Tutor icon</summary><p>Enable <strong>Tutor</strong> under <strong>Settings → Per-task models</strong>. Drag the graduation cap to move it or touch and hold to hide it. To bring it back, open <strong>More → Show Tutor icon</strong> in the note.</p></details></header>
 <ol class="steps">
 <li><figure class="shot crop below"><img src="../shots/en/ask-1.webp" srcset="../shots/en/ask-1.webp 1440w" sizes="(max-width: 1184px) calc(100vw - 40px), 1120px" width="1440" height="681" alt="A P-h chart framed by a selection box, with Explain this area, Ask your own, Read text and Handwriting to text buttons below" loading="lazy" decoding="async"><figcaption>Pick the part you want to ask about with the AI tool.</figcaption></figure></li>
 <li class="pair">
-<figure class="shot crop"><img src="../shots/en/ask-2.webp" srcset="../shots/en/ask-2.webp 800w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="800" height="1250" alt="The Ask list: Summarize, Translate, Explain simply, Key points, Solve, Proofread and Quiz, each with a pencil, and a note that pressing and holding changes what is sent" loading="lazy" decoding="async"><figcaption>Pick one from the Ask list to send it right away. The pencil puts its wording in the input so you can edit it first, and press and hold to change what it sends.</figcaption></figure>
+<figure class="shot crop"><img src="../shots/en/ask-2.webp" srcset="../shots/en/ask-2.webp 800w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="800" height="1250" alt="The Ask list: Summarize, Translate, Explain simply, Key points, Solve, Proofread and Quiz, each with a pencil, and a note that pressing and holding changes what is sent" loading="lazy" decoding="async"><figcaption>Tap a question to send it. Tap its pencil to edit the wording first.</figcaption></figure>
 <figure class="shot crop"><img src="../shots/en/ask-3.webp" srcset="../shots/en/ask-3.webp 800w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="800" height="1250" alt="The AI panel answering why the expansion valve is a vertical line, with a formula" loading="lazy" decoding="async"><figcaption>The answer, formulas included, stays in the side panel.</figcaption></figure>
 </li>
 </ol>
 <div class="connect">
-<div><h3>Bring your own AI</h3><p>Sign in with a ChatGPT account, or add an API key for a service such as OpenAI, Claude, Gemini, DeepSeek or OpenRouter. A model server on your own computer works too. You pay the service you connect. Penbrim charges nothing.</p><p class="note">Keys and sign-ins are stored encrypted on the device. Only the screen and notes you choose go to that AI when you ask.</p></div>
+<div><h3>Bring your own AI</h3><p>Open <strong>Settings → AI connections → Add connection</strong>. Sign in to ChatGPT, enter a key for OpenAI, Claude, Gemini, DeepSeek or OpenRouter, or connect a model server running on your computer.</p><p class="note">Use <strong>Per-task models</strong> to choose a model for each job. The selected service receives your question and the material you include. Sign-ins and API keys stay on each device unless you enable sharing.</p></div>
 <figure class="shot window"><img src="../shots/en/connect.webp" srcset="../shots/en/connect.webp 1040w" sizes="(max-width: 960px) calc(100vw - 40px), 460px" width="1040" height="1189" alt="The Add AI connection dialog: ChatGPT account, OpenAI API, Claude API, Gemini API, DeepSeek, OpenRouter" loading="lazy" decoding="async"></figure>
 </div>
 </div>
@@ -73,8 +81,13 @@
 
 <section class="part" id="translate">
 <div class="wrap side flip">
-<header><h2>Read a Korean handout<br>in English</h2><p>Turn on translation and the page's text changes to English in place, set again in its original size, weight and colour. Lines that hold only formulas or numbers and list markers stay as they are.</p><p class="note">Translation is in beta. Your handwriting stays on top of the translation.</p></header>
-<figure class="shot crop"><img src="../shots/en/translate-zoom.webp" srcset="../shots/en/translate-zoom.webp 1040w" sizes="(max-width: 960px) calc(100vw - 40px), 640px" width="1040" height="584" alt="A Korean refrigeration cycle lecture page translated into English in place. List markers such as 1→2 and the handwritten circle and arrow stay" loading="lazy" decoding="async"><figcaption>A Korean lecture page, translated</figcaption></figure>
+<header><p class="feature-label">Tablet · Beta</p><h2>Compare a translation<br>with the original</h2><ol class="directions"><li>Touch and hold the AI button in the toolbar and select <strong>Show page translated</strong>.</li><li>For a Korean handout, set <strong>Translate into → English</strong>, choose a service and tap <strong>Turn on</strong>. Penbrim places translated text over the words it recognises.</li><li>Tap the translation button beside the title to return to the original. To read or copy the translated passages together, open the AI menu and select <strong>Show the full translation</strong>.</li></ol><p class="note">Ink stays where you drew it. Recognition may miss small print or complex tables, and the type size, colour and line breaks can change. Check equations and units against the original.</p></header>
+<fieldset class="compare">
+<legend>Compare the same page</legend>
+<input type="radio" id="original" name="page"><label for="original">Original</label>
+<input type="radio" id="translation" name="page" checked><label for="translation">Translation</label>
+<figure class="shot"><a class="view-origin" href="../shots/en/translate-origin.png" aria-label="View full size · Original"><img src="../shots/en/translate-origin.png" alt="A Korean slide on heat transfer with a handwritten red underline and check mark" width="2560" height="1600" loading="lazy" decoding="async"></a><a class="view-translated" href="../shots/en/translate-translated.png" aria-label="View full size · Translation"><img src="../shots/en/translate-translated.png" alt="English text about heat transfer on the same slide with the red ink in place" width="2560" height="1600" loading="lazy" decoding="async"></a><figcaption>Heat transfer · Korean to English <span class="full-image"><a class="view-origin" href="../shots/en/translate-origin.png">View full size <span aria-hidden="true">↗</span></a><a class="view-translated" href="../shots/en/translate-translated.png">View full size <span aria-hidden="true">↗</span></a></span></figcaption></figure>
+</fieldset>
 </div>
 </section>
 
@@ -90,14 +103,24 @@
 
 <section class="part" id="record">
 <div class="wrap">
-<header><h2>Record while you write</h2><p>Recording keeps going and so does your writing. Drifted off for a moment? Tap Catch up: the transcript and the screen go to your AI, which tells you what is being covered and what you missed.</p><p class="note">You can transcribe recordings with OpenAI, Groq, a compatible server, or a Mac on the same network. Direct Mac transcription requires macOS 26 or later and a supported language model. Find place shows the page the lecture is on.</p><p class="note">Keep the original transcript and revisions, then save Korean or English terms to your vocabulary. Look up a term yourself, or enable suggestions for the note and review them.</p></header>
+<header><h2>Record while you write</h2><p>Tap the microphone at the top of a note to record while you write. Use <strong>Dictation</strong> to capture spoken words as text or <strong>API transcription</strong> to send audio to your chosen service.</p><p><strong>Catch up</strong> sends the transcript and your current screen to your connected AI for an explanation. Choose <strong>Find place</strong> to locate the page being discussed.</p></header>
 <figure class="shot crop below"><img src="../shots/en/recording-bar.webp" srcset="../shots/en/recording-bar.webp 1440w" sizes="(max-width: 1184px) calc(100vw - 40px), 1120px" width="1440" height="202" alt="The recording toolbar with a red dot and 00:11, Find place, Memo, Dictation, API transcription and Catch up" loading="lazy" decoding="async"><figcaption>The bar while recording: time, Find place, Memo, Dictation, API transcription, Catch up</figcaption></figure>
+<div class="channels"><h3>Where should your audio go?</h3><div><h4>Transcription service</h4><p>Choose OpenAI, Groq or a compatible API and set the model. The chosen service processes the recording and may charge for usage.</p></div><div><h4>A Mac on your network</h4><p>On the Mac, enable live tablet transcription in <strong>Settings → Per-task models</strong>. Enter its connection code on the tablet. Processing speech on the Mac requires macOS 26 or later and a supported language model.</p></div></div>
+</div>
+</section>
+
+<section class="part" id="review">
+<div class="wrap">
+<header><h2>Build a vocabulary list<br>from your transcript</h2><p>Open <strong>＋ → Vocabulary and dictation history</strong> at the top of a note. You can correct a term and still see exactly what the speech recogniser heard.</p></header>
+<ol class="tasks"><li><h3>Review</h3><p>Open a suggestion and compare what you heard with the term you want to keep. You can correct a technical term and add its equivalent in another language.</p></li><li><h3>Saved</h3><p>Save the word and its meaning. Look it up on Wikidata, then insert the definition and source you need into your note.</p></li><li><h3>History</h3><p>Select an entry and choose <strong>Edit reviewed text</strong>. The original and revisions stay together. <strong>Export all history</strong> saves this note’s records as JSON.</p></li></ol>
+<p class="note">Automatic lookup is optional for each note. When enabled, it sends up to six suggested terms per new dictation entry to Wikidata.</p>
 </div>
 </section>
 
 <section class="part band" id="mac">
 <div class="wrap">
-<header><h2>Pick up your tablet notes<br>on the Mac</h2><p>On the same Wi-Fi, your tablet and Mac share handwritten notes, recordings, vocabulary and dictation history. Review or edit on either device. Moving a note to Trash and restoring it sync too.</p><p>On the Mac, open Settings → Backup and sync → Connect a tablet. On the tablet, open Settings → Backup &amp; sync and scan the QR code.</p><p class="note">macOS may ask for local network access and incoming connections. Approve them for Penbrim if you use direct sync. Keep the pairing code private.</p></header>
+<header><h2>Write on your tablet,<br>review on your Mac</h2><p>Pair once on the same Wi-Fi to open notes and recordings and edit vocabulary and transcripts on either device. Moving a note to Trash or restoring it syncs too.</p></header>
+<ol class="tasks"><li><h3>Start on your Mac</h3><p>Open <strong>Settings → Backup and sync → Connect a tablet</strong>. Check the local network and incoming connection prompts for Penbrim.</p></li><li><h3>Scan the QR code</h3><p>Open <strong>Settings → Backup &amp; sync</strong> on the tablet and scan the code shown on the Mac. You can also type the code. Keep it private.</p></li><li><h3>Check your changes</h3><p>Keep Penbrim running on the Mac and tap <strong>Sync now</strong> on the tablet. Offline edits stay on the device until you reconnect.</p></li></ol>
 <div class="devices">
 <figure class="shot"><img src="../shots/en/tablet.webp" srcset="../shots/en/tablet.webp 1280w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="1280" height="800" alt="Page 2 of the refrigeration lecture with handwriting, on a Galaxy Tab" loading="lazy" decoding="async"><figcaption><strong>Galaxy Tab</strong></figcaption></figure>
 <figure class="shot window"><img src="../shots/en/mac.webp" srcset="../shots/en/mac-1280.webp 1280w, ../shots/en/mac.webp 2120w" sizes="(max-width: 720px) calc(100vw - 40px), 544px" width="2120" height="1341" alt="The same page in Penbrim&#x27;s Mac window, with the underline, circle and h = const written on the tablet" loading="lazy" decoding="async"><figcaption><strong>Mac</strong></figcaption></figure>
@@ -131,14 +154,14 @@
 <section class="part" id="faq">
 <div class="wrap">
 <header><h2>Questions</h2></header>
-<div class="faq"><details><summary>Is it really free?</summary><p>Yes. The app is free. If you use AI features, the service you connect bills your account with it.</p></details><details><summary>Where are my notes kept?</summary><p>Notes live on your device. You can turn on direct Mac sync, folder backups or WebDAV on Android.</p></details><details><summary>Which devices does it run on?</summary><p>Tablets with Android 13 or later (64-bit ARM) and Macs with Apple silicon on macOS 14 or later. It is made for Galaxy Tabs with an S Pen.</p></details><details><summary>Can I use it with just a Mac?</summary><p>Yes. You can import PDFs on the Mac and write and ask there too.</p></details><details><summary>Do I need a Google account?</summary><p>Direct sync works without a Google account. Sign in to Google Drive for desktop only if you want to keep backup copies there.</p></details><details><summary>Can I sync on different Wi-Fi networks?</summary><p>Leave Penbrim running on an awake Mac. Across networks, use a private VPN that lets the devices reach each other. Offline edits stay on your device until the next sync.</p></details><details><summary>How do folder backups work?</summary><p>Choose a private backup folder on the Mac. If you use Google Drive for desktop, you can choose a folder it syncs. Copies have no separate backup encryption. On a new Mac, use Import to select the Penbrim Backup folder and bring in missing notes.</p></details><details><summary>Does pairing share sign-ins and API keys?</summary><p>AI credential sharing starts off. Approve it separately on both devices if you want to share supported sign-ins and keys.</p></details></div>
+<div class="faq"><details><summary>Can I translate without internet access?</summary><p>Select <strong>On this device (free)</strong> and download the language model before you go offline. Google Translate (online) and AI services receive the recognised text when you choose them.</p></details><details><summary>How does a folder backup differ from sync?</summary><p>Direct sync exchanges edits between devices. A folder backup keeps a separate copy for recovery on the Mac. The tablet can also connect to WebDAV.</p></details><details><summary>What if changes have not appeared yet?</summary><p>Check that the Mac is awake and running Penbrim. On the tablet, check automatic sync and the wait after typing under <strong>Backup &amp; sync</strong>. Close the note on both devices and tap <strong>Sync now</strong>.</p></details><details><summary>Is it really free?</summary><p>The app is free. Your AI or transcription provider may charge for usage under your plan.</p></details><details><summary>Where are my notes kept?</summary><p>Notes live on your device. You can turn on direct Mac sync, folder backups or WebDAV on Android.</p></details><details><summary>Which devices does it run on?</summary><p>Tablets with Android 13 or later (64-bit ARM) and Macs with Apple silicon on macOS 14 or later. It is made for Galaxy Tabs with an S Pen.</p></details><details><summary>Can I use it with just a Mac?</summary><p>Yes. You can import PDFs on the Mac and write and ask there too.</p></details><details><summary>Do I need a Google account?</summary><p>Direct sync works without a Google account. Sign in to Google Drive for desktop only if you want to keep backup copies there.</p></details><details><summary>Can I sync on different Wi-Fi networks?</summary><p>Leave Penbrim running on an awake Mac. Across networks, use a private VPN that lets the devices reach each other. Offline edits stay on your device until the next sync.</p></details><details><summary>How do folder backups work?</summary><p>Choose a private backup folder on the Mac. If you use Google Drive for desktop, you can choose a folder it syncs. Copies have no separate backup encryption. On a new Mac, use Import to select the Penbrim Backup folder and bring in missing notes.</p></details><details><summary>Does pairing share sign-ins and API keys?</summary><p>AI credential sharing starts off. Approve it separately on both devices if you want to share supported sign-ins and keys.</p></details></div>
 </div>
 </section>
 </main>
 <footer class="foot">
 <div class="wrap">
 <a class="brand" href="./"><img src="../icon.svg" alt="" width="22" height="22">Penbrim</a>
-<nav aria-label="Footer"><a href="privacy.html">Privacy</a><a href="https://github.com/JHKS24/penbrim">GitHub</a><a href="../" hreflang="ko" lang="ko">한국어</a></nav>
+<nav aria-label="Footer"><a href="privacy.html">Privacy</a><a href="https://github.com/JHKS24/penbrim/blob/main/app/src/main/assets/licenses/Lucide-LICENSE.txt">Icon licence</a><a href="https://github.com/JHKS24/penbrim">GitHub</a><a href="../" hreflang="ko" lang="ko">한국어</a></nav>
 </div>
 </footer>
 </body>
