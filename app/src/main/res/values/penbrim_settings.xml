@@ -254,4 +254,7 @@
     <string name="next_update_restart_when_idle">"앱이 비어 있을 때 설치를 다시 시작하세요."</string>
     <string name="next_update_dialog_title">"Penbrim 업데이트"</string>
     <string name="next_update_installing">"Android 설치를 확인하고 있어요."</string>
+    <string name="set2_icon_license">"아이콘 라이선스"</string>
+    <string name="set2_icon_authors">"Lucide와 Feather"</string>
+    <string name="ai_translation_settings">"번역 언어 및 서비스"</string>
 </resources>

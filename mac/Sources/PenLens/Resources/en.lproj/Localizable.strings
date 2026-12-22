@@ -1646,3 +1646,5 @@
 "nearby_only" = "No local address is available. Check your Wi-Fi or private VPN.";
 "nearby_restore_action" = "Import";
 "nearby_restored" = "Imported %lld notes.";
+"settings.icon_license" = "Icon licenses";
+"settings.icon_authors" = "Lucide and Feather";

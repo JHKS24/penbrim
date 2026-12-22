@@ -93,10 +93,10 @@ PDF를 읽고 필기하는 데는 계정이나 인터넷 연결이 필요하지 
 ### 원문과 번역을 같은 쪽에서 비교하세요 (베타)
 
 1. 도구 막대에서 AI 버튼을 길게 누르고 **화면 번역해서 보기**를 선택하세요.
-2. 처음에는 번역할 언어와 서비스를 고른 다음 **켜기**를 누릅니다. 인식한 글 위에 번역문이 표시됩니다.
+2. 처음에는 번역할 언어와 서비스를 고른 다음 **켜기**를 누릅니다. 인식한 글 위에 번역문이 표시됩니다. 나중에 바꾸려면 AI 버튼을 길게 누르고 **번역 언어 및 서비스**를 선택하세요.
 3. 원문을 보려면 제목 옆 번역 버튼을 누르세요. 번역이 끝나면 AI 메뉴의 **번역문 전체 보기**에서 글을 모아 읽거나 복사할 수 있습니다.
 
-필기는 원래 위치에 남습니다. 작은 글씨나 복잡한 표는 잘못 읽을 수 있고, 글자 크기·색·줄바꿈이 달라질 수 있습니다. 수식과 단위는 원문으로 확인하세요.
+PDF에서 제목과 본문의 크기, 글자의 색과 굵기를 읽어 번역문에 반영합니다. 필기는 원래 위치에 남습니다. 번역문이 들어갈 자리가 부족하면 원문을 남겨 둡니다. 이때는 **번역문 전체 보기**에서 읽을 수 있습니다. 전문 용어와 수식, 작은 글씨는 원문과 대조하세요.
 
 | 원문 | 번역 |
 | --- | --- |
@@ -294,7 +294,8 @@ Mac 직접 연결에는 Google Cloud 등록이나 OAuth 설정 파일이 필요 
 
 앱 코드는 [MIT 라이선스](LICENSE)를 따릅니다. 아래 제3자 구성 요소는 각자의 라이선스를 따릅니다.
 
-- 펜·지우개·검색 등 도구 모음 아이콘 — [Lucide](app/src/main/assets/licenses/Lucide-LICENSE.txt)
+펜, 지우개, 검색 버튼에는 [Lucide 아이콘과 Feather에서 가져온 도안](app/src/main/assets/licenses/Lucide-LICENSE.txt)을 사용합니다. Android와 Mac의 **설정 → 고급 설정 → 아이콘 라이선스**에서 인터넷 없이 ISC와 MIT 고지 원문을 읽을 수 있습니다.
+
 - KaTeX, markdown-it, mermaid 등 [답변 표시 라이브러리](app/src/main/assets/answer/THIRD-PARTY-LICENSES.txt)
-- Mac의 [SwiftMath](mac/Vendor/SwiftMath/LICENSE)와 [수식 글꼴](mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/)
-- [기타 구성 요소의 고지](app/src/main/assets/licenses/)
+- Mac의 [SwiftMath](mac/Vendor/SwiftMath/LICENSE)와 [Latin Modern Math 글꼴](mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/GUST-FONT-LICENSE.txt)
+- [JLaTeXMath](app/src/main/assets/licenses/JLaTeXMath.txt), [NoteKonverter](app/src/main/assets/licenses/NoteKonverter.txt), [ZXing](app/src/main/assets/licenses/ZXing.txt)

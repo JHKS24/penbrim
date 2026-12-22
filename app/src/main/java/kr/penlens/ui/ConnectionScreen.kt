@@ -1133,6 +1133,18 @@ internal class ConnectionScreen(private val ui: Ui, private val openSync: Boolea
             add(advPage, box, FILL, WRAP, top = 18)
         }
         if (updater != null) add(advPage, footnote(tx(R.string.set2_update_footnote)), FILL, WRAP, top = 14)
+        val icons = button(tx(R.string.art_view), style = "outline", size = 13) {
+            val notice = try {
+                context.assets.open("licenses/Lucide-LICENSE.txt").bufferedReader().use { it.readText() }
+            } catch (error: java.io.IOException) {
+                error.shown(context) ?: tx(R.string.fallback_file_read_failed)
+            }
+            PenDialog.Builder(context).setTitle(tx(R.string.set2_icon_license)).setMessage(notice)
+                .setWidth(640).setPositiveButton(tx(R.string.c_close), null).show()
+        }
+        add(advPage, groupBox().apply {
+            add(this, listRow(tx(R.string.set2_icon_license), tx(R.string.set2_icon_authors), icons, rightHeight = 36).view, FILL, WRAP)
+        }, FILL, WRAP, top = 18)
 
         val sections = listOfNotNull(
             Triple(tx(R.string.set2_ai_connections), if (AiMark.toolbarOnly) R.drawable.ic_message_square else R.drawable.ic_sparkles, aiPage),

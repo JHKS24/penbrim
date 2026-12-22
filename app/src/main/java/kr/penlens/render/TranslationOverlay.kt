@@ -9,7 +9,9 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.ForegroundColorSpan
 import android.text.style.LeadingMarginSpan
+import android.text.style.TypefaceSpan
 import kr.penlens.domain.Region
 import java.util.IdentityHashMap
 import kotlin.math.max
@@ -18,10 +20,12 @@ import kotlin.math.min
 internal object TranslationOverlay {
     enum class Align { LEFT, CENTER, RIGHT }
 
+    data class Run(val start: Int, val end: Int, val ink: Int, val weight: Int)
+
     data class Item(val bounds: Region, val text: String, val lineHeight: Float, val pitch: Float, val reach: Float,
                     val paper: Int, val ink: Int, val weight: Int = 400, val indent: Float = 0f,
                     val firstBottom: Float = bounds.bottom, val left: Float = bounds.left, val right: Float = bounds.right,
-                    val align: Align = Align.LEFT, val group: Int = -1)
+                    val align: Align = Align.LEFT, val group: Int = -1, val runs: List<Run> = emptyList())
 
     private const val SIZE_OF_LINE = .86f
     private const val MIN_SHRINK = .72f
@@ -51,7 +55,7 @@ internal object TranslationOverlay {
         val k = rect.width() / WIDTH
         val h = rect.height() / k
         val sets = laidOut(items, h, dark)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val paint = Paint()
         val save = c.save()
         c.clipRect(rect)
         c.translate(rect.left, rect.top)
@@ -65,9 +69,9 @@ internal object TranslationOverlay {
             val right = max(b.right * WIDTH, set.right) + pad
             val bottom = max(b.bottom * h, set.bottom) + pad
             if (item.indent > 0f) {
-                val split = item.firstBottom * h
-                c.drawRect((b.left + item.indent) * WIDTH - pad * .3f, b.top * h - pad, right, split, paint)
-                if (bottom > split) c.drawRect(left, split, right, bottom, paint)
+                c.drawRect((b.left + item.indent) * WIDTH - pad * .3f, b.top * h - pad, right, bottom, paint)
+                if (item.firstBottom < b.bottom || set.layout.lineCount > 1)
+                    c.drawRect(left, item.firstBottom * h, right, bottom, paint)
             } else c.drawRect(left, b.top * h - pad, right, bottom, paint)
             c.save()
             c.translate(set.x, set.top)
@@ -82,7 +86,7 @@ internal object TranslationOverlay {
         typeface = Typeface.create(Typeface.SANS_SERIF, item.weight, false)
     }
 
-    private fun build(item: Item, h: Float, scale: Float, paint: TextPaint): StaticLayout? {
+    private fun build(item: Item, h: Float, scale: Float, paint: TextPaint, dark: Boolean = false): StaticLayout? {
         val width = ((item.right - item.left) * WIDTH).toInt()
         val line = item.lineHeight * h
         if (width < 8 || line < 2f) return null
@@ -92,8 +96,12 @@ internal object TranslationOverlay {
         val natural = paint.fontMetrics.let { it.descent - it.ascent }
         val step = max(max(item.pitch * h, line) * scale, natural)
         val indent = (item.indent * WIDTH).toInt()
-        val text: CharSequence = if (indent <= 0) item.text else SpannableString(item.text).apply {
-            setSpan(LeadingMarginSpan.Standard(indent, 0), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        val text: CharSequence = if (indent <= 0 && item.runs.isEmpty()) item.text else SpannableString(item.text).apply {
+            if (indent > 0) setSpan(LeadingMarginSpan.Standard(indent, 0), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            for (run in item.runs) {
+                setSpan(ForegroundColorSpan(NoteColors.shown(run.ink, dark)), run.start, run.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(TypefaceSpan(Typeface.create(Typeface.SANS_SERIF, run.weight, false)), run.start, run.end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
             .setAlignment(when (item.align) {
@@ -114,13 +122,14 @@ internal object TranslationOverlay {
         var scale = 1f
         while (true) {
             val layout = build(item, h, scale, paint) ?: return null
-            if (layout.height <= room || scale <= MIN_SHRINK) return scale
+            if (layout.height <= room) return scale
+            if (scale <= MIN_SHRINK) return null
             scale = max(scale * .93f, MIN_SHRINK)
         }
     }
 
     private fun lay(item: Item, h: Float, scale: Float, dark: Boolean): Laid {
-        val layout = build(item, h, scale, paintFor(item, dark))!!
+        val layout = build(item, h, scale, paintFor(item, dark), dark)!!
         val x = item.left * WIDTH
         val top = item.bounds.top * h
         var l = Float.MAX_VALUE; var r = -Float.MAX_VALUE

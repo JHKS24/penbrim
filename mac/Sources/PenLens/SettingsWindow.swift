@@ -624,6 +624,7 @@ private struct AdvancedPage: View {
     @ObservedObject var updater: AppUpdater
     @Environment(AIModel.self) private var ai
     @State private var consentSaid: String?
+    @State private var showingLicense = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -678,6 +679,26 @@ private struct AdvancedPage: View {
             }
         }
         SetFootnote(text: uiText("업데이트는 설치하고 다시 열기를 눌러야 바뀌어요. 받아 둔 노트와 연결은 그대로예요."))
+        if let url = Bundle.main.url(forResource: "Lucide-LICENSE", withExtension: "txt") {
+            SetGroup {
+                SetRow(title: uiText("settings.icon_license"), desc: uiText("settings.icon_authors")) {
+                    SetButton(label: uiText("자세히 보기")) { showingLicense = true }
+                }
+            }
+            .sheet(isPresented: $showingLicense) {
+                let notice: String = {
+                    do { return try String(contentsOf: url, encoding: .utf8) }
+                    catch { return uiError(error) }
+                }()
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(uiText("settings.icon_license")).font(.headline)
+                    ScrollView { Text(verbatim: notice).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    SetButton(label: uiText("닫기")) { showingLicense = false }.keyboardShortcut(.cancelAction)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .padding(24).frame(width: 580, height: 480)
+            }
+        }
     }
 
     private var updateMessage: String {

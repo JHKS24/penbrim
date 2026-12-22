@@ -262,4 +262,7 @@
     <string name="next_update_restart_when_idle">"Start the install again when the app is idle."</string>
     <string name="next_update_dialog_title">"Penbrim update"</string>
     <string name="next_update_installing">"Checking the Android install."</string>
+    <string name="set2_icon_license">"Icon licenses"</string>
+    <string name="set2_icon_authors">"Lucide and Feather"</string>
+    <string name="ai_translation_settings">"Translation settings"</string>
 </resources>

@@ -204,6 +204,7 @@ internal class EditorScreen(
     private val deviceTranslate by lazy { deviceTranslator?.invoke() }
     private var translateCredit: ImageView? = null
     private var translating = -1
+    @Volatile private var translationTicket = 0
     private var translateButton: ImageButton? = null
     private var aiButton: ImageButton? = null
     private var fullScreen = false
@@ -3216,6 +3217,9 @@ internal class EditorScreen(
                     if (translated[slot].isNullOrEmpty()) toast(context.getString(R.string.ui_no_translation_for_this_page_yet))
                     else { translationOpen = true; paintTranslationCard() }
                 } else null,
+                MenuEntry(context.getString(R.string.ai_translation_settings), R.drawable.ic_settings2) {
+                    translateSetup(connectedProviders(), context.getString(R.string.ai_translation_settings), null)
+                },
             ),
             listOf(
                 MenuEntry(context.getString(R.string.range_ink), R.drawable.ic_type) { recognizeInk() },
@@ -4653,11 +4657,17 @@ internal class EditorScreen(
     private val translateLanguages get() = listOf(context.getString(R.string.set_lang_ko) to "Korean", context.getString(R.string.set_lang_en) to "English", context.getString(R.string.set_lang_ja) to "Japanese",
         context.getString(R.string.label_simplified_chinese) to "Simplified Chinese", context.getString(R.string.label_spanish) to "Spanish", context.getString(R.string.label_french) to "French", context.getString(R.string.label_german) to "German")
 
+    private fun cancelPageTranslation() {
+        translationTicket++
+        deviceRequest?.cancel(); deviceRequest = null
+        if (translating >= 0) { translating = -1; showTranslating(false) }
+    }
+
     private fun toggleTranslate() {
         if (translateMode) {
             translateMode = false
-            deviceRequest?.cancel(); deviceRequest = null
-            if (translating >= 0) { translating = -1; showTranslating(false) }
+            translationOpen = false
+            cancelPageTranslation()
             paper.translations = emptyList()
             paintTranslateCredit()
             redraw()
@@ -4675,7 +4685,7 @@ internal class EditorScreen(
         if (!ready || language == null) translateSetup(providers) else startTranslate()
     }
 
-    private fun translateSetup(providers: List<Provider>, title: String? = null, then: () -> Unit = ::startTranslate) = with(ui) {
+    private fun translateSetup(providers: List<Provider>, title: String? = null, then: (() -> Unit)? = ::startTranslate) = with(ui) {
         val box = stack().apply { pad(this, 20, 8, 20, 0) }
         add(box, text(context.getString(R.string.translate_from), 13, Palette.muted, true), FILL, 24)
         val from = sourceSpinner()
@@ -4683,7 +4693,7 @@ internal class EditorScreen(
         add(box, text(context.getString(R.string.set_translate_to), 13, Palette.muted, true), FILL, 24)
         val lang = android.widget.Spinner(context).apply {
             adapter = android.widget.ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, translateLanguages.map { it.first })
-            setSelection(translateLanguages.indexOfFirst { it.second == translatePrefs.getString("language", "Korean") }.coerceAtLeast(0))
+            setSelection(translateLanguages.indexOfFirst { it.second == translateTarget() }.coerceAtLeast(0))
         }
         add(box, lang, FILL, 48, bottom = 8)
         add(box, text(context.getString(R.string.ui_translation_service), 13, Palette.muted, true), FILL, 24)
@@ -4717,11 +4727,11 @@ internal class EditorScreen(
                 val engine = engines[how.selectedItemPosition.coerceIn(0, engines.lastIndex)].first
                 val target = translateLanguages[lang.selectedItemPosition.coerceIn(0, translateLanguages.lastIndex)].second
                 val source = sourceChoices.getOrNull(from.selectedItemPosition)?.second
-                if (translatePrefs.getString("provider", null) != engine) { translated.clear(); googleTranslated.clear() }
-                saveLanguages(source, target)
+                val changed = translateEngine() != engine
                 translatePrefs.edit().putString("provider", engine)
                     .apply { if (engine != DEVICE_TRANSLATE && engine != GOOGLE_WEB) putBoolean("consent-$engine", true) }.apply()
-                then()
+                saveLanguages(source, target, changed)
+                then?.invoke()
             }.show()
         Unit
     }
@@ -4733,15 +4743,24 @@ internal class EditorScreen(
         setSelection(sourceChoices.indexOfFirst { it.second == translateSource() }.coerceAtLeast(0))
     }
 
+    private fun translateTarget() = translatePrefs.getString("language", null)
+        ?: if (context.resources.configuration.locales[0].language == "en") "English" else "Korean"
+
     private fun translateSource(): String? = translatePrefs.getString("source", null)?.takeIf { s -> translateLanguages.any { it.second == s } }
 
     private fun languageLabel(key: String?) = translateLanguages.firstOrNull { it.second == key }?.first ?: context.getString(R.string.translate_auto)
 
-    private fun saveLanguages(source: String?, target: String) {
-        if (translateSource() == source && translatePrefs.getString("language", null) == target) return
+    private fun saveLanguages(source: String?, target: String, changed: Boolean) {
+        if (!changed && translateSource() == source && translatePrefs.getString("language", null) == target) return
         translatePrefs.edit().putString("language", target).apply { if (source == null) remove("source") else putString("source", source) }.apply()
         translated.clear(); googleTranslated.clear()
-        if (translateMode && !isDisposed) { paper.translations = emptyList(); translateSlot(if (visibleSlot >= 0) visibleSlot else notebook.page) }
+        if (translateMode && !isDisposed) {
+            cancelPageTranslation()
+            paper.translations = emptyList()
+            paintTranslateCredit()
+            if (translationOpen) paintTranslationCard()
+            translateSlot(if (visibleSlot >= 0) visibleSlot else notebook.page)
+        }
     }
 
     private var wordCard: PopupWindow? = null
@@ -4763,7 +4782,7 @@ internal class EditorScreen(
 
     private fun lookUpWord(text: String, line: String?, at: RectF, ai: Provider?, origin: View? = null): Unit = with(ui) {
         val place = origin ?: pdfPick
-        val target = translatePrefs.getString("language", "Korean") ?: "Korean"
+        val target = translateTarget()
         val from = translateSource()
         wordRequest?.cancel(); wordRequest = null
         val ticket = ++wordTicket
@@ -4918,14 +4937,16 @@ internal class EditorScreen(
         if (!onWeb && ((onDevice && engine == null) || (!onDevice && provider == null))) {
             toast(context.getString(R.string.ui_the_translation_provider_was_disconnected_connect_it_again)); translateMode = false; return
         }
-        val language = translatePrefs.getString("language", "Korean") ?: "Korean"
+        val ticket = translationTicket
+        fun active() = !isDisposed && translateMode && ticket == translationTicket
+        val language = translateTarget()
         val from = translateSource()
         val pdf = notebook.kind == Kind.PDF
         if (pdf && !pageImageReady.contains(slot)) {
             translating = slot
             showTranslating(true)
             paper.withPageImage(slot) { ok ->
-                if (isDisposed) return@withPageImage
+                if (!active()) return@withPageImage
                 translating = -1
                 if (ok) { pageImageReady += slot; translateSlot(slot); return@withPageImage }
                 showTranslating(false)
@@ -4938,28 +4959,18 @@ internal class EditorScreen(
         val bitmap = paper.crop(wholePage, includeTyped = !pdf, slot = slot, includeInk = !pdf)
         translating = slot
         showTranslating(true)
-        ocr.recognize(bitmap) { recognized ->
-            if (isDisposed) { bitmap.recycle(); return@recognize }
-            val blocks = (recognized as? OcrResult.Success)?.blocks.orEmpty()
-            val pieces = TranslationLook.pieces(blocks)
-            val looks = pieces.map { TranslationLook.look(bitmap, it) }
-            val lines = TranslationLook.lines(blocks)
-            bitmap.recycle()
-            if (pieces.isEmpty()) {
-                translated[slot] = emptyList(); translating = -1; showTranslating(false)
-                if (slot == notebook.page) toast(context.getString(R.string.translate_page_empty))
-                nextTranslation()
-                return@recognize
-            }
+        fun translateBlocks(pieces: List<TranslationLook.Piece>, looks: List<TranslationLook.Look>, lines: List<OcrResult.Line>) {
+            val inputs = TranslationLook.inputs(pieces, looks).toMutableList()
             val parts = mutableListOf<List<Int>>()
             var part = mutableListOf<Int>(); var size = 0
-            pieces.forEachIndexed { k, p ->
+            inputs.forEachIndexed { k, request ->
+                val p = request.block
                 if (part.isNotEmpty() && (part.size >= 60 || size + p.text.length > 2600)) { parts += part; part = mutableListOf(); size = 0 }
                 part += k; size += p.text.length
             }
             if (part.isNotEmpty()) parts += part
-            val texts = arrayOfNulls<String>(pieces.size)
-            fun shown() = TranslationLook.overlays(pieces, looks, texts.toList(), lines)
+            val texts = arrayOfNulls<String>(inputs.size)
+            fun shown() = TranslationLook.overlays(pieces, looks, texts.asList(), lines, inputs)
             var google = false
             fun fail(error: Throwable) {
                 translating = -1; showTranslating(false)
@@ -4967,63 +4978,98 @@ internal class EditorScreen(
                 else toast(error.shown(context) ?: context.getString(R.string.ui_could_not_translate))
             }
             fun got(indices: List<Int>, out: List<String>) {
-                indices.forEachIndexed { j, k -> texts[k] = out.getOrNull(j) }
-                if (slot == notebook.page && translateMode) paper.translations = shown()
+                val retry = mutableListOf<Int>()
+                indices.forEachIndexed { j, k ->
+                    val text = out.getOrNull(j) ?: return@forEachIndexed
+                    if (inputs[k].duplicated(text)) {
+                        inputs[k] = TranslationLook.Input(pieces[k].block(), emptyList())
+                        retry += k
+                    } else texts[k] = text
+                }
+                if (retry.isNotEmpty()) parts += retry
+                if (indices.last() < inputs.lastIndex && slot == notebook.page) paper.translations = shown()
             }
             fun run(i: Int) {
-                if (i >= parts.size || !translateMode || isDisposed) {
+                if (i >= parts.size) {
                     translating = -1; showTranslating(false)
-                    if (translateMode && !isDisposed) {
-                        val all = shown()
-                        translated[slot] = all
-                        if (translationOpen && slot == visibleSlot) paintTranslationCard()
-                        if (google) googleTranslated += slot
-                        if (slot == notebook.page) { paper.translations = all; paintTranslateCredit() }
-                        nextTranslation()
-                    }
+                    val all = shown()
+                    translated[slot] = all
+                    if (translationOpen && slot == visibleSlot) paintTranslationCard()
+                    if (google) googleTranslated += slot
+                    if (slot == notebook.page) { paper.translations = all; paintTranslateCredit() }
+                    nextTranslation()
                     return
                 }
                 val indices = parts[i]
-                val input = indices.map { pieces[it].block() }
+                val input = indices.map { inputs[it].block }
+                fun local(engine: kr.penlens.assist.DeviceTranslateEngine) {
+                    val styled = indices.indices.filter { j -> inputs[indices[j]].accents.any { !it.repeated } }
+                    val originals = styled.map { j -> pieces[indices[j]].block() }
+                    deviceRequest = engine.translate(language, input + originals, from) { output ->
+                        if (!active()) return@translate
+                        output.fold({ result ->
+                            if (result.requiresGoogleAttribution) google = true
+                            val values = result.blocks.take(input.size).map { it.second }.toMutableList()
+                            styled.forEachIndexed { pos, j ->
+                                values[j] = TranslationLook.alignLocal(result.blocks[input.size + pos].second, values[j])
+                            }
+                            got(indices, values)
+                            run(i + 1)
+                        }) { error ->
+                            if (onWeb && error is kr.penlens.assist.DeviceTranslateEngine.ModelsNeeded && !online())
+                                fail(CodedIOException(ErrorCode.SYS_001, context.getString(R.string.translate_google_web_offline)))
+                            else fail(error)
+                        }
+                    }
+                }
                 if (onWeb) {
                     webTranslate.execute {
-                        val result = runCatching { kr.penlens.assist.GoogleWebTranslate.translate(input.map { it.text }, from, language) }
+                        val result = runCatching {
+                            kr.penlens.assist.GoogleWebTranslate.translate(input.map { it.text }, from, language) { ticket == translationTicket }
+                        }
                         paper.post {
-                            if (isDisposed) return@post
+                            if (!active()) return@post
                             result.fold({ google = true; got(indices, it); run(i + 1) }) { error ->
-                                if (engine != null) {
-                                    deviceRequest = engine.translate(language, input, from) { output ->
-                                        if (isDisposed) return@translate
-                                        output.fold({ r -> if (r.requiresGoogleAttribution) google = true
-                                            got(indices, r.blocks.map { it.second }); run(i + 1) }) { e ->
-                                            if (e is kr.penlens.assist.DeviceTranslateEngine.ModelsNeeded && !online())
-                                                fail(CodedIOException(ErrorCode.SYS_001, context.getString(R.string.translate_google_web_offline)))
-                                            else fail(e)
-                                        }
-                                    }
-                                } else fail(error)
+                                if (engine != null) local(engine) else fail(error)
                             }
                         }
                     }
                     return
                 }
-                if (engine != null && provider == null) {
-                    deviceRequest = engine.translate(language, input, from) { output ->
-                        if (isDisposed) return@translate
-                        output.fold({ result ->
-                            if (result.requiresGoogleAttribution) google = true
-                            got(indices, result.blocks.map { it.second })
-                            run(i + 1)
-                        }, ::fail)
-                    }
-                    return
-                }
+                if (engine != null && provider == null) { local(engine); return }
                 translateOverlay(provider!!, language, from, input) { output ->
-                    if (isDisposed) return@translateOverlay
+                    if (!active()) return@translateOverlay
                     output.fold({ got(indices, it.map { p -> p.second }); run(i + 1) }, ::fail)
                 }
             }
             run(0)
+        }
+        ocr.recognize(bitmap) { recognized ->
+            if (!active()) { bitmap.recycle(); return@recognize }
+            if (recognized is OcrResult.Failure) {
+                bitmap.recycle()
+                translating = -1; showTranslating(false)
+                if (slot == notebook.page) toast(context.getString(R.string.label_could_not_read_all_the_text_on_this))
+                else nextTranslation()
+                return@recognize
+            }
+            io.execute {
+                val blocks = (recognized as? OcrResult.Success)?.blocks.orEmpty()
+                val pieces = TranslationLook.pieces(blocks)
+                val looks = pieces.map { TranslationLook.look(bitmap, it) }
+                val lines = TranslationLook.lines(blocks)
+                bitmap.recycle()
+                paper.post {
+                    if (!active()) return@post
+                    if (pieces.isEmpty()) {
+                        translated[slot] = emptyList(); translating = -1; showTranslating(false)
+                        if (slot == notebook.page) toast(context.getString(R.string.translate_page_empty))
+                        nextTranslation()
+                        return@post
+                    }
+                    translateBlocks(pieces, looks, lines)
+                }
+            }
         }
     }
 
@@ -5049,7 +5095,7 @@ internal class EditorScreen(
                 } == true
                 if (word != null) {
                     toast(context.getString(if (wifiOnly && !onWifi) R.string.ui_the_model_will_download_over_wi_fi else R.string.ui_downloading_model))
-                    deviceRequest = engine.download(needed.models, wifiOnly) { result ->
+                    wordRequest = engine.download(needed.models, wifiOnly) { result ->
                         if (isDisposed) return@download
                         result.fold({ word() }, { toast(it.shown(context) ?: context.getString(R.string.ui_could_not_download_the_translation_model_check_the_internet_conne)) })
                     }
@@ -5061,8 +5107,9 @@ internal class EditorScreen(
                     z.text = if (wifiOnly && !onWifi) context.getString(R.string.ui_waiting_for_wi_fi) else context.getString(R.string.ui_downloading_model)
                 }
                 if (wifiOnly && !onWifi) toast(context.getString(R.string.ui_the_model_will_download_over_wi_fi))
+                val ticket = translationTicket
                 deviceRequest = engine.download(needed.models, wifiOnly) { result ->
-                    if (isDisposed) return@download
+                    if (isDisposed || ticket != translationTicket) return@download
                     translating = -1; showTranslating(false)
                     result.fold({ if (translateMode) translateSlot(slot) }, {
                         toast(it.shown(context) ?: context.getString(R.string.ui_could_not_download_the_translation_model_check_the_internet_conne))
@@ -5341,7 +5388,7 @@ internal class EditorScreen(
         wordCard?.dismiss(); wordRequest?.cancel(); wordRequest = null
         if (chatPanelLazy.isInitialized()) chatPanel.dispose()
         cancelOcr?.invoke(); cancelOcr = null
-        deviceRequest?.cancel(); deviceRequest = null
+        cancelPageTranslation()
         if (editor.tool == Tool.PEN || editor.tool == Tool.HIGHLIGHTER) inkInput.remember(currentPen())
         rememberView()
         if (::paper.isInitialized) { paper.removeCallbacks(thumbRefresh); paper.release() }

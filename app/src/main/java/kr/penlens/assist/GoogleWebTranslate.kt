@@ -35,7 +35,8 @@ internal object GoogleWebTranslate {
     }
 
     fun lookup(text: String, source: String?, target: String): WordLookup.Lookup = Client().lookup(text, source, target)
-    fun translate(texts: List<String>, source: String?, target: String): List<String> = Client().translate(texts, source, target)
+    fun translate(texts: List<String>, source: String?, target: String, active: () -> Boolean) =
+        Client().translate(texts, source, target, active)
 
     internal class Client(private val open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection }) {
         private fun request(text: String, source: String?, target: String): WordLookup.Lookup {
@@ -58,9 +59,9 @@ internal object GoogleWebTranslate {
             return parse(raw)
         }
         fun lookup(text: String, source: String?, target: String): WordLookup.Lookup = request(text, source, target)
-        fun translate(texts: List<String>, source: String?, target: String): List<String> = texts.map { text ->
+        fun translate(texts: List<String>, source: String?, target: String, active: () -> Boolean = { true }): List<String> = texts.map { text ->
             parts(text).joinToString("") { part ->
-                if (part.isBlank()) part else {
+                if (part.isBlank() || !active()) part else {
                     val first = part.indexOfFirst { !it.isWhitespace() }
                     val last = part.indexOfLast { !it.isWhitespace() } + 1
                     part.substring(0, first) + request(part.substring(first, last), source, target).translation + part.substring(last)

@@ -893,3 +893,5 @@
 "nearby_only" = "네트워크에서 연결할 Mac을 찾을 수 없어요. Wi-Fi 또는 개인 VPN을 확인하세요.";
 "nearby_restore_action" = "불러오기";
 "nearby_restored" = "노트 %lld권을 불러왔어요.";
+"settings.icon_license" = "아이콘 라이선스";
+"settings.icon_authors" = "Lucide와 Feather";

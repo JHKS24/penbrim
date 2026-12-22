@@ -93,10 +93,10 @@ Your device encrypts saved credentials. Check which notes and screen content you
 ### Compare a translation with the original (beta)
 
 1. Touch and hold the AI button in the toolbar and select **Show page translated**.
-2. For a Korean handout, set **Translate into → English**, choose a service and tap **Turn on**. Penbrim places translated text over the words it recognises.
+2. For a Korean handout, set **Translate into → English**, choose a service and tap **Turn on**. Penbrim places translated text over the words it recognises. You can change the language or service later under **AI → Translation settings**.
 3. Tap the translation button beside the title to return to the original. To read or copy the translated passages together, open the AI menu and select **Show the full translation**.
 
-Ink stays where you drew it. Recognition may miss small print or complex tables, and the type size, colour and line breaks can change. Check equations and units against the original.
+On a PDF, Penbrim looks at text size, colour and weight to match the original. Handwriting stays on top. If a passage will not fit, the original stays visible and you can read it under **Show the full translation**. Check technical terms, equations and small print against the original.
 
 | Original | Translation |
 | --- | --- |
@@ -294,7 +294,8 @@ Direct sync works without a Google Cloud project or an OAuth client file.
 
 The app code is under the [MIT License](LICENSE). The third-party components below keep their own licenses.
 
-- Toolbar icons including the pen, eraser and search — [Lucide](app/src/main/assets/licenses/Lucide-LICENSE.txt)
+The pen, eraser and search buttons use [Lucide icons, including designs based on Feather](app/src/main/assets/licenses/Lucide-LICENSE.txt). On Android and Mac, open **Settings → Advanced → Icon licenses** to read the ISC and MIT notices offline.
+
 - [KaTeX, markdown-it, mermaid and other answer view libraries](app/src/main/assets/answer/THIRD-PARTY-LICENSES.txt)
-- [SwiftMath](mac/Vendor/SwiftMath/LICENSE) and [math fonts](mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/) on the Mac
-- [Other notices](app/src/main/assets/licenses/)
+- [SwiftMath](mac/Vendor/SwiftMath/LICENSE) and [Latin Modern Math font](mac/Vendor/SwiftMath/Sources/SwiftMath/mathFonts.bundle/GUST-FONT-LICENSE.txt) on the Mac
+- [JLaTeXMath](app/src/main/assets/licenses/JLaTeXMath.txt), [NoteKonverter](app/src/main/assets/licenses/NoteKonverter.txt), [ZXing](app/src/main/assets/licenses/ZXing.txt)
